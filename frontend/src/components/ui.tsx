@@ -237,6 +237,43 @@ export function Dropdown<T extends string>({ value, options, onChange, label, sh
   )
 }
 
+/** A handle on a locked panel's right edge (the sidebar, the song list): drag it – or ← → while it has focus – to make
+ *  the panel narrower or wider; a double-click gives it its own width back. width: the panel's width now (px). */
+export function ResizeHandle({ width, min, max, set, what, className = '' }: {
+  width: () => number; min: number; max: number; set: (w: number | null) => void; what: string; className?: string
+}) {
+  const clamp = (w: number) => Math.round(Math.min(max, Math.max(min, w)))
+  const start = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const el = e.currentTarget, x0 = e.clientX, w0 = width()
+    let frame = 0, next = w0
+    el.setPointerCapture(e.pointerId)
+    document.body.classList.add('resizing')
+    const move = (ev: PointerEvent) => {
+      next = clamp(w0 + ev.clientX - x0)
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; set(next) })
+    }
+    const up = () => {
+      if (frame) cancelAnimationFrame(frame)
+      set(next)
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up)
+      document.body.classList.remove('resizing')
+    }
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
+  }
+  const onKey = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 48 : 16
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); set(clamp(width() + (e.key === 'ArrowLeft' ? -step : step))) }
+    else if (e.key === 'Home') { e.preventDefault(); set(min) } else if (e.key === 'End') { e.preventDefault(); set(max) }
+  }
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label={`Width of the ${what}`} aria-valuemin={min} aria-valuemax={max} tabIndex={0}
+      className={`resize-handle ${className}`} onPointerDown={start} onDoubleClick={() => set(null)} onKeyDown={onKey}
+      title={`Drag to make the ${what} narrower or wider – double-click: its own width`} />
+  )
+}
+
 /** Lock a panel open (the sidebar, the song list), or let it close by itself. */
 export function LockToggle({ locked, toggle, what, label, className = '' }: {
   locked: boolean; toggle: () => void; what: string; label?: ReactNode; className?: string

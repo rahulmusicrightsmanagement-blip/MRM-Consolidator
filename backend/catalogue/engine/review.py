@@ -276,6 +276,10 @@ CLASSES = ("exact", "version", "deleted")
 # Deleted (out of the LNV). A v1.8 "possible" is an other version: a row of its own as well.
 LEGACY_CLASSES = {"possible": "version"}
 CLASS_NAMES = {"exact": "Original", "version": "Other version", "deleted": "Deleted"}
+# v2.2: what kind of version a match in Other version is – picked from its title on the screen, changed by the reviewer
+# there; kept in the class decision's data ("type") and written into "Checked as" ("Other version · Lofi")
+VERSION_KINDS = ("Lofi", "Remix", "Remake", "Male version", "Female version", "Slowed / Reverb", "Reprise", "Unplugged / Acoustic",
+                 "Live", "Instrumental", "Jhankar", "Sad version", "Medley / Mashup", "Other")
 
 
 def classes_of(decisions):
@@ -288,6 +292,21 @@ def classes_of(decisions):
             if x in CLASSES:
                 out[k] = x
     return out
+
+
+def class_type(decisions):
+    """The kind of version of each match in Other version ("class:<LNV row>" / "class:m<recording id>" -> "Lofi" …)."""
+    out = {}
+    for k, d in decisions.items():
+        t = (d.get("data") or {}).get("type") if k.startswith("class:") else None
+        if t in VERSION_KINDS and LEGACY_CLASSES.get(d.get("choice"), d.get("choice")) == "version":
+            out[k] = t
+    return out
+
+
+def checked_as(x, t=None):
+    """'Checked as' in the downloaded LNV: the section – with the kind of version for an other version."""
+    return f"{CLASS_NAMES[x]} · {t}" if x == "version" and t else CLASS_NAMES[x]
 
 
 def class_at(decisions):
@@ -322,7 +341,7 @@ def export_plan(cases, decisions, fam):
     "solo": {recording id: class}, "isrc_rank": {isrc: rank}, "checked": {row: section}, "isrc_checked": {isrc: section},
     "solo_rows": [{"id", "class", "home": the LNV row its original is, "main": the main version's title, "alt", "isrcs"}],
     "delete": [LNV rows], "gone": {recording ids with no row of their own}}."""
-    classes, at = classes_of(decisions), class_at(decisions)
+    classes, at, kinds = classes_of(decisions), class_at(decisions), class_type(decisions)
     joins, mains = fam.get("joins") or {}, fam.get("mains") or {}
     first = lambda k, n: (at.get(k, 1 << 62), n)   # the order they were put in Original
 
@@ -367,7 +386,7 @@ def export_plan(cases, decisions, fam):
             out["rows"][row] = k
             out["rank"][row] = {"exact": 0, "version": 1}.get(x, 2)
             if x:   # checked: put in its section by the reviewer
-                out["checked"][row] = CLASS_NAMES[x]
+                out["checked"][row] = checked_as(x, kinds.get(f"class:{row}"))
         # the LNV row the song's other recordings name as their original: the Original row, else the main version's own
         home = exact[0] if exact else next((r for r in main.get("rows") or [] if r in hits and cls.get(r) != "deleted"), None)
         # the recordings beside no LNV row: a row of their own as a version, none (deleted), or – put in Original – the
@@ -394,7 +413,7 @@ def export_plan(cases, decisions, fam):
                 if x == "exact":
                     lead = row
                 for i in r["fields"].get("ISRC") or []:
-                    out["isrc_checked"][i] = CLASS_NAMES[x]
+                    out["isrc_checked"][i] = checked_as(x, kinds.get(f"class:m{r['id']}"))
         if lead and not exact:   # Original holds recordings only: the first is the row, the others its work names
             for r in merged:
                 t = clean_text(r["fields"].get("Title") or "")
@@ -837,7 +856,7 @@ def build(dsp, analysis, decisions, clean, master):
         # values the reviewer took from the DSP over the LNV's own ("pick:<row>:<field>")
         "picks": {k: (d.get("data") or {}).get("value") for k, d in decisions.items() if k.startswith("pick:")},
         # the section the reviewer put a match in (Original · Other version · Deleted): checked – and when
-        "classes": classes_of(decisions), "class_at": class_at(decisions),
+        "classes": classes_of(decisions), "class_at": class_at(decisions), "class_type": class_type(decisions),
         # the song names marked completed after their preview in the LNV
         "completed": completed_of(decisions),
         # the title the reviewer chose for a recording (its id): mode main · muso · lnv · custom, and the title itself

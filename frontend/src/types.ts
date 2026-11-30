@@ -627,6 +627,8 @@ export interface Step1 {
   classes?: Record<string, MatchClass>
   /** when each was put there (ms): the first one put in Original is the song's row */
   class_at?: Record<string, number>
+  /** v2.2: the kind of version of a match in Other version (Lofi, Remix, Male version …), the class decision's key -> kind */
+  class_type?: Record<string, string>
   /** the song names marked completed after their preview in the LNV (song name keys) */
   completed?: string[]
   cases: ReviewCase[]

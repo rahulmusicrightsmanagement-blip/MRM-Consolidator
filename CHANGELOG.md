@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 2.2.0 – 2026-11-30 (minor)
+- Review songs: pick what the Original keeps (Muso or LNV) and compare the rest with it; version type dropdown (Lofi, Remix, Remake, Male, Female…); bigger compare area; steps at the top right; lock + width of the song list and sidebar in the ⋯ menu
+
 ## 2.1.2 – 2026-11-30 (patch)
 - Review songs: the stage bar (Mark as completed, Download stage 1 LNV) is in the ⋯ menu too – more room for the songs
 

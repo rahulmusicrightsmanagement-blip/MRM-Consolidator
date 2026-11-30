@@ -3,10 +3,10 @@ import type { ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { ChevronsUpDown, GitCompareArrows, IdCard, KeyRound, LayoutGrid, LogOut, Menu, Moon, Plus, Search, Settings, Sun, SunMoon, Users, X } from 'lucide-react'
 import { CommandPalette } from './CommandPalette'
-import { Kbd, LockToggle } from './ui'
+import { Kbd, LockToggle, ResizeHandle } from './ui'
 import { WhatsNew } from './WhatsNew'
 import { useAuth } from '../lib/auth'
-import { useFlag, usePeek } from '../lib/peek'
+import { SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../lib/peek'
 import versionFile from '../../../VERSION?raw'
 
 const VERSION = versionFile.trim()
@@ -48,6 +48,8 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
   const [news, setNews] = useState(false)   // the version was clicked: what changed
   const [open, setOpen] = useState(false)   // the sidebar on small screens
   const [locked, setLocked] = useFlag('mrm-side-lock', false)
+  const [sideW, setSideW] = useWidth(SIDE_W.key, SIDE_W.min, SIDE_W.max)
+  const sideRef = useRef<HTMLElement>(null)
   const peek = usePeek()
   const shut = !locked && !peek.open   // the slim strip of icons
   const { pathname, search } = useLocation()
@@ -69,8 +71,9 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
   useEffect(() => setOpen(false), [pathname, search])
 
   return (
-    <div className={`shell2 ${open ? 'nav-open' : ''} ${locked ? '' : 'auto'} ${shut ? 'mini' : ''} ${!locked && peek.open ? 'peek' : ''}`}>
-      <aside className="side" aria-label="Navigation" {...(locked ? {} : peek.handlers)}>
+    <div className={`shell2 ${open ? 'nav-open' : ''} ${locked ? '' : 'auto'} ${shut ? 'mini' : ''} ${!locked && peek.open ? 'peek' : ''} ${locked && sideW ? 'sized' : ''}`}
+      style={locked && sideW ? { '--side-w': `${sideW}px` } as React.CSSProperties : undefined}>
+      <aside className="side" aria-label="Navigation" ref={sideRef} {...(locked ? {} : peek.handlers)}>
         <div className="side-top">
           <Link to="/" className="logo" aria-label="MRM Consolidator: go to all your clients">
             <LogoMark />
@@ -98,6 +101,9 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
           <UserMenu theme={theme} onTheme={() => setTheme(NEXT[theme])} />
         </div>
       </aside>
+      {/* locked open: its width as you like it */}
+      {locked && <ResizeHandle className="side-resize" what="sidebar" min={SIDE_W.min} max={SIDE_W.max} set={setSideW}
+        width={() => sideRef.current?.getBoundingClientRect().width ?? 268} />}
       <div className="side-scrim" onClick={() => setOpen(false)} aria-hidden />
 
       <div className="main2">
@@ -107,6 +113,7 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
             <Link to="/">Clients</Link>
             {trail && <><span className="sep">/</span><span className="current">{trail}</span></>}
           </nav>
+          <div className="top-slot" id={TOP_SLOT} />
         </header>
         <main className="page">{children}</main>
         <footer className="app-footer"><b>MRM-Consolidator</b><span>Music Rights Management</span><span>·</span><button type="button" className="foot-ver" onClick={() => setNews(true)} title="The app’s version. Click to see what changed.">v{VERSION}</button></footer>

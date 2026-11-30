@@ -2,6 +2,16 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.2.0': [
+    "First match put in Original: pick what it keeps – Muso's value or the LNV's – field by field.",
+    'The matches left are then compared with that Original. "What it keeps" changes it any time.',
+    'Other version: a Version dropdown – Lofi, Remix, Remake, Male, Female … picked from the title.',
+    'Change it when it is another kind. It goes into "Checked as" in the LNV: Other version · Lofi.',
+    "More room to compare: the song's head on two lines, Undo and Delete in its ⋯, wider tables.",
+    'Help (i) shows what each section means; the main version is folded to one line.',
+    'The steps (Answer · Confirm · Mark as completed) sit at the top right, opposite the client.',
+    '⋯ menu → Layout: lock the song list or the sidebar open and set their width (or drag the edge).',
+  ],
   '2.1.2': [
     'Review songs: the stage bar (Mark as completed, Download stage 1 LNV) is in the ⋯ menu too.',
     'The tabs are now right under the client name – more room for the songs.',

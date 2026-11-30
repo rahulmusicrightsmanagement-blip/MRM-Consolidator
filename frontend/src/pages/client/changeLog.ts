@@ -100,7 +100,8 @@ export function describe(it: CleanDecisionIn, batch: CleanDecisionIn[], x: LogCo
       return !it.choice && owner ? answer(owner.key.slice(5), text, true) : { group: it.key, songs: refs(s ?? OTHER), text }
     }
     case 'class': {   // v2.0: the section a match is checked in
-      const name = it.choice === 'exact' ? 'Original' : it.choice === 'possible' || it.choice === 'version' ? 'Other version' : it.choice === 'deleted' ? 'Deleted' : ''
+      const kind = (it.choice === 'possible' || it.choice === 'version') && typeof it.data?.type === 'string' ? ` · ${it.data.type}` : ''   // v2.2: the kind of version
+      const name = it.choice === 'exact' ? 'Original' : it.choice === 'possible' || it.choice === 'version' ? `Other version${kind}` : it.choice === 'deleted' ? 'Deleted' : ''
       if (rest.startsWith('m')) {
         const r = x.rec.get(Number(rest.slice(1)))
         return { group: it.key, songs: refs(r?.s ?? OTHER), text: name ? `“${short(r?.title ?? '')}” checked as ${name}` : `“${short(r?.title ?? '')}”: check taken back` }

@@ -16,6 +16,41 @@ export const savedClass = (x: string | null | undefined): MatchClass | null => x
 export const rowClassKey = (row: number) => `class:${row}`
 export const recClassKey = (id: number) => `class:m${id}`
 
+/** v2.2: what kind of version a match in Other version is (review.VERSION_KINDS) – picked from its title, changed by the
+ *  reviewer. It goes into "Checked as" in the downloaded LNV: "Other version · Lofi". */
+export const VERSION_KINDS = ['Lofi', 'Remix', 'Remake', 'Male version', 'Female version', 'Slowed / Reverb', 'Reprise', 'Unplugged / Acoustic',
+  'Live', 'Instrumental', 'Jhankar', 'Sad version', 'Medley / Mashup', 'Other'] as const
+export type VersionKind = typeof VERSION_KINDS[number]
+/** The words in a title that say the kind – the most telling first: a 'Lofi Mix' is a lofi, a 'Female Version' never male. */
+const KIND_WORDS: [VersionKind, RegExp][] = [
+  ['Medley / Mashup', /medley|mash-?up|smashup|jukebox|non[\s-]?stop/i],
+  ['Lofi', /lo[\s-]?fi/i],
+  ['Slowed / Reverb', /slowed|reverb|sped[\s-]?up/i],
+  ['Female version', /\bfemale\b/i],
+  ['Male version', /\bmale\b/i],
+  ['Remake', /remake|recreat|revisit|reloaded|\b[23]\.0\b|\bcover\b|tribute/i],
+  ['Jhankar', /jh?ank+aa?r|\(jb\)/i],
+  ['Remix', /remix|\brmx\b|\bmix\b|\bclub\b|\btrap\b|\bhouse\b|phonk|\bedm\b|\bdj\b|rework|bootleg/i],
+  ['Reprise', /reprise/i],
+  ['Unplugged / Acoustic', /unplugged|acoustic/i],
+  ['Live', /\blive\b|concert/i],
+  ['Instrumental', /instrumental|karaoke/i],
+  ['Sad version', /\bsad\b/i],
+]
+/** The app's version tag of a recording (dataclean.VERSION_TYPES) as one of the kinds. */
+const TAG_KIND: Record<string, VersionKind> = { 'Lofi': 'Lofi', 'Remix': 'Remix', 'Jhankar': 'Jhankar', 'Slowed / Reverb': 'Slowed / Reverb',
+  'Reprise': 'Reprise', 'Unplugged / Acoustic': 'Unplugged / Acoustic', 'Live': 'Live', 'Instrumental': 'Instrumental',
+  'Recreated / Cover': 'Remake', 'Medley / Mashup': 'Medley / Mashup', 'Sad / Happy Version': 'Sad version' }
+/** The kind of version its titles say (the recording's first, then the LNV row's) – else its version tag – else Other. */
+export function versionKindOf(titles: (string | undefined | null)[], tag?: string | null): VersionKind {
+  for (const t of titles) {
+    const hit = t ? KIND_WORDS.find(([, rx]) => rx.test(t)) : undefined
+    if (hit) return hit[0]
+  }
+  return (tag && TAG_KIND[tag]) || 'Other'
+}
+export const isVersionKind = (x: unknown): x is VersionKind => typeof x === 'string' && (VERSION_KINDS as readonly string[]).includes(x)
+
 /** What the screen suggests for a match nobody checked yet (review.default_class): the main version's ISRC – Original;
  *  a version the LNV has – Other version; else nothing. */
 export function defaultClass(lnvIsrcs: string[], mainIsrcs: string[], version: boolean): MatchClass | null {

@@ -1,9 +1,10 @@
 import { Link } from 'react-router-dom'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Link2, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
-import { ConfirmDialog, Dropdown, Guide, LockToggle } from '../../components/ui'
-import { useFlag, usePeek } from '../../lib/peek'
+import { ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Link2, Lock, LockOpen, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { ConfirmDialog, Dropdown, Guide, LockToggle, ResizeHandle } from '../../components/ui'
+import { LIST_W, SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../../lib/peek'
 import type { CleanDecisionIn } from '../../lib/api'
 import { useClient } from '../../lib/client'
 import { useToast } from '../../lib/toast'
@@ -302,7 +303,13 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
   }, [more])
   const pick = (id: string) => { setSelectedId(id); if (!listLock) listPeek.set(false) }
   useKeys({ w: lockList, '/': () => { if (!listLock) listPeek.set(true); searchRef.current?.focus() }, '?': () => setHelp((h) => !h), h: () => setMore((m) => !m), escape: () => setMore(false) })
-  const lockBtn = <LockToggle className="sm-nav wide-btn" locked={listLock} what="song list" toggle={lockList} label={<span>{listLock ? 'List locked' : 'Lock list'}</span>} />
+  // locked open, the song list and the sidebar are as wide as you like: dragged at their edge, or set in the ⋯ menu
+  const [listW, setListW] = useWidth(LIST_W.key, LIST_W.min, LIST_W.max)
+  const [sideLock, setSideLock] = useFlag('mrm-side-lock', false)
+  const [sideW, setSideW] = useWidth(SIDE_W.key, SIDE_W.min, SIDE_W.max)
+  const dockRef = useRef<HTMLDivElement>(null)
+  // the step's three moves sit at the top right, opposite the client's name (in the tabs row when there is no room)
+  const [topSlot] = useState(() => document.getElementById(TOP_SLOT))
   const sorts = section === 'songs' ? SORTS : SORTS.slice(0, 2)
   // the step's numbers: the matches to check, in Original, Other version, Deleted – and checked
   const tot = families.reduce((a, f) => {
@@ -359,15 +366,16 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
           <Check size={14} />Saved to the LNV<span key={saved.length} className="rv-bump">{n(saved.length)}</span></button>
         <button type="button" className={`rv-view-undo ${view === 'undo' ? 'on' : ''}`} onClick={() => showUndo(null)} title="Every change, song by song – undo any of them"><Undo2 size={14} />Undo</button>
         <SaveBar count={count} busy={flushing} flush={() => { void commit() }} />
-        <Steps steps={[
+        {(() => { const steps = <Steps steps={[
           { label: progress.needs ? `Answer ${n(progress.needs)} song${progress.needs > 1 ? 's' : ''}` : 'Every doubt answered', left: progress.needs,
             title: 'Songs the app could not decide: compare and pick an answer', go: () => { pickSection('songs'); setShow('todo') } },
           { label: progress.sure ? `Confirm ${n(progress.sure)} app answer${progress.sure > 1 ? 's' : ''}` : "App's answers confirmed", left: progress.sure,
             title: 'The app has an answer: check it and tick it', go: () => { pickSection('songs'); setShow('todo') } },
           { label: stage1 ? 'Completed' : 'Mark as completed', left: stage1 ? 0 : progress.needs + progress.sure, title: 'See every saved answer, download the stage 1 LNV and mark the step completed', go: () => { showSaved(); setMore(true) } },
         ]} />
+          return topSlot ? createPortal(steps, topSlot) : steps })()}
         <button ref={moreBtn} type="button" className={`rv-more-btn ${more ? 'on' : ''} ${stage1?.changed ? 'warn' : ''}`} onClick={() => setMore(!more)} aria-expanded={more} aria-haspopup="dialog"
-          aria-label="Stage 1 LNV and summary" title={`${stage1?.changed ? 'Answers changed since the step was completed – complete it again. ' : ''}Mark as completed, Download stage 1 LNV, which list, Download Excel, progress and the last updated song (H)`}><Ellipsis size={18} /></button>
+          aria-label="Stage 1 LNV, summary and layout" title={`${stage1?.changed ? 'Answers changed since the step was completed – complete it again. ' : ''}Mark as completed, Download stage 1 LNV, which list, Download Excel, progress, the last updated song – and the layout: lock the song list or the sidebar, their width (H)`}><Ellipsis size={18} /></button>
       </div>
 
       {/* the summary, over the songs while it is open: Esc, H or a click elsewhere closes it */}
@@ -434,12 +442,21 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
           </p>
         )
       })()}
+
+      {/* the layout: the song list and the sidebar locked open (or closing by themselves) – and how wide */}
+      <div className="lay" role="group" aria-label="Layout">
+        <b className="lay-title">Layout</b>
+        <LayoutRow name="Song list" keyName="W" locked={listLock} lock={lockList} width={listW} own={() => dockRef.current?.offsetWidth} min={LIST_W.min} max={LIST_W.max} set={setListW} />
+        <LayoutRow name="Sidebar" locked={sideLock} lock={() => setSideLock(!sideLock)} width={sideW} own={() => document.querySelector<HTMLElement>('.shell2 .side')?.offsetWidth} min={SIDE_W.min} max={SIDE_W.max} set={setSideW} />
+      </div>
       </div>}
       </div>
 
       {view === 'undo' ? <UndoView key={undoSong ?? ''} song={undoSong} flush={() => commit()} act={act} version={d} /> : view === 'saved' ? <SavedView saved={saved} d={d} open={openCase} undo={(c) => answer(c, null, false)} flush={() => commit()} /> :
-      <div className={`sm-review ${listLock ? 'locked' : 'auto'} ${!listLock && listPeek.open ? 'peek' : ''}`}>
-        <div className="sm-dock" {...(listLock ? {} : listPeek.handlers)}>
+      <div className={`sm-review ${listLock ? 'locked' : 'auto'} ${!listLock && listPeek.open ? 'peek' : ''} ${listLock && listW ? 'sized' : ''}`}
+        style={listLock && listW ? { '--list-w': `${listW}px` } as React.CSSProperties : undefined}>
+        <div className="sm-dock" ref={dockRef} {...(listLock ? {} : listPeek.handlers)}>
+        {listLock && <ResizeHandle className="list-resize" what="song list" min={LIST_W.min} max={LIST_W.max} set={setListW} width={() => dockRef.current?.getBoundingClientRect().width ?? 390} />}
         {!listLock && (
           <button type="button" className="sm-rail" onClick={listPeek.toggle} aria-expanded={listPeek.open}
             title="The song list – point at it to open it; lock it to keep it open (W)">
@@ -453,7 +470,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
                 placeholder={section === 'songs' ? 'Search in Songs: song, writer, ISRC, LNV row…' : `Search in ${SECTION[section]}…`} /></label>
               <LockToggle className="icon-btn" locked={listLock} what="song list" toggle={lockList} />
             </div>
-            {help && <div className="rv-keys"><span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span><span><Kbd>Enter</Kbd> accept</span><span><Kbd>S</Kbd> same</span><span><Kbd>N</Kbd> add</span><span><Kbd>X</Kbd> not the client's</span><span><Kbd>M</Kbd> map to a song</span><span><Kbd>U</Kbd> undo</span><span><Kbd>/</Kbd> search</span><span><Kbd>W</Kbd> lock the list</span><span><Kbd>H</Kbd> summary (⋯)</span></div>}
+            {help && <div className="rv-keys"><span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span><span><Kbd>Enter</Kbd> accept</span><span><Kbd>S</Kbd> same</span><span><Kbd>N</Kbd> add</span><span><Kbd>X</Kbd> not the client's</span><span><Kbd>M</Kbd> map to a song</span><span><Kbd>U</Kbd> undo</span><span><Kbd>/</Kbd> search</span><span><Kbd>W</Kbd> lock the list</span><span><Kbd>H</Kbd> the ⋯ menu</span></div>}
             <div className="rv-list-tools">
               {(section === 'songs' || section === 'new') && <Dropdown className="rv-dd" label="Which songs" value={show} onChange={(v) => { setShow(v); setSelectedId(null) }} options={[
                 { value: 'all', label: <ListOpt name="Show all" count={showCount('all')} />, hint: section === 'songs' ? 'Every song name' : 'Every song not in the LNV' },
@@ -531,18 +548,18 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
         </div>
         </div>
         {sel?.lnvOnly ? <LnvOnly d={d} />
-          : sel?.t ? <div className="sm-detail rv-case"><div className="sm-detail-top"><div className="sm-detail-nav"><h3>{sel.t.data.title}</h3><span className="grow" />{lockBtn}</div>
+          : sel?.t ? <div className="sm-detail rv-case"><div className="sm-detail-top"><div className="sm-detail-nav"><h3>{sel.t.data.title}</h3><span className="grow" /></div>
             <p className="rv-why">A song you typed: a new LNV row under “{sel.t.to_title}”.</p></div>
             <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}>
               {families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>}</TypedCard></div></div>
           : sel?.f ? <FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
-            wideBtn={lockBtn} targets={targets} commit={commit} toast={toast} families={families} loose={loose} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))} />
+            wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))} />
           : sel?.c ? <CaseView key={`${sel.c.id}-${sel.c.done}-${JSON.stringify(sel.c.answer)}-${sel.c.merge?.status}-${sel.c.muso.length}`} c={sel.c} source={d.source} done={isDone(sel.c)} picks={d.picks} savedCount={saved.length} showSaved={showSaved}
             titles={d.titles ?? {}} d={d} p={pending} families={families} targets={targets} mapped={(all, t) => { toast(`${all ? 'Every version' : 'The version'} now belongs to “${t.title}”${t.row != null ? ` (LNV row ${t.row})` : ''}`, 'good'); if (all && sel.c) next(sel.c) }}
             linked={(t) => toast(`“${sel.c!.title}” is now the same song as LNV row ${t.row} “${t.title}” – it is under Songs`, 'good')}
             toast={toast} showUndo={() => showUndo(songRef(sel.c!, familyOf.get(sel.c!.id)).key)}
             pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)} possible={matchOf(sel.c) === 'possible'} answer={(draft) => answer(sel.c!, draft)} last={last} undoLast={undoLast} save={save}
-            wideBtn={lockBtn} />
+            wideBtn={null} />
             : <div className="sm-detail sm-detail-none muted">Nothing to show.</div>}
       </div>}
       {editing && families[0] && <AddSong f={families.find((f) => f.typed.some((t) => t.key === editing.key)) ?? families[0]} families={families} loose={loose} d={d} p={pending} edit={editing} commit={commit} act={act}
@@ -552,6 +569,30 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
         <p>They all move to Done. You can still open any one of them there and change it.</p>
       </ConfirmDialog>
     </section>
+  )
+}
+
+/** One panel in the ⋯ menu's layout: locked open or closing by itself, and – locked – its width. */
+function LayoutRow({ name, keyName, locked, lock, width, own, min, max, set }: {
+  name: string; keyName?: string; locked: boolean; lock: () => void; width: number | null
+  /** its width as the screen makes it (read when the menu opens) */
+  own: () => number | undefined; min: number; max: number; set: (w: number | null) => void
+}) {
+  const w = Math.round(width ?? own() ?? min)
+  return (
+    <div className="lay-row">
+      <span className="lay-name">{name}</span>
+      <button type="button" className={`lay-lock ${locked ? 'on' : ''}`} aria-pressed={locked} onClick={lock}
+        title={locked ? `Locked open – click: the ${name.toLowerCase()} closes by itself` : `Closes by itself – click to lock the ${name.toLowerCase()} open`}>
+        {locked ? <Lock size={14} /> : <LockOpen size={14} />}{locked ? 'Locked open' : 'Closes by itself'}{keyName && <Kbd>{keyName}</Kbd>}</button>
+      <label className={`lay-w ${locked ? '' : 'off'}`} title={locked ? `Its width – or drag its right edge` : `Lock the ${name.toLowerCase()} open to set its width`}>
+        <span>Width</span>
+        <input type="range" min={min} max={max} step={4} value={Math.min(max, Math.max(min, w))} disabled={!locked} aria-label={`Width of the ${name.toLowerCase()}`}
+          onChange={(e) => set(Number(e.target.value))} />
+        <b>{locked ? `${w}px` : '–'}</b>
+      </label>
+      {locked && width != null && <button type="button" className="rv-text-btn lay-reset" onClick={() => set(null)} title="Back to its own width">Reset</button>}
+    </div>
   )
 }
 

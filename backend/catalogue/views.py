@@ -788,6 +788,11 @@ def _checked(key, choice, data):
             if not isinstance(data[k], list) or len(data[k]) > 100 or not all(isinstance(x, str) for x in data[k]):
                 raise BadDecision(f"{k} must be a list of texts")
             data[k] = [x[:500] for x in data[k]]
+    if kind == "class" and data.get("type") is not None:   # the kind of version: an other version's only
+        if choice not in ("version", "possible"):
+            data.pop("type")
+        elif data["type"] not in review.VERSION_KINDS:
+            raise BadDecision(f"Unknown kind of version {data['type'][:40]!r}")
     if data.get("remark") is not None and (not isinstance(data["remark"], int) or isinstance(data["remark"], bool)):
         raise BadDecision("remark must be a number")
     if "at" in data and (not isinstance(data["at"], int) or isinstance(data["at"], bool) or not 0 <= data["at"] < 1 << 53):
