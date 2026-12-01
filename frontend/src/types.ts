@@ -629,6 +629,8 @@ export interface Step1 {
   class_at?: Record<string, number>
   /** v2.2: the kind of version of a match in Other version (Lofi, Remix, Male version …), the class decision's key -> kind */
   class_type?: Record<string, string>
+  /** v2.2.1: the kinds of version reviewers added (beside the app's own), one list for every user */
+  version_kinds?: string[]
   /** the song names marked completed after their preview in the LNV (song name keys) */
   completed?: string[]
   cases: ReviewCase[]
@@ -688,3 +690,5 @@ export interface ChangeT {
 
 export interface RemarkChoice { id: number; name: string; help: string }
 export interface RemarkT extends RemarkChoice { active: boolean; by: string; at: string }
+/** v2.2.1: a kind of version (Other version): the app's own, or added by a reviewer – for everyone. */
+export interface VersionKindT { name: string; own: boolean; by: string; at: string | null }

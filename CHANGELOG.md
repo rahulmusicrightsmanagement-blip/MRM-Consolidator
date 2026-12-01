@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 2.2.1 – 2026-12-01 (patch)
+- Review songs: To check shows the LNV's own values (pencil edits the LNV row, no Muso line); x/8 match chip with the fields on hover/click; main version gets Original / Other version / Delete; Other version asks the kind first, kinds added for everyone (never twice); Other version without the main version, LNV row and Muso recording one column; Original shown once, the rest marked Alternative title; preview Version column; close X on What the Original keeps; filters wrap in a narrow song list
+
 ## 2.2.0 – 2026-11-30 (minor)
 - Review songs: pick what the Original keeps (Muso or LNV) and compare the rest with it; version type dropdown (Lofi, Remix, Remake, Male, Female…); bigger compare area; steps at the top right; lock + width of the song list and sidebar in the ⋯ menu
 

@@ -299,7 +299,8 @@ def class_type(decisions):
     out = {}
     for k, d in decisions.items():
         t = (d.get("data") or {}).get("type") if k.startswith("class:") else None
-        if t in VERSION_KINDS and LEGACY_CLASSES.get(d.get("choice"), d.get("choice")) == "version":
+        # the app's own kinds and the ones reviewers added (v2.2.1) – a kind is checked when it is saved
+        if isinstance(t, str) and t.strip() and LEGACY_CLASSES.get(d.get("choice"), d.get("choice")) == "version":
             out[k] = t
     return out
 
@@ -393,6 +394,12 @@ def export_plan(cases, decisions, fam):
         # Original row takes their title and ISRC
         solos = [r for c in cs for r in c["muso"] if r.get("in") and r.get("id") is not None and r.get("part") == "version"
                  and not r.get("lnv_row") and r["id"] != main.get("id") and r["id"] not in landed]
+        # v2.2.1: the main version beside no LNV row, put in a section by the reviewer ("class:m<its id>") – Original:
+        # the song's row (a new one when no LNV row is there, else merged into it), Other version: a row of its own,
+        # Deleted: no row
+        mid = main.get("id")
+        if mid is not None and classes.get(f"class:m{mid}") and all(r["id"] != mid for r in solos):
+            solos += [r for c in cs for r in c["muso"] if r.get("id") == mid and r.get("in") and not r.get("lnv_row")][:1]
         solos.sort(key=lambda r: first(f"class:m{r['id']}", r["id"]))
         merged, lead = [], None
         for r in solos:
@@ -408,7 +415,9 @@ def export_plan(cases, decisions, fam):
             for i in r["fields"].get("ISRC") or []:
                 out["isrc_rank"][i] = 0 if x == "exact" else 1 if x == "version" else 2
             if x:   # checked: in the LNV, its song answered or not
-                row = {"id": r["id"], "class": x, "home": home, "main": main.get("title") or "", "alt": [], "isrcs": []}
+                row = {"id": r["id"], "class": x, "home": home, "main": main.get("title") or "", "alt": [], "isrcs": [],
+                       # the main version as the Original's new row: the song itself, no version of another row
+                       **({"lead": True} if x == "exact" and r["id"] == mid and not exact else {}), **({"main": True} if r["id"] == mid else {})}
                 out["solo_rows"].append(row)
                 if x == "exact":
                     lead = row

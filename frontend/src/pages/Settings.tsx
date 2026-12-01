@@ -6,7 +6,7 @@ import { Button, Card, PageHeader } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtDate } from '../lib/client'
 import { useToast } from '../lib/toast'
-import type { RemarkT } from '../types'
+import type { RemarkT, VersionKindT } from '../types'
 
 /** Settings, shared by every user: the Remark dropdown's list – why a song that is not in the LNV is mapped. A name
  *  edited here is the name everywhere, the LNV's Remark column too. */
@@ -25,6 +25,15 @@ export default function Settings() {
   const create = async (e: FormEvent) => { e.preventDefault(); if (await act(() => api.addRemark(add.name, add.help), `“${add.name.trim()}” is added for everyone`)) setAdd({ name: '', help: '' }) }
   const save = async (e: FormEvent) => { e.preventDefault(); if (edit && await act(() => api.updateRemark(edit.id, { name: edit.name, help: edit.help }), 'Saved for everyone')) setEdit(null) }
   const on = (rows ?? []).filter((r) => r.active), off = (rows ?? []).filter((r) => !r.active)
+  // v2.2.1: the kinds of version (Other version) – the app's and the ones added, each once, for everyone
+  const [kinds, setKinds] = useState<VersionKindT[] | null>(null)
+  const [kind, setKind] = useState('')
+  useEffect(() => { api.versionKinds().then(setKinds).catch(() => setKinds([])) }, [])
+  const addKind = async (e: FormEvent) => {
+    e.preventDefault()
+    const name = kind.trim()
+    if (await act(async () => { setKinds(await api.addVersionKind(name)); return rows ?? await api.remarks() }, `“${name}” is added for everyone`)) setKind('')
+  }
   return (
     <AppShell trail={<span className="trail-name">Settings</span>}>
       <PageHeader eyebrow="Every user, every client" title="Settings" description="What is set here is the same for everyone." />
@@ -54,6 +63,15 @@ export default function Settings() {
         {off.length > 0 && (
           <details className="st-off"><summary>Removed ({off.length})</summary><ul className="st-list">{off.map((r) => (
             <li key={r.id}><div className="grow"><b>{r.name}</b></div><Button size="sm" icon={<RotateCcw size={13} />} disabled={busy} onClick={() => void act(() => api.updateRemark(r.id, { active: true }), `“${r.name}” is offered again`)} title="Offer it in the dropdown again.">Put back</Button></li>))}</ul></details>)}
+      </Card>
+      <Card title="Kinds of version" description="What a match in Other version is – Lofi, Remix, Male version … The app’s own kinds and the ones added here or in the review, one list for every user; a name is in it once.">
+        <form className="st-add" onSubmit={addKind}>
+          <input value={kind} maxLength={60} onChange={(e) => setKind(e.target.value)} placeholder="Type a kind of version" aria-label="Type a kind of version" />
+          <Button type="submit" variant="primary" icon={<Plus size={15} />} disabled={busy || !kind.trim()}>Add kind</Button>
+        </form>
+        {!kinds ? <div className="loading"><span className="spinner" />Reading the list…</div> : (
+          <ul className="st-list">{kinds.map((k) => (
+            <li key={k.name}><div className="grow"><b>{k.name}</b>{k.own ? <small className="muted">The app’s own</small> : k.by && <small className="muted">Added by {k.by}{k.at ? ` · ${fmtDate(k.at)}` : ''}</small>}</div></li>))}</ul>)}
       </Card>
     </AppShell>
   )

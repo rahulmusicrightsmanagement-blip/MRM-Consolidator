@@ -21,7 +21,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import require_http_methods
 
-from . import changes, ipilist, remarks
+from . import changes, ipilist, kinds, remarks
 from .drive import DriveError
 from .engine import dataclean, export, ipi, review, songmerge, steps, typed
 from .engine.fill import fill_iprs_columns
@@ -791,7 +791,7 @@ def _checked(key, choice, data):
     if kind == "class" and data.get("type") is not None:   # the kind of version: an other version's only
         if choice not in ("version", "possible"):
             data.pop("type")
-        elif data["type"] not in review.VERSION_KINDS:
+        elif not kinds.known(data["type"]):   # the app's own, or one a reviewer added (Settings / the kind's popup)
             raise BadDecision(f"Unknown kind of version {data['type'][:40]!r}")
     if data.get("remark") is not None and (not isinstance(data["remark"], int) or isinstance(data["remark"], bool)):
         raise BadDecision("remark must be a number")
@@ -1184,6 +1184,7 @@ def client_steps(request, client_id):
         built["1"] = review.build(sheet, merge, decisions, clean, parsed)
         if request.GET.get("step") == "1":
             built["1"]["remarks"], built["1"]["remark_list"] = remarks.of(decisions), remarks.offered()
+            built["1"]["version_kinds"] = kinds.added()   # the kinds of version reviewers added, for everyone
             built["1"]["updates"] = changes.updates(client)   # last updated: the song to go on from
             # the names as the IPI / CAE list has them, for the review screens
             ipi.annotate_step(built["1"], index)
@@ -1264,11 +1265,15 @@ def _dsp_part(decisions, master, dsp, clean):
     # every recording the reviewer checked beside no LNV row is in the LNV – also while its song is not answered yet
     have = {x for v in part["versions"]["rows"] for x in v.get("sheet") or ()}
     by_row = {s["row"]: s for s in parsed["songs"]}
+    # the recordings of the songs added as new songs: never a second row (v2.2.1: the main version put in a section)
+    adding = {x for m in part["adds"] for q in [m.get("original") or {}, *(m.get("parts") or [])] for x in q.get("sheet") or ()}
     for x in plan["solo_rows"]:
-        found = dataclean.part_of(clean, x["id"])
+        found = dataclean.part_of(clean, x["id"], original=True)
         if not found:
             continue
         song, p = found
+        if set(p.get("sheet") or ()) & adding:
+            continue
         if set(p.get("sheet") or ()) & have:
             row = next(v for v in part["versions"]["rows"] if set(v.get("sheet") or ()) & set(p.get("sheet") or ()))
         else:
@@ -1278,11 +1283,19 @@ def _dsp_part(decisions, master, dsp, clean):
             row = {"lyricists": song["lyricists"], "composers": song["composers"], **p, "original": original}
             part["versions"]["rows"].append(row)
             have.update(p.get("sheet") or ())
+        if x.get("lead"):   # v2.2.1: the main version as the Original's new row – the song itself, no version
+            row["lead"] = True
         # Original held recordings only: this one is the row, the others' titles its work names, their ISRCs its own
         if x.get("alt"):
             row["alt"] = list(OrderedDict.fromkeys([*(row.get("alt") or []), *x["alt"]]))
         if x.get("isrcs"):
             row["isrcs"] = list(OrderedDict.fromkeys([*(row.get("isrcs") or []), *x["isrcs"]]))
+    # v2.2.1: the main version with a row of its own: its ISRCs leave the linked rows that only got them from it
+    mine = {i for x in plan["solo_rows"] if x.get("main") and (found := dataclean.part_of(clean, x["id"], original=True))
+            for i in found[1].get("isrcs") or ()}
+    if mine:
+        own = lambda k: set((by_row.get(int(k)) or {}).get("isrcs") or ()) if str(k).isdigit() else set()
+        part["isrcs"] = {k: [i for i in v if i not in mine or i in own(k)] for k, v in part["isrcs"].items()}
     # the titles the reviewer chose, where each recording lands (after the older Title picks: they win)
     titles = dataclean.titles_of(decisions, songmerge.titles_now(sheet, merge, decisions))
     titled, part["versions"], part["adds"] = dataclean.apply_titles(clean, part["versions"], part["adds"], titles)

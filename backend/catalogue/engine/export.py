@@ -843,6 +843,11 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         remark(last, v.get("remark"))
         if o.get("add"):
             o = {**o, "row": added.get(o["add"])}
+        if v.get("lead"):   # v2.2.1: the main version put in Original with no LNV row there – the song itself
+            _write_dsp_song(ws, layout, last, v, sn, {"version": "ORI"}, dsp=dsp)
+            changes.append([last, v["title"], "Added song", f"The main version, put in Original; not in the LNV; from {dsp['source']}"
+                            + (f" (ISRC {v['isrcs'][0]})" if v.get("isrcs") else "")])
+            continue
         _write_dsp_song(ws, layout, last, v, sn, {"version": "MOD", "language": o.get("language", ""),
                                                   "original_work": o["title"], "original_movie": o["album"]}, dsp=dsp)
         changes.append([last, v["title"], "Added version", f"{_version_of({**v, 'original': o})}; not in the LNV; from {dsp['source']}"
