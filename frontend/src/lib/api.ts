@@ -1,5 +1,5 @@
 import type {
-  ChangeT, CleanChoice, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
+  ChangeT, CleanChoice, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
 } from '../types'
 
 export class ApiError extends Error {
@@ -163,6 +163,9 @@ export const api = {
   addRemark: (name: string, help: string) => request<{ remarks: RemarkT[] }>('/api/remarks/', send({ name, help })).then((d) => d.remarks),
   updateRemark: (id: number, patch: { name?: string; help?: string; active?: boolean; move?: -1 | 1 }) => request<{ remarks: RemarkT[] }>(`/api/remarks/${id}/`, send(patch, 'PATCH')).then((d) => d.remarks),
   removeRemark: (id: number) => request<{ remarks: RemarkT[] }>(`/api/remarks/${id}/`, { method: 'DELETE' }).then((d) => d.remarks),
+  /** v2.2.1: the kinds of version (Other version), the app's and the ones reviewers added – one list for everyone. */
+  versionKinds: () => request<{ kinds: VersionKindT[] }>('/api/version-kinds/').then((d) => d.kinds),
+  addVersionKind: (name: string) => request<{ kinds: VersionKindT[] }>('/api/version-kinds/', send({ name })).then((d) => d.kinds),
   /** A list of the review screen as Excel. */
   listFile: async (clientId: number, name: string, sheets: ListSheet[]) => {
     const res = await fetch(`/api/clients/${clientId}/lists/`, { ...send({ name, sheets }), credentials: 'same-origin',

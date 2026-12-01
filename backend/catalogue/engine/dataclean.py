@@ -1525,7 +1525,7 @@ def lnv_versions(result, master_songs, moves=None):
     return {"rows": rows, "named": named}
 
 
-def part_of(result, rid):
+def part_of(result, rid, original=False):
     """A recording of the match by its id (its first sheet row): (its song, its part) – None when no song has it."""
     for kind in ("matched", "check"):
         for item in result.get(kind) or []:
@@ -1536,6 +1536,11 @@ def part_of(result, rid):
         for p in song.get("parts") or []:
             if rid in (p.get("sheet") or ()):
                 return song, p
+    if original:   # v2.2.1: the song's original too (the main version put in a section)
+        for item in [*(x["song"] for k in ("matched", "check") for x in result.get(k) or []), *(result.get("missing") or [])]:
+            o = item.get("original")
+            if o and rid in (o.get("sheet") or ()):
+                return item, o
     return None
 
 

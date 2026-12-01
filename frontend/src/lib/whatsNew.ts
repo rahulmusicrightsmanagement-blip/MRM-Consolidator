@@ -2,6 +2,16 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.2.1': [
+    'To check: each LNV row shows the LNV’s own values – its pencil changes the LNV row, not Muso.',
+    'Every match says how many fields match ("3/8 match"). Point at it or click: which ones.',
+    'The main version has Original · Other version · Delete too – also with no LNV row.',
+    'Other version first asks what kind of version it is. A kind added there is for everyone, once.',
+    'Other version: no main version column; an LNV row and its Muso recording are one column.',
+    'Original shows its one row once; the ones put there after it are marked "Alternative title".',
+    'Preview in LNV ends with a Version column. ✕ closes "What the Original keeps".',
+    'A narrow song list puts its filters under each other – none is cut off.',
+  ],
   '2.2.0': [
     "First match put in Original: pick what it keeps – Muso's value or the LNV's – field by field.",
     'The matches left are then compared with that Original. "What it keeps" changes it any time.',
