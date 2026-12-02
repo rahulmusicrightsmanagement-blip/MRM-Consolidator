@@ -1,5 +1,5 @@
 import type {
-  ChangeT, CleanChoice, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
+  ChangeT, CleanChoice, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
 } from '../types'
 
 export class ApiError extends Error {
@@ -137,9 +137,12 @@ export const api = {
   /** The final LNV: the stage 2 LNV with step 3's (IPRS) answers. */
   lnvUpdateUrl: (clientId: number) => `/api/clients/${clientId}/steps/lnv/`,
   /** The stage 1 LNV: the LNV with step 2's answers, A–Z by song or by album. */
-  /** rows: the songs checked in step 2 (the default) or every row of the LNV */
-  stage1Url: (clientId: number, order: LnvOrder = 'song', rows: 'checked' | 'all' = 'checked') =>
-    `/api/clients/${clientId}/steps/lnv/?stage=1${rows === 'all' ? '&rows=all' : ''}${order === 'album' ? '&order=album' : ''}`,
+  /** rows: the songs checked in step 2 (the default), only the completed ones (v2.3.0), or every row of the LNV */
+  stage1Url: (clientId: number, order: LnvOrder = 'song', rows: LnvRows = 'checked') =>
+    `/api/clients/${clientId}/steps/lnv/?stage=1${rows === 'checked' ? '' : `&rows=${rows}`}${order === 'album' ? '&order=album' : ''}`,
+  /** v2.3.0: the stage 1 LNV as rows to look at – read back from the very file the download gives. */
+  stage1Preview: (clientId: number, order: LnvOrder, rows: LnvRows) =>
+    request<LnvPreviewT>(`${api.stage1Url(clientId, order, rows)}&preview=1`),
   /** Mark Muso vs LNV completed (its result is kept as the stage 2 LNV), or open it again. */
   completeStage1: (clientId: number, done: boolean) => request<ClientDetail>(`/api/clients/${clientId}/stage1/`, send({ done })),
   stage2Url: (clientId: number) => `/api/clients/${clientId}/stage2/`,
@@ -157,6 +160,8 @@ export const api = {
   songForm: (clientId: number) => request<SongForm>(`/api/clients/${clientId}/songs/`),
   saveSong: (clientId: number, data: TypedData, log: ChangeLog, key?: string) => request<{ key: string }>(`/api/clients/${clientId}/songs/`, send({ data, log, key })),
   /** How the IPI / CAE list has a name. */
+  /** v2.3.0: the members a name typed may be – the very name (PA or PP) first, then names like it. */
+  ipiSuggest: (q: string) => request<{ list: boolean; exact: IpiHit[]; similar: IpiHit[] }>(`/api/ipi/suggest/?${new URLSearchParams({ q })}`),
   ipiLookup: (name: string) => request<{ found: { name: string; ipi: string } | null }>(`/api/ipi/lookup/?${new URLSearchParams({ name })}`).then((d) => d.found),
   /** The Remark dropdown's list (Settings), one for every user and client. */
   remarks: () => request<{ remarks: RemarkT[] }>('/api/remarks/').then((d) => d.remarks),
@@ -196,4 +201,11 @@ export const api = {
 }
 
 export type LnvOrder = 'song' | 'album'
+/** Which rows the stage 1 LNV holds: the songs checked in step 2, only the completed ones, or every row. */
+export type LnvRows = 'checked' | 'completed' | 'all'
+/** The stage 1 LNV's preview: its columns, and each row – the row in the file, what the app changed on it. */
+export type LnvPreviewT = { columns: string[]; total: number
+  rows: (Record<string, string> & { row: number; changes: string[]; marks?: Record<string, string> })[]
+  /** v2.4.0: what each colour of the file means */
+  colours?: { key: string; rgb: string; name: string; means: string }[] }
 export type IpiShow = 'all' | 'new' | 'updated'

@@ -192,3 +192,10 @@ def lookup(request):
     """GET /api/ipi/lookup/?name=&ipi= – how the list has one name (the review screens' "IPI List" value)."""
     r = index().resolve(request.GET.get("name") or "", norm_ipi(request.GET.get("ipi") or ""))
     return JsonResponse({"found": r})
+
+
+def suggest(request):
+    """GET /api/ipi/suggest/?q= – v2.3.0: the members a name typed may be (Customise): {"list": the IPI list is there,
+    "exact": [...], "similar": [...]} – each with its real name (PA), IPI, role and other names."""
+    idx = index()
+    return JsonResponse({"list": bool(idx), **idx.suggest((request.GET.get("q") or "")[:120])})

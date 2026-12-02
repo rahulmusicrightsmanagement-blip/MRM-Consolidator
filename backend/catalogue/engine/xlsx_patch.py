@@ -379,6 +379,13 @@ class PatchSheet:
         self.order = None
         # rows left out of the file (old row numbers) – an exact match's other rows, merged into one: only with order
         self.drop = set()
+        # v2.2.1: the columns in a new order – the old column of each new one, from column A (None: as they are). Columns
+        # not in it are left out; the ones after the sheet's last header follow its last one
+        self.columns = None
+        # the cells that take the look of another cell of their row: (row, column) -> that column (a new header)
+        self.like = {}
+        # the sheet's width with the columns the app added (the ones after it follow the new last column)
+        self.width = None
 
     def cell(self, row, col):
         return _Cell(self, row, col)
@@ -391,8 +398,9 @@ class PatchSheet:
     def max_row(self):
         return max([len(self.rows)] + [r for r, _ in self.values])
 
-    def save(self, log_rows, log_header, log_widths, log_name="MRM changes"):
-        """The workbook bytes: the first sheet with the changes, and a fresh sheet listing them."""
+    def save(self, log_rows, log_header, log_widths, log_name="MRM changes", extra=None):
+        """The workbook bytes: the first sheet with the changes, and a fresh sheet listing them. extra: one more sheet
+        before it – {"name", "header", "rows", "widths"} (v2.2.1: the MRM details)."""
         with zipfile.ZipFile(self.path) as z:
             files = {i.filename: z.read(i.filename) for i in z.infolist() if not i.is_dir()}
         _drop_calc_chain(files)
@@ -401,9 +409,11 @@ class PatchSheet:
         types = files["[Content_Types].xml"].decode("utf-8")
         styles = files["xl/styles.xml"].decode("utf-8")
 
-        # an earlier "MRM changes" sheet goes (this file may be a final LNV uploaded again)
-        m = re.search(rf'<sheet\b[^>]*name="{re.escape(log_name)}"[^>]*/>', workbook)
-        if m:
+        # an earlier "MRM changes" sheet goes (this file may be a final LNV uploaded again) – and the MRM details
+        for gone in [log_name] + ([extra["name"]] if extra else []):
+            m = re.search(rf'<sheet\b[^>]*name="{re.escape(escape(gone))}"[^>]*/>', workbook)
+            if not m:
+                continue
             rid = re.search(r'\bid="([^"]+)"', m.group(0)).group(1)
             target = re.search(rf'<Relationship\b[^>]*Id="{rid}"[^>]*/>', rels)
             dropped = "xl/" + re.search(r'Target="([^"]+)"', target.group(0)).group(1).lstrip("/").removeprefix("xl/")
@@ -425,6 +435,9 @@ class PatchSheet:
         sheet = compact_sheet(files[sheet_path].decode("utf-8"), visible)
         sheet, links = self._hyperlinks(sheet)
         sheet = self._patch_sheet(sheet, style_of)
+        if self.columns:
+            sheet = self._recolumn(sheet)
+            workbook = self._recolumn_names(workbook, first)
         if links:
             folder, _, base = sheet_path.rpartition("/")
             rels_path = f"{folder}/_rels/{base}.rels"
@@ -434,21 +447,24 @@ class PatchSheet:
                 f'<Relationship Id="{i}" Type="{HYPERLINK}" Target={quoteattr(u)} TargetMode="External"/>' for i, u in links.items()) + "</Relationships>").encode("utf-8")
         if self.order is not None:
             self._move_notes(files, sheet_path)
+        if self.columns:
+            self._recolumn_notes(files, sheet_path)
 
-        # the change list as a new sheet
-        n = 1
-        while f"xl/worksheets/sheet{n}.xml" in files:
-            n += 1
-        new_rid = "rIdMrm" + str(n)
-        sheet_id = max(int(x) for x in re.findall(r'sheetId="(\d+)"', workbook)) + 1
-        prefix = re.search(r'\s(\w+):id="', first).group(1)
-        workbook = workbook.replace("</sheets>", f'<sheet name="{escape(log_name)}" sheetId="{sheet_id}" {prefix}:id="{new_rid}"/></sheets>')
-        rels = rels.replace("</Relationships>", f'<Relationship Id="{new_rid}" Type="{WORKSHEET}" Target="worksheets/sheet{n}.xml"/></Relationships>')
-        types = types.replace("</Types>", f'<Override ContentType="{WORKSHEET_TYPE}" PartName="/xl/worksheets/sheet{n}.xml"/></Types>')
+        # the MRM details (when there are) and the change list as new sheets
+        for name, header, rows, widths in ([(extra["name"], extra["header"], extra["rows"], extra["widths"])] if extra else []) + [(log_name, log_header, log_rows, log_widths)]:
+            n = 1
+            while f"xl/worksheets/sheet{n}.xml" in files:
+                n += 1
+            new_rid = "rIdMrm" + str(n)
+            sheet_id = max(int(x) for x in re.findall(r'sheetId="(\d+)"', workbook)) + 1
+            prefix = re.search(r'\s(\w+):id="', first).group(1)
+            workbook = workbook.replace("</sheets>", f'<sheet name="{escape(name)}" sheetId="{sheet_id}" {prefix}:id="{new_rid}"/></sheets>')
+            rels = rels.replace("</Relationships>", f'<Relationship Id="{new_rid}" Type="{WORKSHEET}" Target="worksheets/sheet{n}.xml"/></Relationships>')
+            types = types.replace("</Types>", f'<Override ContentType="{WORKSHEET_TYPE}" PartName="/xl/worksheets/sheet{n}.xml"/></Types>')
+            files[f"xl/worksheets/sheet{n}.xml"] = self._log_sheet(header, rows, widths, header_style).encode("utf-8")
         files.update({"xl/workbook.xml": workbook.encode("utf-8"), "xl/_rels/workbook.xml.rels": rels.encode("utf-8"),
                       "[Content_Types].xml": types.encode("utf-8"), "xl/styles.xml": finish_styles().encode("utf-8"),
-                      sheet_path: short_refs(sheet).encode("utf-8"),
-                      f"xl/worksheets/sheet{n}.xml": self._log_sheet(log_header, log_rows, log_widths, header_style).encode("utf-8")})
+                      sheet_path: short_refs(sheet).encode("utf-8")})
         share_strings(files, sheet_path)
         return _zip(files)
 
@@ -537,7 +553,7 @@ class PatchSheet:
             edits.setdefault(r, {})[c] = [v, self.fills.get((r, c)), True]
         for (r, c), rgb in self.fills.items():
             edits.setdefault(r, {}).setdefault(c, [None, rgb, False])
-        self.columns = column_styles(xml)
+        self.columns_look = column_styles(xml)
         start = xml.index("<sheetData")
         head_end = xml.index(">", start) + 1
         if xml[head_end - 2] == "/":   # <sheetData/>
@@ -620,6 +636,210 @@ class PatchSheet:
         xml = re.sub(r'<mergeCells count="\d+"', lambda m: f'<mergeCells count="{len(re.findall("<mergeCell ", xml))}"', xml, count=1)
         return re.sub(r'<mergeCells count="0"\s*(?:/>|>\s*</mergeCells>)', "", xml)
 
+    # ---------------------------------------------------------------- v2.2.1: the columns in a new order
+
+    def _new_col(self):
+        """A function: an old column -> its new one (None: left out). Columns past the last header follow the last new one."""
+        new_of = {c: n for n, c in enumerate(self.columns, start=1)}
+        width = max(self.columns + [len(self.rows[0]) if self.rows else 0, self.width or 0])
+        last = len(self.columns)
+        return lambda c: new_of.get(c) if c <= width else min(last + c - width, MAX_COLS)
+
+    def _recolumn(self, xml):
+        """The sheet's columns put in self.columns: each cell with its column's new letter, in the new order; what names
+        cells by their column moves with them – widths and looks of the columns, formulas, links, colour rules,
+        dropdowns, merges, the filter, the frozen pane. A formula that names a column left out keeps its value only."""
+        col_new = self._new_col()
+        xml = full_refs(xml)
+        letter = lambda c: get_column_letter(c)
+        seen = [1]
+
+        def formula(m):
+            tag, text = m.group(1), m.group(2)
+            if 't="shared"' in tag or 't="array"' in tag or 't="dataTable"' in tag:
+                return ""
+            out = recolumn_formula(text or "", col_new)
+            return f"<f{tag}>{out}</f>" if out else ""
+
+        def row(m):
+            x = m.group(0)
+            tag = re.match(r"<row\b[^>]*?(/?)>", x)
+            if tag.group(1):
+                return x
+            cells = []
+            for c in CELL_RE.finditer(x, tag.end()):
+                ref = re.search(r'\br="([A-Z]+)(\d+)"', c.group(1))
+                n = col_new(column_index_from_string(ref.group(1))) if ref else None
+                if not n:
+                    continue
+                seen[0] = max(seen[0], n)
+                attrs = c.group(1).replace(ref.group(0), f'r="{letter(n)}{ref.group(2)}"', 1)
+                inner = c.group(2)
+                if inner and "<f" in inner:
+                    inner = re.sub(r"<f\b([^>]*?)(?:/>|>([^<]*)</f>)", formula, inner)
+                cells.append((n, f"<c{attrs}>{inner}</c>" if inner is not None else f"<c{attrs}/>"))
+            cells.sort(key=lambda t: t[0])
+            return re.sub(r'\sspans="[^"]*"', "", tag.group(0)) + "".join(t for _, t in cells) + "</row>"
+        start = xml.index("<sheetData")
+        end = xml.index("</sheetData>") if "</sheetData>" in xml else len(xml)
+        head, body, tail = xml[:start], ROW_RE.sub(row, xml[start:end]), xml[end:]
+
+        def ref_of(tok):   # one address or range – None when every column of it is left out
+            m = re.fullmatch(r"(\$?)([A-Z]{1,3})(\$?)(\d*)(?::(\$?)([A-Z]{1,3})(\$?)(\d*))?", tok)
+            if not m:
+                return tok   # rows only (2:2) or something else: as it is
+            a = column_index_from_string(m.group(2))
+            if not m.group(6):
+                n = col_new(a)
+                return f"{m.group(1)}{letter(n)}{m.group(3)}{m.group(4)}" if n else None
+            b = column_index_from_string(m.group(6))
+            ns = [n for n in map(col_new, range(a, b + 1)) if n]
+            if not ns:
+                return None
+            return f"{m.group(1)}{letter(min(ns))}{m.group(3)}{m.group(4)}:{m.group(5)}{letter(max(ns))}{m.group(7)}{m.group(8)}"
+
+        # the columns' widths and looks
+        cm = re.search(r"<cols>(.*?)</cols>", head, re.S)
+        if cm:
+            per = {}
+            for t in COL_RE.findall(cm.group(1)):
+                rest = re.sub(r'\s(?:min|max)="[^"]*"', "", t)[4:-2].strip()
+                for c in range(int(_attr(t, "min")), min(int(_attr(t, "max")), MAX_COLS) + 1):
+                    n = col_new(c)
+                    if n:
+                        per[n] = rest
+            out, run = [], None
+            for n in sorted(per):
+                if run and n == run[1] + 1 and per[n] == run[2]:
+                    run[1] = n
+                else:
+                    if run:
+                        out.append(run)
+                    run = [n, n, per[n]]
+            if run:
+                out.append(run)
+            tags = "".join(f'<col min="{a}" max="{b}"{(" " + r) if r else ""}/>' for a, b, r in out)
+            head = head[:cm.start()] + (f"<cols>{tags}</cols>" if tags else "") + head[cm.end():]
+        # the frozen pane and the selection
+        def pane(m):
+            t = m.group(0)
+            at = re.search(r'\stopLeftCell="([^"]+)"', t)
+            if at:
+                new = ref_of(at.group(1)) or f"{letter((int(_attr(t, 'xSplit') or 0) or 0) + 1)}{re.sub(r'[A-Z$]', '', at.group(1)) or 1}"
+                t = t.replace(at.group(0), f' topLeftCell="{new}"')
+            return t
+        head = re.sub(r"<pane\b[^>]*/>", pane, head)
+
+        def selection(m):
+            t = m.group(0)
+            for name in ("activeCell", "sqref"):
+                at = re.search(rf'\s{name}="([^"]+)"', t)
+                if at:
+                    toks = [x for x in (ref_of(y) for y in at.group(1).split()) if x] or ["A2"]
+                    t = t.replace(at.group(0), f' {name}="{toks[0] if name == "activeCell" else " ".join(toks)}"')
+            return t
+        head = re.sub(r"<selection\b[^>]*/>", selection, head)
+        head = re.sub(r'(<dimension ref="[A-Z]+\d+:)[A-Z]+(\d+)"', lambda d: f'{d.group(1)}{letter(seen[0])}{d.group(2)}"', head, count=1)
+
+        # links, merges, colour rules, dropdowns, the filter
+        tail = re.sub(r'<hyperlink\b[^>]*?\sref="([^"]+)"[^>]*?/>',
+                      lambda m: (m.group(0).replace(f'ref="{m.group(1)}"', f'ref="{ref_of(m.group(1))}"') if ref_of(m.group(1)) else ""), tail)
+        tail = re.sub(r"<hyperlinks>\s*</hyperlinks>", "", tail)
+
+        def merge(m):
+            a, b = m.group(1).split(":")
+            na, nb = ref_of(a), ref_of(b)
+            return f'<mergeCell ref="{na}:{nb}"/>' if na and nb else ""
+        tail = re.sub(r'<mergeCell ref="([A-Z]+\d+:[A-Z]+\d+)"\s*/>', merge, tail)
+        tail = re.sub(r'<mergeCells count="\d+"', lambda m: f'<mergeCells count="{len(re.findall("<mergeCell ", tail))}"', tail, count=1)
+        tail = re.sub(r'<mergeCells count="0"\s*(?:/>|>\s*</mergeCells>)', "", tail)
+
+        def ruled(m):   # a colour rule or dropdown: its cells and its formulas
+            whole, refs = m.group(0), m.group(2).split()
+            refs = [x for x in (ref_of(y) for y in refs) if x]
+            if not refs:
+                return ""
+            lost = []
+
+            def f(x):
+                out = recolumn_formula(x.group(2), col_new)
+                if out is None:
+                    lost.append(1)
+                return f"<{x.group(1)}>{out or x.group(2)}</{x.group(1)}>"
+            whole = re.sub(r"<(formula\d?)>([^<]*)</\1>", f, whole)
+            return "" if lost else whole.replace(m.group(1) + m.group(2) + '"', m.group(1) + " ".join(refs) + '"', 1)
+        tail = re.sub(r'<conditionalFormatting\b[^>]*?(\ssqref=")([^"]+)"[^>]*>.*?</conditionalFormatting>', ruled, tail, flags=re.S)
+        tail = re.sub(r'<dataValidation\b[^>]*?(\ssqref=")([^"]+)"[^>]*?(?:/>|>.*?</dataValidation>)', ruled, tail, flags=re.S)
+        tail = re.sub(r'<dataValidations count="\d+"', lambda m: f'<dataValidations count="{len(re.findall("<dataValidation ", tail))}"', tail, count=1)
+        tail = re.sub(r'<dataValidations count="0"\s*(?:/>|>\s*</dataValidations>)', "", tail)
+
+        def autofilter(m):
+            t = m.group(0)
+            ref = re.search(r'\sref="([^"]+)"', t)
+            new = ref_of(ref.group(1)) if ref else None
+            if not new:
+                return ""
+            start_old = column_index_from_string(re.match(r"\$?([A-Z]+)", ref.group(1)).group(1))
+            start_new = column_index_from_string(re.match(r"\$?([A-Z]+)", new).group(1))
+
+            def column(c):
+                n = col_new(start_old + int(c.group(2)))
+                return f"{c.group(1)}{n - start_new}{c.group(3)}" if n and n >= start_new else ""
+            t = re.sub(r'(<filterColumn\b[^>]*?colId=")(\d+)("[^>]*?(?:/>|>.*?</filterColumn>))', column, t, flags=re.S)
+            return t.replace(ref.group(0), f' ref="{new}"', 1)
+        tail = re.sub(r"<autoFilter\b[^>]*?(?:/>|>.*?</autoFilter>)", autofilter, tail, flags=re.S)
+        # Excel's newer colour rules (in the sheet's extensions): their cells too
+        tail = re.sub(r"<xm:sqref>([^<]+)</xm:sqref>",
+                      lambda m: f"<xm:sqref>{' '.join(x for x in (ref_of(y) for y in m.group(1).split()) if x) or m.group(1)}</xm:sqref>", tail)
+        return head + body + tail
+
+    def _recolumn_names(self, workbook, first):
+        """The workbook's names over the first sheet (the filter's range, a print area) follow its columns."""
+        name = _attr(first, "name") or ""
+        col_new = self._new_col()
+        quoted = re.escape(escape(name).replace("'", "''"))
+
+        def ref(m):
+            parts = m.group(2).split(":")
+            ms = [re.fullmatch(r"(\$?)([A-Z]{1,3})(\$?\d*)", p) for p in parts]
+            if not all(ms):
+                return m.group(0)
+            cols = [column_index_from_string(x.group(2)) for x in ms]
+            ns = [n for n in map(col_new, range(cols[0], cols[-1] + 1)) if n]
+            if not ns:
+                return m.group(0)
+            new = [f"{ms[0].group(1)}{get_column_letter(min(ns))}{ms[0].group(3)}"] + ([f"{ms[-1].group(1)}{get_column_letter(max(ns))}{ms[-1].group(3)}"] if len(ms) > 1 else [])
+            return m.group(1) + ":".join(new)
+
+        def one(m):
+            return re.sub(rf"((?:'{quoted}'|{re.escape(escape(name))})!)(\$?[A-Z]{{1,3}}\$?\d*(?::\$?[A-Z]{{1,3}}\$?\d*)?)", ref, m.group(0))
+        return re.sub(r"<definedName\b[^>]*>[^<]*</definedName>", one, workbook)
+
+    def _recolumn_notes(self, files, sheet_path):
+        """The notes and comments follow their columns (one on a column left out goes with it)."""
+        folder, _, base = sheet_path.rpartition("/")
+        rels = files.get(f"{folder}/_rels/{base}.rels", b"").decode("utf-8")
+        col_new = self._new_col()
+        for target in re.findall(r'Target="([^"]*(?:comments|threadedComment|vmlDrawing)[^"]*)"', rels):
+            path = target.lstrip("/") if target.startswith("/") else "xl/" + target.removeprefix("../")
+            if path not in files:
+                continue
+            text = files[path].decode("utf-8")
+
+            def note(m):
+                n = col_new(column_index_from_string(m.group(3)))
+                return m.group(0).replace(f'ref="{m.group(3)}{m.group(4)}"', f'ref="{get_column_letter(n)}{m.group(4)}"', 1) if n else ""
+            text = re.sub(r'<(comment|threadedComment)\b([^>]*?)\sref="([A-Z]+)(\d+)"[^>]*?(?:/>|>.*?</\1>)', note, text, flags=re.S)
+
+            def shape(m):
+                c = re.search(r"<x:Column>(\d+)</x:Column>", m.group(0))
+                if not c:
+                    return m.group(0)
+                n = col_new(int(c.group(1)) + 1)
+                return m.group(0).replace(c.group(0), f"<x:Column>{n - 1}</x:Column>") if n else ""
+            text = re.sub(r"<v:shape\b.*?</v:shape>", shape, text, flags=re.S)
+            files[path] = text.encode("utf-8")
+
     def _row(self, r, old, edits, style_of):
         """One <row>: its old cells, the edited ones rewritten, new ones added in column order."""
         cells, col = {}, 0
@@ -629,11 +849,14 @@ class PatchSheet:
             ref = re.search(r'\br="([A-Z]+)\d+"', m.group(1))
             col = column_index_from_string(ref.group(1)) if ref else col + 1
             cells[col] = (m.group(1), m.group(2), m.group(0))
+        like = {c: self.like[(r, c)] for c in edits if (r, c) in self.like}
         for c, (value, rgb, has_value) in edits.items():
             attrs, inner, _ = cells.get(c, ("", None, ""))
+            if c in like and c not in cells and not rgb:   # a new header: the look of the one beside it
+                attrs = (cells.get(like[c]) or ("",))[0] or (f' s="{self.columns_look.get(like[c])}"' if self.columns_look.get(like[c]) else "")
             s = re.search(r'\bs="(\d+)"', attrs)
             # a cell the sheet has no entry for has its row's look, else its column's
-            style = style_of(int(s.group(1)) if s else None if c in cells else own if own is not None else self.columns.get(c), rgb)
+            style = style_of(int(s.group(1)) if s else None if c in cells else own if own is not None else self.columns_look.get(c), rgb)
             ref = f"{get_column_letter(c)}{r}"
             st = f' s="{style}"' if style is not None else ""
             if not has_value:   # only the colour changes
@@ -666,3 +889,23 @@ class PatchSheet:
                 '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
                 f'<cols>{cols}</cols><sheetData>{"".join(body)}</sheetData></worksheet>')
 
+
+def recolumn_formula(text, col_new):
+    """A formula after its sheet's columns moved: its references into this sheet follow their columns. None when one names
+    a column left out: the cell then keeps its value only."""
+    lost = []
+
+    def col(part):   # "$B$" – the letters between the dollars
+        m = re.fullmatch(r"(\$?)([A-Z]{1,3})(\$?)", part)
+        n = col_new(column_index_from_string(m.group(2)))
+        if not n:
+            lost.append(part)
+            return part
+        return f"{m.group(1)}{get_column_letter(n)}{m.group(3)}"
+
+    def ref(m):
+        if m.group(1) or m.group(2):
+            return m.group(0)
+        return f"{col(m.group(3))}{m.group(4)}" + (f":{col(m.group(5))}{m.group(6)}" if m.group(5) else "")
+    out = REF_RE.sub(ref, text)
+    return None if lost else out

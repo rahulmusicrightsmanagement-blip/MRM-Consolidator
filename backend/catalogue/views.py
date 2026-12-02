@@ -710,7 +710,7 @@ CLEAN_CHOICES = {"dup": {"duplicate", "different"}, "isrc": {"owner", "neither"}
                  "writer": {"ignore", "keep"}, "pub": {"same", "different"},
                  # a value the LNV keeps where it and Muso differ: Muso's, typed, the IPI / CAE list's name, or the LNV's own
                  # spelled out (it then keeps its name over the list's)
-                 "pick": {"muso", "custom", "ipi", "lnv"},
+                 "pick": {"muso", "custom", "ipi", "lnv", "blank"},   # blank (v2.3.2): the cell left empty, whatever the LNV has
                  # LNV rows a song is not · a song added to another song's name · a song typed by the reviewer
                  "off": {"rows"}, "family": {"join"}, "song": {"typed"},
                  # why a song is mapped (the Remark dropdown): a recording's ISRC, else its sheet row
@@ -1227,7 +1227,7 @@ def _dsp_part(decisions, master, dsp, clean):
     choice = lambda item: (item.get("decision") or {}).get("choice")
     # fields the reviewer left blank on purpose: nothing fills them
     blank = {tuple(k.split(":", 2)[1:]) for k, d in decisions.items()
-             if k.startswith("pick:") and d.get("choice") == "lnv" and not (d.get("data") or {}).get("value")}
+             if k.startswith("pick:") and (d.get("choice") == "blank" or d.get("choice") == "lnv" and not (d.get("data") or {}).get("value"))}
     part = {
         "fills": [f for f in clean["fills"] if choice(f) == "accept" and (str(f["row"]), review.FILL_FIELDS.get(f["field"], f["field"])) not in blank],
         "adds": [m for m in clean["missing"] if choice(m) == "add"],
@@ -1240,7 +1240,7 @@ def _dsp_part(decisions, master, dsp, clean):
                    **({"why": "typed by the reviewer"} if d.get("choice") == "custom" else {}),
                    **({"why": "the name in the IPI / CAE list, chosen by the reviewer", "ipis": (d.get("data") or {}).get("ipis") or []}
                       if d.get("choice") == "ipi" else {})}
-                  for k, d in decisions.items() if k.startswith("pick:") and d.get("choice") in ("muso", "custom", "ipi")],
+                  for k, d in decisions.items() if k.startswith("pick:") and d.get("choice") in ("muso", "custom", "ipi", "blank")],
         # the fields where the reviewer chose a value (the LNV's own too): the IPI / CAE list does not change their names
         "kept": sorted({(int(k.split(":")[1]), k.split(":", 2)[2]) for k, d in decisions.items() if k.startswith("pick:")}),
         "ipi": ipilist.index(),
@@ -1250,13 +1250,16 @@ def _dsp_part(decisions, master, dsp, clean):
     # each version of a song the LNV lacks gets a row of its own
     parsed = _cached(f"master-parsed-{master.id}-{ENGINE_VERSION}", lambda: parse_master(master.file.path))
     sheet, merge = _dsp_sheet(dsp)
+    # v2.3.0: every ISRC the LNV has for a row – its society columns' too: a blank ISRC cell gets them
+    part["lnv_isrcs"] = {s["row"]: s["isrcs"] for s in parsed["songs"] if s.get("isrcs")}
     step = review.build(sheet, merge, decisions, clean, parsed)
     arrange = review.families(step["cases"])
     # the sections of step 2: an exact match is one row (its other rows merged into it), the possible matches and the
     # other versions one row each under it
     plan = review.export_plan(step["cases"], decisions, arrange)
     arrange = {**arrange, "rows": {**plan["rows"], **(arrange.get("rows") or {})}, "rank": plan["rank"], "isrc_rank": plan["isrc_rank"],
-               "keep": {r: m["family"] for r, m in plan["keep"].items()}, "checked": plan["checked"], "isrc_checked": plan["isrc_checked"]}
+               "keep": {r: m["family"] for r, m in plan["keep"].items()}, "checked": plan["checked"], "isrc_checked": plan["isrc_checked"],
+               "isrc_family": plan["isrc_family"]}
     part["typed"] = _typed_part(step["typed"], parsed, arrange)
     part["versions"] = dataclean.lnv_versions(clean, parsed["songs"], songmerge.moves(decisions))
     # a recording put in Original gets no row of its own (the Original row has it), nor does a deleted one
@@ -1299,7 +1302,9 @@ def _dsp_part(decisions, master, dsp, clean):
     # the titles the reviewer chose, where each recording lands (after the older Title picks: they win)
     titles = dataclean.titles_of(decisions, songmerge.titles_now(sheet, merge, decisions))
     titled, part["versions"], part["adds"] = dataclean.apply_titles(clean, part["versions"], part["adds"], titles)
-    part["picks"] += titled
+    # v2.3.3: a title chosen for one LNV row by itself ("pick:<row>:Title") wins there over its recording's
+    own_titles = {int(k.split(":")[1]) for k, d in decisions.items() if k.startswith("pick:") and k.endswith(":Title") and d.get("choice")}
+    part["picks"] += [t for t in titled if t["row"] not in own_titles]
     # the work name of the source that was not kept: the Alternative Work Name
     part["alternatives"] = dataclean.alternative_names(clean, titles, parsed["songs"])
     # why a song was mapped: the Remark column, on the row the song has or gets
@@ -1309,9 +1314,10 @@ def _dsp_part(decisions, master, dsp, clean):
     # Deleted in step 2: the LNV row leaves the file
     part["delete"] = sorted(set(plan["delete"]))
     # the Original's one row: its other rows go, their titles join its Alternative Work Name, their ISRCs its ISRC cell
-    part["merge"] = {}
+    part["merge"], part["links"] = {}, {}
     for keep, m in plan["keep"].items():
         part["merge"][keep] = m["drop"]
+        part["links"][keep] = m.get("links") or []   # v2.4.0: every link goes on the Original
         if m["drop"] or len(m["names"]) > 1:
             chosen = next((p["value"] for p in reversed(part["picks"]) if p["row"] == keep and p["field"] == "Title" and p.get("value")), None)
             final = (chosen[0] if isinstance(chosen, list) else chosen) or m["names"][0]
@@ -1330,8 +1336,12 @@ def _stage1_lnv(client, order="song", rows="all"):
     if not master:
         return None
     part, arrange = _dsp_part(decisions, master, dsp, clean)
-    # rows="checked": only the songs checked in step 2 (the download); "all": every row of the LNV (the stage 2 LNV)
-    return export.final_report(master.file.path, dsp=part, arrange={**arrange, "only_checked": rows == "checked"}, order=order)
+    # rows="checked": only the songs checked in step 2 (the download); "completed": only the songs saved to the LNV after
+    # their preview (v2.3.0); "all": every row of the LNV (the stage 2 LNV)
+    only = {"only_checked": rows in ("checked", "completed")}
+    if rows == "completed":
+        only["only_families"] = set(review.completed_of(decisions))
+    return export.final_report(master.file.path, dsp=part, arrange={**arrange, **only}, order=order)
 
 
 ORDERS = ("song", "album")
@@ -1347,11 +1357,13 @@ def lnv_update_export(request, client_id):
     try:
         if request.GET.get("stage") == "1":
             # the songs checked in step 2 (the default) – or ?rows=all, every row of the LNV
-            rows = "all" if request.GET.get("rows") == "all" else "checked"
+            rows = request.GET.get("rows") if request.GET.get("rows") in ("all", "completed") else "checked"
             content = _stage1_lnv(client, order, rows)
             if content is None:
                 return JsonResponse({"error": "Upload the LNV master first"}, status=409)
-            return _xlsx(content, f"{name}_LNV_stage1{'_checked' if rows == 'checked' else ''}{'_by_album' if order == 'album' else ''}_{date.today()}")
+            if request.GET.get("preview") == "1":   # v2.3.0: the very file, as rows to look at before downloading it
+                return JsonResponse(export.lnv_preview(content))
+            return _xlsx(content, f"{name}_LNV_stage1{'' if rows == 'all' else '_' + rows}{'_by_album' if order == 'album' else ''}_{date.today()}")
         run = _iprs_run(client)
         result = compute(run) if run else None
         lnv2 = client.stage2_master()

@@ -831,6 +831,24 @@ class DriveStorageTests(TestCase):
 
 # ---------------------------------------------------------------- data clean (LNV against one DSP sheet)
 
+def merged_rows(wb):
+    """The downloaded LNV's first sheet as rows, its header first – v2.2.1: with the MRM details sheet's columns (Checked as,
+    Row in the uploaded LNV, Main version, Original Work, Remark) after the LNV's, each row with its line's values."""
+    rows = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+    # the header as the tests name it: the LNV Final Format writes 'Artist CAE 1 ', 'VERSION\xa0 *'
+    rows[0] = [" ".join(h.replace("\xa0", " ").split()) if isinstance(h, str) else h for h in rows[0]]
+    if "MRM details" not in wb.sheetnames:
+        return rows
+    lines = [list(r) for r in wb["MRM details"].iter_rows(values_only=True)]
+    extra = lines[0][3:]
+    width = len(rows[0])
+    rows = [r + [None] * (width - len(r)) + [None] * len(extra) for r in rows]
+    rows[0][width:] = extra
+    for line in lines[1:]:
+        rows[line[0] - 1][width:] = line[3:]
+    return rows
+
+
 def _lnv_file(path, rows):
     """A small LNV master: (title, isrc, movie, composer, author)."""
     wb = openpyxl.Workbook()
@@ -1112,7 +1130,7 @@ class DataCleanEngineTests(TestCase):
         out = f"{self.tmp}/final.xlsx"
         with open(out, "wb") as f:
             f.write(export.final_report(f"{self.tmp}/lnv.xlsx", dsp={"fills": [], "adds": [], "repeats": [], "source": "Muso", "versions": plan}))
-        rows = [list(x) for x in load_workbook(out).active.iter_rows(values_only=True)]
+        rows = merged_rows(load_workbook(out))
         head = rows[0]
         added = next(x for x in rows if x[1] == "Pyaar Ka Geet - Lofi Flip")
         self.assertEqual((added[head.index("ISRC")], added[head.index("Original Work")], added[head.index("Original Movie / Album")]),
@@ -1187,7 +1205,7 @@ class DataCleanEngineTests(TestCase):
         with open(out, "wb") as f:
             f.write(export.final_report(f"{self.tmp}/lnv.xlsx", dsp={"fills": [], "adds": adds, "repeats": [], "source": "Muso",
                                                                        "versions": plan, "picks": picks}))
-        rows = [list(x) for x in load_workbook(out).active.iter_rows(values_only=True)]
+        rows = merged_rows(load_workbook(out))
         self.assertEqual(rows[1][1], "Pyaar Ka Geet (Film A)")
         # every LNV row the song is linked to, and the mapped recording's own row
         self.assertEqual(sum(1 for x in rows if x[1] == "Pyaar Ka Geet (Film A)"), len(song["links"]) + 1)
@@ -1287,7 +1305,7 @@ class DataCleanApiTests(TestCase):
         self.assertIn("Typed Film", cells)
         self.assertIn("Malik Varma", cells)
         # linked to row 6: not added as a new row – its name is that row's alternative work name (v1.7)
-        rows = [[c for c in r] for r in wb.active.iter_rows(values_only=True)]
+        rows = merged_rows(wb)
         self.assertNotIn("Brand New Hit", [r[rows[0].index("Work*")] for r in rows])
         self.assertEqual([r[rows[0].index("Alternate Work")] for r in rows].count("Brand New Hit"), 1)
 
@@ -1430,10 +1448,10 @@ class StepsApiTests(TestCase):
         self.assertNotIn("Brand New Hit", [r[1] for r in log.iter_rows(min_row=2, values_only=True)])
         # the rows A–Z, each song's rows together under its main version (the oldest Muso recording with no tag), with
         # the main version's row and title, and the row each one had in the uploaded LNV
-        sheet = openpyxl.load_workbook(io.BytesIO(res.content)).worksheets[0]
-        head = [c.value for c in sheet[1]]
+        sheet = merged_rows(openpyxl.load_workbook(io.BytesIO(res.content)))
+        head = sheet[0]
         got = [(r[1], r[head.index("Main version row")], r[head.index("Main version title")], r[head.index("Row in the uploaded LNV")])
-               for r in sheet.iter_rows(min_row=2, values_only=True) if r[1]]
+               for r in sheet[1:] if r[1]]
         self.assertEqual(got, [("Dil Ki Baat", 2, "Dil Ki Baat", 4), ("Neend Na Aaye", 3, "Neend Na Aaye", 6),
                                ("Pyaar Ka Geet", 4, "Pyaar Ka Geet", 2), ("Pyaar Ka Geet - Lofi Flip", 4, "Pyaar Ka Geet", None),
                                ("Pyar Ka Geet", 4, "Pyaar Ka Geet", 3), ("Some Other Song", 7, "Some Other Song", 5)])
@@ -1495,7 +1513,8 @@ class StepsApiTests(TestCase):
         albums = [r[head.index("Movie Name *")] for r in book.worksheets[0].iter_rows(min_row=2, values_only=True) if r[1]]
         self.assertEqual(albums, sorted(albums, key=lambda a: (a or "~").lower()))
         self.assertEqual(titles(by_album.content)[-1], "Some Other Song")   # Film X
-        self.assertEqual(next(book["MRM changes"].iter_rows(min_row=2, values_only=True))[2], "Sorted A–Z by album")
+        # (v2.4.0: what the colours mean comes first)
+        self.assertEqual([r[2] for r in book["MRM changes"].iter_rows(min_row=2, max_row=3, values_only=True)], ["Colours", "Sorted A–Z by album"])
 
         done = self.client.post(f"/api/clients/{cid}/stage1/", {"done": True}, content_type="application/json").json()
         self.assertEqual(done["client"]["stage1"]["by"], "team@example.com")
@@ -1549,7 +1568,7 @@ class StepsApiTests(TestCase):
         self.assertNotIn("Brand New Hit", [c["title"] for c in step["cases"]])
         res = self.client.get(f"/api/clients/{cid}/steps/lnv/")
         self.assertEqual(res.status_code, 200, res.content[:300])
-        rows = [list(x) for x in openpyxl.load_workbook(io.BytesIO(res.content)).active.iter_rows(values_only=True)]
+        rows = merged_rows(openpyxl.load_workbook(io.BytesIO(res.content)))
         head = rows[0]
         added = next(x for x in rows if x[1] == "Brand New Hit (Remake)")
         self.assertEqual(added[head.index("Original Work")], "Pyaar Ka Geet")
@@ -1684,7 +1703,7 @@ class IpiApiTests(TestCase):
         res = self.client.get(f"/api/clients/{cid}/steps/lnv/?stage=1&rows=all")
         self.assertEqual(res.status_code, 200)
         wb = openpyxl.load_workbook(io.BytesIO(res.content))
-        sheet = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+        sheet = merged_rows(wb)
         changes = [" ".join(str(c) for c in r if c is not None) for r in wb["MRM changes"].iter_rows(values_only=True)]
         return sheet, changes
 
@@ -1770,7 +1789,7 @@ class IpiApiTests(TestCase):
         at = lambda n: next(r for r in sheet[1:] if r[head.index("Row in the uploaded LNV")] == n)   # the download is A–Z
         row2 = at(2)
         self.assertEqual(row2[head.index("Composer Name 1")], "Ravi Kumar Verma")
-        self.assertEqual(row2[head.index("Artist CAE 1")], 111111111)
+        self.assertEqual(row2[head.index("Composer Name 1") + 1], 111111111)   # (its CAE: the column after the name)
         self.assertTrue(any("Composer – IPI / CAE list" in c and "VERMA, RAVI KUMAR → Ravi Kumar Verma" in c for c in changes), changes)
         self.assertNotIn("VERMA, RAVI KUMAR", [c for r in sheet for c in r])
 
@@ -1786,10 +1805,10 @@ class IpiApiTests(TestCase):
         sheet, changes = self._lnv_cells(cid)
         at = lambda n: next(r for r in sheet[1:] if r[head.index("Row in the uploaded LNV")] == n)
         self.assertEqual(at(2)[head.index("Composer Name 1")], "VERMA, RAVI KUMAR")
-        self.assertIsNone(at(2)[head.index("Artist CAE 1")])
+        self.assertIsNone(at(2)[head.index("Composer Name 1") + 1])
         self.assertEqual(at(2)[head.index("Author Name 1")], "BAKSHI, ANAND")   # a name the list does not know stays as written
         row6 = at(6)
-        self.assertEqual((row6[head.index("Author Name 1")], row6[head.index("Artist CAE 2")]), ("Lata Dinanath Mangeshkar", 333333331))
+        self.assertEqual((row6[head.index("Author Name 1")], row6[head.index("Author Name 1") + 1]), ("Lata Dinanath Mangeshkar", 333333331))
         self.assertTrue(any("Lyricist changed" in c and "the name in the IPI / CAE list" in c for c in changes), changes)
 
     def test_deleted_songs_and_new_rows(self):
@@ -1910,7 +1929,7 @@ class SongWorkTests(TestCase):
         res = self.client.get(f"/api/clients/{self.cid}/steps/lnv/?stage=1&rows=all")
         self.assertEqual(res.status_code, 200)
         wb = openpyxl.load_workbook(io.BytesIO(res.content))
-        rows = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+        rows = merged_rows(wb)
         return rows[0], rows[1:], [" ".join(str(c) for c in r if c is not None) for r in wb["MRM changes"].iter_rows(values_only=True)]
 
     TYPED = {"title": "Typed Song", "album": "Film T", "isrc": "in-xy1-23-00777", "to": "INXY12300011", "to_title": "Pyaar Ka Geet",
@@ -1994,8 +2013,10 @@ class SongWorkTests(TestCase):
         at = lambda h: r[head.index(h)]
         self.assertEqual((at("ISRC"), at("Movie Name *"), at("Label *"), at("Release Year(YYYY) *"), at("VERSION *")), ("INXY12300777", "Film T", "Saregama", 2020, "MOD"))
         self.assertEqual((at("Website1"), at("Website2"), at("YouTube"), at("SPOTIFY ID")), (self.TYPED["links"][0], self.TYPED["links"][2], self.TYPED["links"][1], "2HNG9q8rXbnijbPTwCMgsb"))
-        self.assertEqual((at("Composer Name 1"), at("Artist CAE 3"), at("Role 3"), at("Performance share 3")), ("Ravi Kumar Verma", 111111111, "C", 50))
-        self.assertEqual((at("Author Name 1"), at("Artist CAE 5"), at("Singer Name 1"), at("Artist CAE 1")), ("Anand Bakshi", 333333331, "Some Singer", None))
+        # (a person's CAE, role and shares: the columns after the name – the LNV Final Format numbers them its own way)
+        after = lambda h, k: r[head.index(h) + k]
+        self.assertEqual((at("Composer Name 1"), after("Composer Name 1", 1), after("Composer Name 1", 3), after("Composer Name 1", 4)), ("Ravi Kumar Verma", 111111111, "C", 50))
+        self.assertEqual((at("Author Name 1"), after("Author Name 1", 1), at("Singer Name 1"), after("Singer Name 1", 1)), ("Anand Bakshi", 333333331, "Some Singer", None))
         self.assertEqual((at("Original Work"), at("Main version title")), ("Pyaar Ka Geet", "Pyaar Ka Geet"))
         self.assertTrue(any("Added song (typed)" in x for x in log), log)
         # corrected, then removed

@@ -33,8 +33,8 @@ export const pickItem = (k: string, v: string | string[], recs: CaseRecord[], ln
   const f = k.split(':').slice(2).join(':')
   // the very names, as written: 'RAM KRISHNA' kept from the LNV is not 'Ram Krishna' from the IPI / CAE list
   const exact = (a: string | string[] | undefined) => JSON.stringify(list(a)) === JSON.stringify(list(v))
-  // left as the LNV has it: blank
-  if (!list(v).length) return { key: k, choice: 'lnv', data: { value: [] } }
+  // left blank: a blank LNV field stays blank (nothing fills it); one the LNV has a value in is emptied (v2.3.2)
+  if (!list(v).length) return { key: k, choice: lnv && list(lnv.fields[f]).length ? 'blank' : 'lnv', data: { value: [] } }
   if (lnv && list(lnv.fields[f]).length && exact(lnv.fields[f])) return { key: k, choice: 'lnv', data: { value: v } }
   const ipi = [lnv, ...recs].map((r) => ipiOf(r, f)).find((x) => x && exact(x.names))
   if (ipi) return { key: k, choice: 'ipi', data: { value: v, ipis: ipi.ids } }

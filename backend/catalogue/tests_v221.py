@@ -68,3 +68,109 @@ class MainVersionSectionTests(Base):
         self.assertEqual(self.rows_with("INAA19000032", rows), [r for r in rows if r["Row in the uploaded LNV"] == 4 and "INAA19000032" in str(r["ISRC"])])
         self.save({"key": f"class:m{mid}", "choice": "deleted"})
         self.assertEqual([r for r in self.rows_with("INAA19000032") if not r["Row in the uploaded LNV"]], [])
+
+
+# ---------------------------------------------------------------- the LNV Final Format (Docs/LNV Final Format.xlsx)
+
+import io   # noqa: E402
+
+import openpyxl   # noqa: E402
+from openpyxl.styles import PatternFill   # noqa: E402
+from openpyxl.utils import get_column_letter   # noqa: E402
+
+from .engine.export import LNV_FORMAT   # noqa: E402
+from .tests_v17 import HEAD, LNV   # noqa: E402
+
+
+class FinalFormatTests(Base):
+    """Every downloaded LNV has the format's columns in its order – 'Orginal Title' and 'Track version' after Movie Name –
+    and the app's own columns on the MRM details sheet, line by line beside its rows."""
+    lnv = TWICE
+
+    def wb(self, query="?stage=1&rows=all"):
+        return openpyxl.load_workbook(io.BytesIO(self.book(query)))
+
+    def test_the_columns_are_the_format(self):
+        for q in ("?stage=1", "?stage=1&rows=all", "?stage=1&rows=all&order=album"):
+            wb = self.wb(q)
+            head = [c.value for c in wb.worksheets[0][1]]
+            self.assertEqual(head, LNV_FORMAT, q)
+            self.assertEqual(wb.sheetnames[-2:], ["MRM details", "MRM changes"])
+        self.assertEqual((head.index("Orginal Title"), head.index("Track version")), (head.index("Movie Name *") + 1, head.index("Movie Name *") + 2))
+        # the people's slots keep their columns: the composer's CAE right after the composer
+        self.assertEqual(head[head.index("Composer Name 1") + 1], "Artist CAE 26")
+
+    def test_original_and_other_version(self):
+        self.save({"key": "class:2", "choice": "exact", "data": {"at": 1}},
+                  {"key": "class:10", "choice": "version", "data": {"at": 2, "type": "Male version"}})
+        rows, _ = self.sheet(self.book("?stage=1"))
+        got = {r["Row in the uploaded LNV"]: (r["Work*"], r["Orginal Title"], r["Track version"], r["Checked as"]) for r in rows if r["Work*"]}
+        self.assertEqual(got, {2: ("Pyaar Ka Geet", "Pyaar Ka Geet", "Original", "Original"),
+                               10: ("Pyaar Ka Geet - Male Version", "Pyaar Ka Geet", "Male version", "Other version · Male version")})
+        # an other version saved with no kind (before v2.2): the kind its title says
+        self.save({"key": "class:10", "choice": "version", "data": {"at": 2}})
+        rows, _ = self.sheet(self.book("?stage=1"))
+        self.assertEqual(next(r["Track version"] for r in rows if r["Row in the uploaded LNV"] == 10), "Male version")
+        # every row: a row nobody checked has no Track version, its song's Original title all the same
+        rows, _ = self.sheet()
+        kuch = next(r for r in rows if r["Work*"] == "Kuch Aur Hi")
+        self.assertEqual((kuch["Track version"], bool(kuch["Orginal Title"])), (None, True))
+
+    def test_the_details_line_up_with_the_rows(self):
+        self.save({"key": "class:2", "choice": "exact", "data": {"at": 1}})
+        wb = self.wb()
+        main = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+        for line in list(wb["MRM details"].iter_rows(values_only=True))[1:]:
+            self.assertEqual((main[line[0] - 1][0], main[line[0] - 1][1]), (line[1], line[2]))
+
+    def test_links_formulas_and_looks_follow_their_columns(self):
+        wb = openpyxl.load_workbook(f"{self.tmp}/lnv.xlsx")
+        ws = wb.active
+        lab, web, tube = (HEAD.index(h) + 1 for h in ("Label *", "Website1", "YouTube"))
+        ws.cell(2, lab).value = "Saregama"
+        ws.cell(2, tube).value = f"=UPPER({get_column_letter(lab)}2)"
+        ws.cell(3, web).value = "https://example.com/dil"
+        ws.cell(3, web).hyperlink = "https://example.com/dil"
+        ws.cell(4, HEAD.index("ISWC") + 1).fill = PatternFill("solid", fgColor="FFC000")   # (a cell the app never writes)
+        ws.column_dimensions[get_column_letter(lab)].width = 33
+        ws.cell(1, len(HEAD) + 1).value = "Our Notes"
+        ws.cell(6, len(HEAD) + 1).value = "keep me"
+        ws.cell(1, len(HEAD) + 2).value = "Empty Column"
+        wb.save(f"{self.tmp}/lnv2.xlsx")
+        self.upload("master/", "lnv2.xlsx")
+        content = self.book()
+        out = openpyxl.load_workbook(io.BytesIO(content))
+        ws = out.worksheets[0]
+        head = [c.value for c in ws[1]]
+        col = lambda h: head.index(h) + 1
+        at = lambda title, film: next(r for r in range(2, ws.max_row + 1) if ws.cell(r, col("Work*")).value == title and ws.cell(r, col("Movie Name *")).value == film)
+        L = get_column_letter(col("Label *"))
+        pyaar, dil, neend = at(LNV[0]["title"], "Film A"), at("Dil Ki Baat", "Film B"), at("Neend Na Aaye", "Film D")
+        self.assertEqual(ws.cell(pyaar, col("YouTube")).value, f"=UPPER({L}{pyaar})")   # the formula names the Label column still
+        self.assertEqual(ws.cell(dil, col("Website1")).hyperlink.target, "https://example.com/dil")
+        self.assertEqual(ws.cell(neend, col("ISWC")).fill.fgColor.rgb[-6:], "FFC000")
+        self.assertEqual(ws.column_dimensions[L].width, 33)
+        # a column of the LNV not in the format: kept at the end while it holds a value, said in the change list
+        self.assertEqual(head[len(LNV_FORMAT):], ["Our Notes"])
+        self.assertIn("keep me", [ws.cell(r, len(LNV_FORMAT) + 1).value for r in range(2, ws.max_row + 1)])
+        self.assertTrue(any("Our Notes" in " ".join(str(x) for x in r if x) and "Column kept" in r for r in out["MRM changes"].iter_rows(values_only=True)))
+        # every part is well formed, the filter and pane name columns that are there
+        import xml.etree.ElementTree as ET
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            for n in z.namelist():
+                if n.endswith((".xml", ".rels")):
+                    ET.fromstring(z.read(n))
+
+
+class FinalFormatVersionTests(Base):
+    """A Muso version checked beside no LNV row: a new row – Track version its kind, Orginal Title the song's."""
+    muso = MUSO + [dict(title="Saawan Ki Raat - Lofi", album="Lofi Nights", isrc="INAA19000044", lyricist="Javed Akhtar", date="2022-02-02")]
+
+    def test_a_new_version_row(self):
+        saawan = next(c for c in self.step()["cases"] if c["title"] == "Saawan Ki Raat" and c["kind"] not in ("twice", "names"))
+        lofi = next(r for r in saawan["muso"] if r["fields"]["Title"] == "Saawan Ki Raat - Lofi")
+        self.save({"key": f"class:m{lofi['id']}", "choice": "version", "data": {"at": 1, "type": "Lofi"}})
+        rows, _ = self.sheet(self.book("?stage=1"))
+        r = self.lnv_row("Saawan Ki Raat - Lofi", rows=rows)
+        self.assertEqual((r["Orginal Title"], r["Track version"], r["VERSION\xa0 *"], r["Row in the uploaded LNV"]), ("Saawan Ki Raat", "Lofi", "MOD", None))

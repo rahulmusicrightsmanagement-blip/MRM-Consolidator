@@ -1,5 +1,20 @@
 # MRM changelog
 
+## 2.4.0 – 2026-12-02 (minor)
+- Edits made in To check are kept per LNV row: a title typed for one row no longer becomes the song's other rows' title (Keep LNV keeps each row's own); the Original keeps every link of the song (its rows' and Muso's: Spotify ID, YouTube, Website1/2); the stage 1 LNV preview shows each cell in the file's colours with what each colour means (also at the top of MRM changes); every checked song's ISRC is in the stage 1 LNV
+
+## 2.3.2 – 2026-12-02 (patch)
+- Any field can be left blank – neither the LNV's value, Muso's nor a typed one: Leave it blank in every Keep list (and in What the Original keeps), or empty the box and keep it; the downloaded LNV has that cell empty (a person's whole slot with CAE, role and shares) and nothing fills it
+
+## 2.3.1 – 2026-12-02 (patch)
+- Customise: the IPI list suggestions find a name from any word of it as it is typed – Joshua finds Joshua Rajinder Singh Panesar, Joshua Rajendra too; a word written so comes before one that only sounds like it
+
+## 2.3.0 – 2026-12-02 (minor)
+- Customise: names typed for singer, composer, lyricist or publisher are looked up in the IPI list – Did you mean the member (PA name, IPI, every PP name), then similar names; picking one puts in the PA name. A song checked through but not saved shows its preview again before another song opens: Save to LNV completes it and goes on; stage 1 LNV: the ISRC column filled with the ISRC the LNV kept only in its IPRS columns (the details were missing), a Completed songs download, and a preview of every row of the file – completed, checked or every row, songs or albums A–Z – before downloading it
+
+## 2.2.2 – 2026-12-01 (patch)
+- Downloaded LNV follows the LNV Final Format: its 1400 columns in its order with Orginal Title (the song's Original) and Track version (Original, Lofi, Remix …) after Movie Name; Checked as, row in the uploaded LNV, main version, Original Work and Remark on a new MRM details sheet; every value, link, colour, width and formula kept in its column
+
 ## 2.2.1 – 2026-12-01 (patch)
 - Review songs: To check shows the LNV's own values (pencil edits the LNV row, no Muso line); x/8 match chip with the fields on hover/click; main version gets Original / Other version / Delete; Other version asks the kind first, kinds added for everyone (never twice); Other version without the main version, LNV row and Muso recording one column; Original shown once, the rest marked Alternative title; preview Version column; close X on What the Original keeps; filters wrap in a narrow song list
 

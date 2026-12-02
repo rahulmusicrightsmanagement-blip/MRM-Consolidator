@@ -38,7 +38,7 @@ export default function Settings() {
     <AppShell trail={<span className="trail-name">Settings</span>}>
       <PageHeader eyebrow="Every user, every client" title="Settings" description="What is set here is the same for everyone." />
       {error && <div className="alert bad">{error}</div>}
-      <Card title="Remarks" description="The Remark dropdown in Not in the LNV: why a song is mapped to an exact or possible match. The LNV’s Remark column shows these names, word for word.">
+      <Card title="Remarks" description="The Remark dropdown in Not in the LNV: why a song is mapped to an exact or possible match. The Remark column of the downloaded LNV’s MRM details sheet shows these names, word for word.">
         <form className="st-add" onSubmit={create}>
           <input value={add.name} maxLength={120} onChange={(e) => setAdd({ ...add, name: e.target.value })} placeholder="Type a remark" aria-label="Type a remark" />
           <input value={add.help} maxLength={400} onChange={(e) => setAdd({ ...add, help: e.target.value })} placeholder="What it means (optional)" aria-label="What it means" />

@@ -456,7 +456,7 @@ export interface User {
 
 /* ---------- data clean (step 1: today's LNV against one DSP sheet) ---------- */
 
-export type CleanChoice = 'ignore' | 'keep' | 'duplicate' | 'different' | 'owner' | 'neither' | 'same' | 'fix' | 'ok' | 'add' | 'not_ours' | 'accept' | 'reject' | 'none' | 'accepted' | 'rejected' | 'pending' | 'set' | 'muso' | 'join' | 'main' | 'lnv' | 'custom' | 'deleted' | 'ipi' | 'rows' | 'typed' | 'exact' | 'possible' | 'version' | 'yes'
+export type CleanChoice = 'ignore' | 'keep' | 'duplicate' | 'different' | 'owner' | 'neither' | 'same' | 'fix' | 'ok' | 'add' | 'not_ours' | 'accept' | 'reject' | 'none' | 'accepted' | 'rejected' | 'pending' | 'set' | 'muso' | 'join' | 'main' | 'lnv' | 'custom' | 'deleted' | 'ipi' | 'rows' | 'typed' | 'exact' | 'possible' | 'version' | 'yes' | 'blank'
 export interface CleanDecisionT { choice: CleanChoice; data?: { keep?: number | string; row?: number; rows?: number[] }; auto?: boolean; why?: string }
 export type CreditKind = 'writer' | 'shared' | 'medley' | 'performer'
 
@@ -525,6 +525,8 @@ export interface CaseRecord extends SongRecord {
   /** An LNV record: the ISRCs its cell gets besides its own (each ISRC on one row only), the release date and the link
    *  that fill a blank one, and the text a cell holds that is no ISRC (never written over) */
   isrc_add?: string[]; date_add?: string; link_add?: string; isrc_text?: string
+  /** v2.4.0: an LNV row's every link (Website1, Website2, Spotify ID, YouTube) */
+  links?: string[]
   /** An LNV record that was on screen when the song was begun and that the match no longer offers: still to answer */
   kept?: boolean
   /** Where this DSP recording goes in the LNV: the song's own row (original), or a version's row – lnv_row when the LNV has it */
@@ -690,5 +692,8 @@ export interface ChangeT {
 
 export interface RemarkChoice { id: number; name: string; help: string }
 export interface RemarkT extends RemarkChoice { active: boolean; by: string; at: string }
+/** v2.3.0: a member of the IPI / CAE list suggested for a name typed: its real name (PA), IPI, role, its other names (PP …),
+ *  the name of it that matched (via) and how close (score, 1 – the very name). */
+export interface IpiHit { member: string; name: string; ipi: string; role: string; names: { name: string; type: string }[]; via: string; score: number }
 /** v2.2.1: a kind of version (Other version): the app's own, or added by a reviewer – for everyone. */
 export interface VersionKindT { name: string; own: boolean; by: string; at: string | null }

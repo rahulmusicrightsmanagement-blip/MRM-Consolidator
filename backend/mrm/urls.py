@@ -13,6 +13,7 @@ urlpatterns = [
     path("api/users/<int:user_id>/", accounts.user_detail),
     path("api/ipi/", ipilist.ipi_list),
     path("api/ipi/lookup/", ipilist.lookup),
+    path("api/ipi/suggest/", ipilist.suggest),
     path("api/remarks/", remarks.remarks),
     path("api/remarks/<int:remark_id>/", remarks.remark),
     path("api/version-kinds/", kinds.version_kinds),

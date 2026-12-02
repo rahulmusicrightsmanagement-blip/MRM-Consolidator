@@ -139,10 +139,19 @@ class Base(TestCase):
         return res.content
 
     def sheet(self, content=None):
-        """The stage 1 LNV as [{header: value}] and its changes as text."""
+        """The stage 1 LNV as [{header: value}] and its changes as text. v2.2.1: the app's columns (Checked as, Row in the
+        uploaded LNV …) are on the MRM details sheet – each row gets its line's values."""
         wb = openpyxl.load_workbook(io.BytesIO(content or self.book()))
         rows = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
-        return [dict(zip(rows[0], r)) for r in rows[1:]], [" ".join(str(c) for c in r if c is not None) for r in wb["MRM changes"].iter_rows(values_only=True)]
+        out = [dict(zip(rows[0], r)) for r in rows[1:]]
+        if "MRM details" in wb.sheetnames:
+            lines = [list(r) for r in wb["MRM details"].iter_rows(values_only=True)]
+            head = [h for h in lines[0][3:]]
+            for x in out:
+                x.update(dict.fromkeys(head))
+            for line in lines[1:]:
+                out[line[0] - 2].update(zip(head, line[3:]))
+        return out, [" ".join(str(c) for c in r if c is not None) for r in wb["MRM changes"].iter_rows(values_only=True)]
 
     def link_dil(self):
         """v1.8.0: Dil Ki Baat's LNV row has no ISRC – a possible match: the reviewer links it."""
