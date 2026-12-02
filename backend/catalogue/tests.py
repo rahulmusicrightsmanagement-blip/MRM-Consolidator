@@ -1513,7 +1513,8 @@ class StepsApiTests(TestCase):
         albums = [r[head.index("Movie Name *")] for r in book.worksheets[0].iter_rows(min_row=2, values_only=True) if r[1]]
         self.assertEqual(albums, sorted(albums, key=lambda a: (a or "~").lower()))
         self.assertEqual(titles(by_album.content)[-1], "Some Other Song")   # Film X
-        self.assertEqual(next(book["MRM changes"].iter_rows(min_row=2, values_only=True))[2], "Sorted A–Z by album")
+        # (v2.4.0: what the colours mean comes first)
+        self.assertEqual([r[2] for r in book["MRM changes"].iter_rows(min_row=2, max_row=3, values_only=True)], ["Colours", "Sorted A–Z by album"])
 
         done = self.client.post(f"/api/clients/{cid}/stage1/", {"done": True}, content_type="application/json").json()
         self.assertEqual(done["client"]["stage1"]["by"], "team@example.com")

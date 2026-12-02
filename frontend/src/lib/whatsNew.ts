@@ -2,6 +2,19 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.4.0': [
+    'Edits in To check stay on their own LNV row – a title typed for one row no longer changes others.',
+    '“Keep the LNV’s title” keeps each row’s own title, never the first row’s on all of them.',
+    'The Original keeps every link of the song: its rows’ and Muso’s – Spotify ID, YouTube, Website1/2.',
+    'Download preview: every cell in the file’s colours, and what each colour means.',
+    'The same colour key is at the top of the MRM changes sheet in the file.',
+  ],
+  '2.3.2': [
+    'Any field can be left blank – not the LNV’s value, not Muso’s, nothing typed.',
+    'Keep list → Leave it blank, in every field (What the Original keeps too).',
+    'Or empty the box when you type a value and press ✓: the field is left blank.',
+    'The downloaded LNV has that cell empty – a person’s CAE, role and shares go with the name.',
+  ],
   '2.3.1': [
     'Suggestions find a member by any word as you type: “Joshua” finds Joshua Rajinder Singh Panesar.',
     '“Joshua Rajendra” or “Joshua Raj” put Joshua Rajinder Singh Panesar first.',

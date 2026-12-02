@@ -13,7 +13,7 @@ from openpyxl.utils import get_column_letter
 from . import review, typed
 from .dataclean import VERSION_RE, person_key, phonetic, release_date, same_name, same_people, title_key
 from .iprs import SHARE_KEYS
-from .master import lnv_link, read_layout
+from .master import LINK_FIELDS, lnv_link, lnv_links, read_layout
 from .xlsx_patch import PatchSheet, compact
 from .normalize import clean_text, is_link, isrc_list, isrc_rest, norm_ipi, norm_isrc, norm_title, pipe_isrcs, printable, same_party, show_date
 
@@ -417,12 +417,80 @@ def _replace_names(ws, layout, row, group, names, fill, ipis=None):
     return len(names) > len(slots)
 
 
+def _row_links(ws, layout, row):
+    """Every link an LNV row holds in its link columns (Website1, Website2, Spotify ID as a track link, YouTube)."""
+    fields = layout["fields"]
+    return lnv_links({f: clean_text(ws.cell(row, fields[f] + 1).value) for f in LINK_FIELDS if f in fields})
+
+
+def _link_key(url):
+    track = SPOTIFY_TRACK.search(url or "")
+    return "spotify:" + track.group(1) if track else re.sub(r"^https?://(www\.)?", "", str(url or "").split("?")[0].split("#")[0].rstrip("/").lower())
+
+
+def _add_links(ws, layout, row, urls, fill):
+    """v2.4.0: the links a row lacks put in its link columns, the ones it has left where they are: a Spotify track's ID
+    in a blank Spotify ID, a YouTube link in YouTube, any other in Website1, else Website2 (after what it holds).
+    Returns the links added."""
+    fields = layout["fields"]
+    have = {_link_key(u) for u in _row_links(ws, layout, row)}
+    added = []
+    cell = lambda f: clean_text(ws.cell(row, fields[f] + 1).value) if f in fields else ""
+    for url in urls:
+        if not is_link(url) or _link_key(url) in have:
+            continue
+        have.add(_link_key(url))
+        track = SPOTIFY_TRACK.search(url)
+        if track and "spotify_id" in fields and not cell("spotify_id"):
+            _put(ws, row, fields["spotify_id"], track.group(1), fill)
+        elif re.search(r"youtu\.?be", url, re.I) and "youtube" in fields:
+            _put(ws, row, fields["youtube"], ", ".join(x for x in (cell("youtube"), url) if x), fill)
+        elif not cell("website"):
+            _put(ws, row, _column(ws, layout, "website"), url, fill)
+        elif "website2" in fields:
+            _put(ws, row, fields["website2"], ", ".join(x for x in (cell("website2"), url) if x), fill)
+        else:
+            _put(ws, row, fields["website"], ", ".join(x for x in (cell("website"), url) if x), fill)
+        added.append(url)
+    return added
+
+
+def _clear(ws, layout, row, field):
+    """A field of an LNV row emptied (yellow): a person's every slot with its CAE, Joshua ID, role and shares; a link's
+    every link column. Returns what it held ('' – it was blank already)."""
+    fields, cells = layout["fields"], []
+    if field in PICK_SLOTS:
+        for sl in layout["slots"].get(PICK_SLOTS[field], []):
+            if clean_text(ws.cell(row, sl["name"] + 1).value):
+                cells.append((sl["name"], True))
+                cells += [(sl[k], False) for k in ("cae", "joshua", "role", "perf", "mech")]
+    elif field == "Link":
+        cells = [(fields[f], True) for f in LINK_FIELDS if f in fields]
+    elif PICK_FIELDS.get(field) in fields:
+        cells = [(fields[PICK_FIELDS[field]], True)]
+    old = []
+    for col, shown in cells:
+        cell = ws.cell(row, col + 1)
+        v = clean_text(cell.value)
+        if not v:
+            continue
+        if shown:
+            old.append(v)
+        cell.value, cell.fill = "", FILLED_FILL
+    return ", ".join(old)
+
+
 def _picks(ws, layout, dsp):
     """Values the reviewer took from the DSP over the LNV's own, where the two differ (yellow)."""
     fields, changes = layout["fields"], []
     title_of = lambda row: clean_text(ws.cell(row, fields["title"] + 1).value) if "title" in fields else ""
     for p in dsp.get("picks", []):
         row, field, value = p["row"], p["field"], p["value"]
+        if p.get("choice") == "blank":   # v2.3.2: left blank on purpose – whatever the LNV has goes
+            old = _clear(ws, layout, row, field)
+            if old:
+                changes.append([row, title_of(row), f"{field} left blank", f"{old} → (blank) – chosen by the reviewer"])
+            continue
         values = [v for v in (value if isinstance(value, list) else [value]) if v]
         if not values:
             continue
@@ -438,6 +506,12 @@ def _picks(ws, layout, dsp):
                     values, ipis = listed, found
             more = _replace_names(ws, layout, row, PICK_SLOTS[field], values, FILLED_FILL, ipis)
             new = ", ".join(values) + (" (not all fit the LNV's slots)" if more else "")
+        elif field == "Link" and len(values) > 1:   # several links chosen (every link of the Original): each one in
+            title, old = title_of(row), ", ".join(_row_links(ws, layout, row))
+            added = _add_links(ws, layout, row, [str(v).strip() for v in values], FILLED_FILL)
+            if not added:
+                continue
+            new = ", ".join(added) + " added"
         elif field == "Link":
             title = title_of(row)
             old = next((clean_text(ws.cell(row, fields[f] + 1).value) for f in ("website", "website2", "spotify_id", "youtube")
@@ -888,6 +962,17 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
     for r, ns in sorted(why.items()):
         if ns:
             changes.append([r, clean_text(ws.cell(r, layout["fields"]["title"] + 1).value), "Remark", "; ".join(ns)])
+    # v2.4.0: the Original keeps every link – its own, the rows merged into it, its recordings' – unless a link was chosen
+    picked = {(int(r), f) for r, f in (dsp or {}).get("kept", [])}
+    for keep, urls in sorted(((dsp or {}).get("links") or {}).items(), key=lambda t: int(t[0])):
+        keep = int(keep)
+        if (keep, "Link") in picked or not 2 <= keep <= uploaded:
+            continue
+        drops = [int(r) for r in ((dsp or {}).get("merge") or {}).get(keep, ((dsp or {}).get("merge") or {}).get(str(keep), [])) if 2 <= int(r) <= uploaded]
+        added = _add_links(ws, layout, keep, [u for r in drops for u in _row_links(ws, layout, r)] + list(urls), FILLED_FILL)
+        if added:
+            changes.append([keep, clean_text(ws.cell(keep, layout["fields"]["title"] + 1).value) if "title" in layout["fields"] else "",
+                            "Links added", f"{', '.join(added)} – the Original keeps every link of the song (its rows' and {(dsp or {}).get('source') or 'the DSP'}'s)"])
     # Original is one row (step 2, v2.0: the matches the reviewer put in Original): its other rows are merged into the
     # first one put there – their titles are its Alternative Work Name, their ISRCs in its ISRC cell – and left out
     merged = {}
@@ -929,6 +1014,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         _remark_column(ws, why, uploaded)
     # v2.2.1: the LNV Final Format – its columns in its order; the app's own columns on a sheet of their own
     changes, details = _final_format(ws, last, changes)
+    changes.insert(0, [None, "", "Colours", " · ".join(f"{name}: {means}" for _, _, name, means in COLOURS)])
     return ws.save(changes, ["LNV row", "Title", "Change", "Detail"], (10, 45, 22, 90), log_name=log_name, extra=details)
 
 
@@ -1404,6 +1490,68 @@ PREVIEW_PEOPLE = (("Singer", "singers"), ("Composer", "composers"), ("Lyricist",
 PREVIEW_AFTER = ("VERSION *", "Website1")
 
 
+# v2.4.0: what each colour of the downloaded LNV means – said on the preview and at the top of the change list
+COLOURS = (("app", "FFF1CC", "Pale yellow", "filled or changed by the app – Muso's value, one you picked or typed, an ISRC from the LNV's IPRS columns, links added, a cell left blank"),
+           ("added", "D9F2E3", "Light green", "a row the app added – a new song or version"),
+           ("twice", "FBD9C9", "Orange", "the title of a row entered twice in the LNV – check it and remove one"),
+           ("dup", "FFC7CE", "Pink, dark red text", "the LNV's own Excel rule \"Duplicate values\" on Work*: two rows with one title (an Original and its Other version)"),
+           ("own", "FFFF00", "Bright yellow and other colours", "the LNV's own colours, as it was uploaded"))
+MEANING = {rgb: key for key, rgb, _, _ in COLOURS[:3]}
+
+
+def _cell_fills(content, wanted_cols):
+    """The fill colour of each cell of the first sheet in the given columns (0-based): {(row, col): "RRGGBB"} – the
+    cell's own look, else its row's, else its column's – and the columns a "Duplicate values" rule covers."""
+    import zipfile
+    from openpyxl.utils import column_index_from_string
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        wb, rels = z.read("xl/workbook.xml").decode("utf-8"), z.read("xl/_rels/workbook.xml.rels").decode("utf-8")
+        rid = re.search(r'\bid="([^"]+)"', re.search(r"<sheet\b[^>]*/>", wb).group(0)).group(1)
+        target = re.search(r'Target="([^"]+)"', re.search(rf'<Relationship\b[^>]*Id="{rid}"[^>]*/>', rels).group(0)).group(1)
+        sheet = z.read("xl/" + target.lstrip("/").removeprefix("xl/")).decode("utf-8")
+        styles = z.read("xl/styles.xml").decode("utf-8")
+    fills = []
+    for f in re.findall(r"<fill>(.*?)</fill>|<fill/>", re.search(r"<fills[^>]*>(.*?)</fills>", styles, re.S).group(1), re.S):
+        solid = re.search(r'patternType="(solid|gray\w*|dark\w*|light\w*)"', f or "")
+        rgb = re.search(r'<fgColor rgb="(?:[0-9A-F]{2})?([0-9A-F]{6})"', f or "", re.I)
+        fills.append((rgb.group(1).upper() if rgb else "theme") if solid else None)
+    xfs = re.findall(r"<xf\b[^>]*?(?:/>|>.*?</xf>)", re.search(r"<cellXfs[^>]*>(.*?)</cellXfs>", styles, re.S).group(1), re.S)
+    fill_of = lambda s: fills[int(re.search(r'fillId="(\d+)"', xfs[s]).group(1))] if s is not None and s < len(xfs) and re.search(r'fillId="(\d+)"', xfs[s]) else None
+    cols = {}
+    for t in re.findall(r"<col\b[^>]*/>", sheet[:sheet.find("<sheetData")]):
+        st = re.search(r'\sstyle="(\d+)"', t)
+        if st:
+            lo, hi = int(re.search(r'\smin="(\d+)"', t).group(1)), int(re.search(r'\smax="(\d+)"', t).group(1))
+            for c in wanted_cols:
+                if lo <= c + 1 <= hi:
+                    cols[c] = int(st.group(1))
+    out, at = {}, {c: None for c in wanted_cols}
+    for m in re.finditer(r"<row\b([^>]*)>(.*?)</row>", sheet, re.S):
+        n = int(re.search(r'\br="(\d+)"', m.group(1)).group(1))
+        own = re.search(r'\bs="(\d+)"', m.group(1)) if 'customFormat="1"' in m.group(1) else None
+        cells, i = {}, 0
+        for c in re.finditer(r"<c\b([^>]*?)(?:/>|>)", m.group(2)):
+            ref = re.search(r'\br="([A-Z]+)\d+"', c.group(1))
+            i = column_index_from_string(ref.group(1)) - 1 if ref else i + 1
+            if i in at:
+                st = re.search(r'\bs="(\d+)"', c.group(1))
+                cells[i] = int(st.group(1)) if st else 0
+        for col in wanted_cols:
+            s = cells[col] if col in cells else int(own.group(1)) if own else cols.get(col)
+            rgb = fill_of(s)
+            if rgb and rgb not in ("FFFFFF",):
+                out[(n, col)] = rgb
+    dup = set()
+    for sq, body in re.findall(r'<conditionalFormatting\b[^>]*?sqref="([^"]+)"[^>]*>(.*?)</conditionalFormatting>', sheet, re.S):
+        if 'type="duplicateValues"' in body:
+            for tok in sq.split():
+                a = re.match(r"([A-Z]+)\d*(?::([A-Z]+)\d*)?", tok)
+                if a:
+                    lo, hi = column_index_from_string(a.group(1)) - 1, column_index_from_string(a.group(2) or a.group(1)) - 1
+                    dup.update(c for c in wanted_cols if lo <= c <= hi)
+    return out, dup
+
+
 def lnv_preview(content):
     """The stage 1 LNV as rows to look at – read back from the very file the download gives, so what is seen is what is
     downloaded: {"columns", "rows": [{column: value, "row": its row in the file, "changes": [what the app changed]}],
@@ -1426,19 +1574,39 @@ def lnv_preview(content):
     for c in log[1:]:
         if c and isinstance(c[0], (int, float)):
             changed.setdefault(int(c[0]), []).append(f"{show(c[2])}: {show(c[3])}")
+    # each cell's colour as the file has it (v2.4.0): what it means, said beside the preview
+    wanted = sorted({i for _, i in plain} | {i for _, idxs in people for i in idxs})
+    try:
+        fills, dup_cols = _cell_fills(content, wanted)
+    except (KeyError, AttributeError, ValueError, IndexError):
+        fills, dup_cols = {}, set()
+    work = at("Work*")
+    seen_titles = {}
+    for r in rows[1:]:
+        t = show(r[work] if work is not None and work < len(r) else None).casefold()
+        if t:
+            seen_titles[t] = seen_titles.get(t, 0) + 1
+    mark = lambda rgb: MEANING.get(rgb, "own:" + rgb if rgb != "theme" else "own")
     out = []
     for n, r in enumerate(rows[1:], start=2):
         get = lambda i: r[i] if i is not None and i < len(r) else None
         if not show(get(at("Work*"))) and not show(get(at("SN"))):
             continue
         line = {name: show(get(i)) for name, i in plain}
+        marks = {name: mark(fills[(n, i)]) for name, i in plain if (n, i) in fills}
         for label, idxs in people:
             line[label] = ", ".join(x for x in (show(get(i)) for i in idxs) if x)
+            looks = [mark(fills[(n, i)]) for i in idxs if (n, i) in fills]
+            if looks:
+                marks[label] = next((x for x in looks if x in ("app", "added", "twice")), looks[0])
+        if work in dup_cols and seen_titles.get(show(get(work)).casefold(), 0) > 1 and marks.get("Work*") in (None, "app"):
+            marks["Work*"] = "dup"
         d = lines.get(n)
         for h, v in zip(extra, (d[3:] if d else [])):
             line[h] = show(v)
-        line["row"], line["changes"] = n, changed.get(n, [])
+        line["row"], line["changes"], line["marks"] = n, changed.get(n, []), marks
         out.append(line)
     names = [name for name, _ in plain if name not in PREVIEW_AFTER]
     columns = names + [label for label, _ in people] + [name for name, _ in plain if name in PREVIEW_AFTER] + [h for h in extra if h]
-    return {"columns": columns, "rows": out, "total": len(out)}
+    return {"columns": columns, "rows": out, "total": len(out),
+            "colours": [{"key": k, "rgb": rgb, "name": name, "means": means} for k, rgb, name, means in COLOURS]}

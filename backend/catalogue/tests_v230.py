@@ -136,3 +136,24 @@ class CompletedDownloadTests(Base):
         male = next(x for x in self.rows("?stage=1&preview=1").json()["rows"] if x["Work*"] == "Pyaar Ka Geet - Male Version")
         self.assertEqual((male["Track version"], male["Orginal Title"], male["Checked as"]), ("Male version", "Pyaar Ka Geet", "Other version · Male version"))
         self.assertIsInstance(male["changes"], list)
+
+
+class LeaveBlankTests(Base):
+    """v2.3.2: a field left blank on purpose – no LNV value, no Muso value, nothing typed: the cell is empty in the
+    download, a person's whole slot with it, and nothing fills it."""
+
+    def test_the_cell_is_emptied(self):
+        blank = lambda f: {"key": f"pick:2:{f}", "choice": "blank", "data": {"value": []}}
+        self.save(blank("Lyricist"), blank("ISRC"), blank("Film / album"))
+        self.assertEqual({k: v for k, v in self.step()["picks"].items() if k.startswith("pick:2:")},
+                         {"pick:2:Lyricist": [], "pick:2:ISRC": [], "pick:2:Film / album": []})
+        rows, changes = self.sheet()
+        pyaar = next(r for r in rows if r["Row in the uploaded LNV"] == 2)
+        lyr = list(pyaar).index("Author Name 1")
+        self.assertEqual((pyaar["Author Name 1"], list(pyaar.values())[lyr + 1], pyaar["ISRC"], pyaar["Movie Name *"]), (None, None, None, None))
+        self.assertEqual(pyaar["Work*"], "Pyaar Ka Geet")   # the rest as it was
+        self.assertTrue(any("Lyricist left blank" in c and "Anand Bakshi" in c for c in changes), changes)
+        # taken back: the LNV's values again
+        self.save({"key": "pick:2:Lyricist", "choice": None}, {"key": "pick:2:ISRC", "choice": None}, {"key": "pick:2:Film / album", "choice": None})
+        pyaar = next(r for r in self.sheet()[0] if r["Row in the uploaded LNV"] == 2)
+        self.assertEqual((pyaar["Author Name 1"], pyaar["Movie Name *"]), ("Anand Bakshi", "Film A"))

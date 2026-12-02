@@ -420,10 +420,15 @@ def export_plan(cases, decisions, fam):
                 landed.add(orig.get("id"))
             for row in (a.get("rows") or []) if a.get("choice") == "same" else []:
                 if row in recs and row not in hits:
-                    hits[row] = {"lnv": recs[row], "titles": [orig["fields"].get("Title")] if orig else [], "version": False}
+                    # the recordings on the row – the song's original, the one the app matched it by – and their links
+                    via = (recs[row].get("check") or {}).get("via")
+                    rec = next((r for r in c["muso"] if via is not None and via in (r.get("sheet_rows") or [])), None)
+                    hits[row] = {"lnv": recs[row], "titles": [orig["fields"].get("Title")] if orig else [], "version": False,
+                                 "links": [x for x in ((orig or {}).get("link"), (rec or {}).get("link")) if x]}
             for v in c.get("in_lnv") or []:
                 if v["answer"] != "none" and not v.get("taken") and v["row"] not in hits:
-                    hits[v["row"]] = {"lnv": v["lnv"], "titles": [v["muso"]["fields"].get("Title")], "version": True}
+                    hits[v["row"]] = {"lnv": v["lnv"], "titles": [v["muso"]["fields"].get("Title")], "version": True,
+                                      "links": [v["muso"]["link"]] if v["muso"].get("link") else []}
         cls = {row: classes.get(f"class:{row}") for row in hits}
         exact = sorted((r for r, x in cls.items() if x == "exact"), key=lambda r: first(f"class:{r}", r))
         for row, x in cls.items():
@@ -492,7 +497,9 @@ def export_plan(cases, decisions, fam):
         for r in merged:
             names.append(r["fields"].get("Title") or "")
             isrcs += [i for i in r["fields"].get("ISRC") or [] if i not in isrcs]
-        out["keep"][keep] = {"drop": gone, "names": [x for x in names if clean_text(x)], "isrcs": isrcs, "family": k}
+        # v2.4.0: the Original keeps every link – its own rows' (read from the file) and its recordings'
+        links = list(OrderedDict.fromkeys([u for row in [keep, *gone] for u in hits[row].get("links") or []] + [r["link"] for r in merged if r.get("link")]))
+        out["keep"][keep] = {"drop": gone, "names": [x for x in names if clean_text(x)], "isrcs": isrcs, "family": k, "links": links}
         if gone or merged:
             out["checked"][keep] = "Original – one row"
     return out

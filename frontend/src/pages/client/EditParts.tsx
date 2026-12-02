@@ -14,8 +14,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** The box to type a value in place: ready to type (the cursor after the text), with ✓ to keep it and ✕ to drop it –
  *  or Enter / leaving the box, and Esc. done(null): nothing changed. check: why a text cannot be kept (the box stays). */
-export function EditBox({ initial, label, placeholder, done, check, names }: {
+export function EditBox({ initial, label, placeholder, done, check, names, placeholderNote }: {
   initial: string; label: string; placeholder: string; done: (text: string | null) => void; check?: (text: string) => string | undefined
+  /** said after the placeholder (an empty box leaves the field blank) */
+  placeholderNote?: string
   /** v2.3.0: people's names (comma between them): the IPI / CAE list's members suggested for the one being typed */
   names?: boolean
 }) {
@@ -47,7 +49,7 @@ export function EditBox({ initial, label, placeholder, done, check, names }: {
   return (
     <div className="fe-edit-wrap">
       <div className="fe-edit">
-        <input ref={input} autoFocus className={`fc-in ${error ? 'wrong' : ''}`} value={text} onChange={(e) => { setText(e.target.value); setError(undefined); setAt(-1) }} aria-label={label} placeholder={placeholder} aria-invalid={!!error}
+        <input ref={input} autoFocus className={`fc-in ${error ? 'wrong' : ''}`} value={text} onChange={(e) => { setText(e.target.value); setError(undefined); setAt(-1) }} aria-label={label} placeholder={placeholderNote ? `${placeholder} – ${placeholderNote}` : placeholder} aria-invalid={!!error}
           aria-autocomplete={names ? 'list' : undefined} aria-expanded={names ? open : undefined}
           onFocus={(e) => { const end = e.currentTarget.value.length; e.currentTarget.setSelectionRange(end, end) }}
           onBlur={() => { if (!over.current) keep() }}
@@ -150,12 +152,18 @@ const PLACEHOLDER: Record<string, string> = {
 }
 
 /** A field's value typed: names split at their commas, several ISRCs at their pipes. done(null) when nothing changed. */
-export function TypeIn({ fl, initial, now, done, where = 'the LNV' }: { fl: string; initial: string; now: string[]; done: (v: string[] | null) => void; where?: string }) {
+export function TypeIn({ fl, initial, now, done, where = 'the LNV', blank }: {
+  fl: string; initial: string; now: string[]; done: (v: string[] | null) => void; where?: string
+  /** v2.3.2: the box emptied and kept leaves the field blank (done([])) */
+  blank?: boolean
+}) {
   return (
     <EditBox initial={initial} label={`${labelOf(fl)} for ${where}`} check={(t) => typedValue(fl, t).error} names={NAME_FIELDS.includes(fl)}
+      placeholderNote={blank ? 'empty: left blank' : undefined}
       placeholder={PLACEHOLDER[fl] ?? `Type the ${labelOf(fl).toLowerCase()} for ${where}`}
       done={(t) => {
         if (t == null) return done(null)
+        if (blank && !t.trim()) return done(now.length ? [] : null)   // emptied: left blank
         const { v, error } = typedValue(fl, t)
         done(!error && v.length && !same(v, now) ? v : null)
       }} />

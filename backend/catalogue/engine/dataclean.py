@@ -1669,12 +1669,13 @@ def apply_titles(result, versions, adds, titles):
         # a song of versions only lands on its rows with its first recording
         o = song.get("original") or next((p for p in song.get("parts", []) if not p["lnv_row"]), None)
         t = o and of(o.get("sheet"))
-        for r in rows if t else ():
+        # "the LNV's title" (v2.3.3): every LNV row keeps its own – never the first row's on the others
+        for r in rows if t and t["mode"] != "lnv" else ():
             picks.append({"row": r, "field": "Title", "value": t["value"], "why": why(t)})
             by_row[r] = t["value"]
         for p in song.get("parts", []):
             t = p["lnv_row"] and of(p.get("sheet"))
-            if t:
+            if t and t["mode"] != "lnv":
                 picks.append({"row": p["lnv_row"], "field": "Title", "value": t["value"], "why": why(t)})
                 by_row[p["lnv_row"]] = t["value"]
     by_add = {}

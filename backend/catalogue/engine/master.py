@@ -174,5 +174,20 @@ def lnv_link(song):
     return "", ""
 
 
+def lnv_links(song):
+    """v2.4.0: every link an LNV row has – Website1, Website2 (a cell may hold several), its Spotify ID as a track link,
+    YouTube – each once, in that order."""
+    out = []
+    for field in LINK_FIELDS:
+        for text in re.split(r"[\s,;|]+", str(song.get(field) or "").strip()):
+            if field == "spotify_id":
+                url = f"https://open.spotify.com/track/{text}" if re.fullmatch(r"[A-Za-z0-9]{22}", text) else (text if re.match(r"https?://", text, re.I) else "")
+            else:
+                url = text if re.match(r"https?://", text, re.I) else f"https://{text}" if re.match(r"([\w-]+\.)+[a-z]{2,}([/?]|$)", text, re.I) else ""
+            if url and url not in out:
+                out.append(url)
+    return out
+
+
 def codes_for(song, society):
     return [r["code"] for r in song["registrations"] if r["society"] == society and r["code"]]

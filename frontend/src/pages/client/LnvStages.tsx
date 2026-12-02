@@ -31,6 +31,9 @@ const ROWS = [
   { value: 'checked' as const, label: 'Checked songs', hint: 'Every song checked in step 2, completed or not – numbered 1, 2, 3 …' },
   { value: 'all' as const, label: 'Every row', hint: 'The whole LNV with the answers – what goes on to LNV vs IPRS' },
 ]
+/** A cell's colour in the file (v2.4.0): the app's (filled or changed, a row added, entered twice), the LNV's own rule
+ *  on two rows with one title, or the LNV's own colour (painted with its very colour). */
+const markClass = (m?: string) => !m ? '' : m.startsWith('own') ? 'lpa-own' : `lpa-${m}`
 const ROWS_NAME: Record<LnvRows, string> = { completed: 'Completed songs', checked: 'Checked songs', all: 'Every row' }
 
 const ORDERS = [
@@ -114,6 +117,9 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
           <span className="grow" />
           {data && <span className="muted">{n(shown.length)}{shown.length !== data.total ? ` of ${n(data.total)}` : ''} row{data.total === 1 ? '' : 's'}</span>}
         </div>
+        {data?.colours && <div className="lpa-legend" role="list" aria-label="What the colours mean">
+          {data.colours.map((c) => <span key={c.key} role="listitem" title={c.means}><i className={`lpa-sw sw-${c.key}`} style={c.key === 'own' ? { background: `#${c.rgb}` } : undefined} /><b>{c.name}</b>{c.means}</span>)}
+        </div>}
         {!ready ? <div className="loading"><span className="spinner" />Preparing the file – a few seconds…</div>
           : ready.error ? <div className="alert bad">{ready.error}</div>
             : !data!.rows.length ? <p className="cv-none">No row – {rows === 'completed' ? 'no song is completed yet: save a song to the LNV from its preview.' : rows === 'checked' ? 'no song is checked yet.' : 'the LNV is empty.'}</p>
@@ -124,7 +130,9 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
                     <tbody>{shown.map((r) => (
                       <tr key={r.row} className={r['Track version'] === 'Original' ? 'lp-keep' : r['Track version'] ? 'lp-version' : ''}>
                         <th className="lp-row"><b>{r.row}</b>{r.changes.length > 0 && <small className="lpa-ch" title={r.changes.join('\n')}>{n(r.changes.length)} change{r.changes.length > 1 ? 's' : ''}</small>}</th>
-                        {data!.columns.map((c) => <td key={c} className={c === 'ISRC' ? 'mono' : c === 'Work*' ? 'lp-title' : ''}>
+                        {data!.columns.map((c) => <td key={c} className={`${c === 'ISRC' ? 'mono' : c === 'Work*' ? 'lp-title' : ''} ${markClass(r.marks?.[c])}`}
+                          style={r.marks?.[c]?.startsWith('own:') ? { background: `#${r.marks[c].slice(4)}` } : undefined}
+                          title={r.marks?.[c] ? data!.colours?.find((x) => x.key === r.marks![c].split(':')[0])?.means : undefined}>
                           {c === 'Track version' && r[c] ? <span className={`lp-kind-chip ${r[c] === 'Original' ? 'orig' : 'ver'}`}>{r[c]}</span> : r[c] || <span className="muted">—</span>}</td>)}
                       </tr>))}</tbody>
                   </table>

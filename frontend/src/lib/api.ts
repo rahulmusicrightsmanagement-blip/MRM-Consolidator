@@ -204,5 +204,8 @@ export type LnvOrder = 'song' | 'album'
 /** Which rows the stage 1 LNV holds: the songs checked in step 2, only the completed ones, or every row. */
 export type LnvRows = 'checked' | 'completed' | 'all'
 /** The stage 1 LNV's preview: its columns, and each row – the row in the file, what the app changed on it. */
-export type LnvPreviewT = { columns: string[]; rows: (Record<string, string> & { row: number; changes: string[] })[]; total: number }
+export type LnvPreviewT = { columns: string[]; total: number
+  rows: (Record<string, string> & { row: number; changes: string[]; marks?: Record<string, string> })[]
+  /** v2.4.0: what each colour of the file means */
+  colours?: { key: string; rgb: string; name: string; means: string }[] }
 export type IpiShow = 'all' | 'new' | 'updated'

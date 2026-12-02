@@ -1,5 +1,11 @@
 # MRM changelog
 
+## 2.4.0 – 2026-12-02 (minor)
+- Edits made in To check are kept per LNV row: a title typed for one row no longer becomes the song's other rows' title (Keep LNV keeps each row's own); the Original keeps every link of the song (its rows' and Muso's: Spotify ID, YouTube, Website1/2); the stage 1 LNV preview shows each cell in the file's colours with what each colour means (also at the top of MRM changes); every checked song's ISRC is in the stage 1 LNV
+
+## 2.3.2 – 2026-12-02 (patch)
+- Any field can be left blank – neither the LNV's value, Muso's nor a typed one: Leave it blank in every Keep list (and in What the Original keeps), or empty the box and keep it; the downloaded LNV has that cell empty (a person's whole slot with CAE, role and shares) and nothing fills it
+
 ## 2.3.1 – 2026-12-02 (patch)
 - Customise: the IPI list suggestions find a name from any word of it as it is typed – Joshua finds Joshua Rajinder Singh Panesar, Joshua Rajendra too; a word written so comes before one that only sounds like it
 

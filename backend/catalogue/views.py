@@ -710,7 +710,7 @@ CLEAN_CHOICES = {"dup": {"duplicate", "different"}, "isrc": {"owner", "neither"}
                  "writer": {"ignore", "keep"}, "pub": {"same", "different"},
                  # a value the LNV keeps where it and Muso differ: Muso's, typed, the IPI / CAE list's name, or the LNV's own
                  # spelled out (it then keeps its name over the list's)
-                 "pick": {"muso", "custom", "ipi", "lnv"},
+                 "pick": {"muso", "custom", "ipi", "lnv", "blank"},   # blank (v2.3.2): the cell left empty, whatever the LNV has
                  # LNV rows a song is not · a song added to another song's name · a song typed by the reviewer
                  "off": {"rows"}, "family": {"join"}, "song": {"typed"},
                  # why a song is mapped (the Remark dropdown): a recording's ISRC, else its sheet row
@@ -1227,7 +1227,7 @@ def _dsp_part(decisions, master, dsp, clean):
     choice = lambda item: (item.get("decision") or {}).get("choice")
     # fields the reviewer left blank on purpose: nothing fills them
     blank = {tuple(k.split(":", 2)[1:]) for k, d in decisions.items()
-             if k.startswith("pick:") and d.get("choice") == "lnv" and not (d.get("data") or {}).get("value")}
+             if k.startswith("pick:") and (d.get("choice") == "blank" or d.get("choice") == "lnv" and not (d.get("data") or {}).get("value"))}
     part = {
         "fills": [f for f in clean["fills"] if choice(f) == "accept" and (str(f["row"]), review.FILL_FIELDS.get(f["field"], f["field"])) not in blank],
         "adds": [m for m in clean["missing"] if choice(m) == "add"],
@@ -1240,7 +1240,7 @@ def _dsp_part(decisions, master, dsp, clean):
                    **({"why": "typed by the reviewer"} if d.get("choice") == "custom" else {}),
                    **({"why": "the name in the IPI / CAE list, chosen by the reviewer", "ipis": (d.get("data") or {}).get("ipis") or []}
                       if d.get("choice") == "ipi" else {})}
-                  for k, d in decisions.items() if k.startswith("pick:") and d.get("choice") in ("muso", "custom", "ipi")],
+                  for k, d in decisions.items() if k.startswith("pick:") and d.get("choice") in ("muso", "custom", "ipi", "blank")],
         # the fields where the reviewer chose a value (the LNV's own too): the IPI / CAE list does not change their names
         "kept": sorted({(int(k.split(":")[1]), k.split(":", 2)[2]) for k, d in decisions.items() if k.startswith("pick:")}),
         "ipi": ipilist.index(),
@@ -1302,7 +1302,9 @@ def _dsp_part(decisions, master, dsp, clean):
     # the titles the reviewer chose, where each recording lands (after the older Title picks: they win)
     titles = dataclean.titles_of(decisions, songmerge.titles_now(sheet, merge, decisions))
     titled, part["versions"], part["adds"] = dataclean.apply_titles(clean, part["versions"], part["adds"], titles)
-    part["picks"] += titled
+    # v2.3.3: a title chosen for one LNV row by itself ("pick:<row>:Title") wins there over its recording's
+    own_titles = {int(k.split(":")[1]) for k, d in decisions.items() if k.startswith("pick:") and k.endswith(":Title") and d.get("choice")}
+    part["picks"] += [t for t in titled if t["row"] not in own_titles]
     # the work name of the source that was not kept: the Alternative Work Name
     part["alternatives"] = dataclean.alternative_names(clean, titles, parsed["songs"])
     # why a song was mapped: the Remark column, on the row the song has or gets
@@ -1312,9 +1314,10 @@ def _dsp_part(decisions, master, dsp, clean):
     # Deleted in step 2: the LNV row leaves the file
     part["delete"] = sorted(set(plan["delete"]))
     # the Original's one row: its other rows go, their titles join its Alternative Work Name, their ISRCs its ISRC cell
-    part["merge"] = {}
+    part["merge"], part["links"] = {}, {}
     for keep, m in plan["keep"].items():
         part["merge"][keep] = m["drop"]
+        part["links"][keep] = m.get("links") or []   # v2.4.0: every link goes on the Original
         if m["drop"] or len(m["names"]) > 1:
             chosen = next((p["value"] for p in reversed(part["picks"]) if p["row"] == keep and p["field"] == "Title" and p.get("value")), None)
             final = (chosen[0] if isinstance(chosen, list) else chosen) or m["names"][0]

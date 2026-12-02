@@ -93,7 +93,7 @@ export function describe(it: CleanDecisionIn, batch: CleanDecisionIn[], x: LogCo
     case 'pick': {
       const [row, ...f] = rest.split(':')
       const s = x.row.get(Number(row)), field = labelOf(f.join(':'))
-      const who = it.choice === 'lnv' && !list(it.data?.value).length ? 'left blank' : it.choice === 'lnv' ? 'the LNV’s' : it.choice === 'ipi' ? 'the IPI List’s' : it.choice === 'muso' ? `${x.source}’s` : 'typed'
+      const who = it.choice === 'blank' || (it.choice === 'lnv' && !list(it.data?.value).length) ? 'left blank' : it.choice === 'lnv' ? 'the LNV’s' : it.choice === 'ipi' ? 'the IPI List’s' : it.choice === 'muso' ? `${x.source}’s` : 'typed'
       const text = it.choice ? `${field} of LNV row ${row}: ${who}${list(it.data?.value).length ? ` “${short(list(it.data?.value).join(', '))}”` : ''}` : `${field} of LNV row ${row}: choice taken back`
       // values cleared because the song left its match go with that answer
       const owner = batch.find((b) => b.key.startsWith('link:') && b.choice !== 'same' && x.song.get(b.key.slice(5))?.c.lnv.some((r) => r.row === Number(row)))
