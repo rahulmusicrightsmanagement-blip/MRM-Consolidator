@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 2.5.0 – 2026-12-02 (minor)
+- What the Original keeps shows the value edited on the LNV row before it went into Original – picked, kept in the preview and the file
+
 ## 2.4.0 – 2026-12-02 (minor)
 - Edits made in To check are kept per LNV row: a title typed for one row no longer becomes the song's other rows' title (Keep LNV keeps each row's own); the Original keeps every link of the song (its rows' and Muso's: Spotify ID, YouTube, Website1/2); the stage 1 LNV preview shows each cell in the file's colours with what each colour means (also at the top of MRM changes); every checked song's ISRC is in the stage 1 LNV
 

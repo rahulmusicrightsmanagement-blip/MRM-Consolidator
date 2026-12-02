@@ -1316,33 +1316,53 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 
   // ---- v2.2: what the Original keeps – Muso's main version or the LNV row, field by field: asked once the first
   // match is put in Original, and from "What it keeps" any time. The choices are the values chosen in Goes into the LNV.
+  // v2.5.0: a value typed or picked on the Original's LNV row before it went there (in To check) is that row's value –
+  // offered (and kept) as the LNV's, also after Muso's is picked; the file's own value is offered beside it
+  const edits = useRef(new Map<string, string[]>())
   const keepRows = (): { rows: KeepRow[]; same: string[] } => {
     const rows: KeepRow[] = [], same: string[] = []
     if (!keepG || !merged) return { rows, same }
     const ls = linesOf(keepG.trs), l = ls[0]
     if (l) {
-      const fin = titleFinal(keepG)
-      if (l.lnv && norm(l.lnv) !== norm(l.muso)) rows.push({ fl: 'Title', other: fin !== l.muso && fin !== l.lnv ? fin : null, opts: [
-        { side: 'muso', text: l.muso, on: fin === l.muso, pick: () => chooseRowTitle(keepG, ls, 'muso', undefined, true) },
-        { side: 'lnv', text: l.lnv, on: fin === l.lnv && fin !== l.muso, pick: () => chooseRowTitle(keepG, ls, 'lnv', undefined, true) }] })
-      else same.push('Title')
+      const fin = titleFinal(keepG), tk = `${keepG.key}|Title`
+      if (fin && fin !== l.muso && fin !== l.lnv) edits.current.set(tk, [fin])
+      const ed = edits.current.get(tk)?.[0]
+      const lt = ed ?? l.lnv
+      if (lt && norm(lt) !== norm(l.muso)) {
+        const opts: KeepOption[] = [{ side: 'muso', text: l.muso, on: fin === l.muso, pick: () => chooseRowTitle(keepG, ls, 'muso', undefined, true) }]
+        if (ed) {
+          opts.push({ side: 'lnv', text: ed, edited: true, on: fin === ed, pick: () => chooseRowTitle(keepG, ls, 'custom', ed, true) })
+          if (l.lnv && norm(l.lnv) !== norm(ed) && norm(l.lnv) !== norm(l.muso)) opts.push({ side: 'file', text: l.lnv, on: fin === l.lnv, pick: () => chooseRowTitle(keepG, ls, 'lnv', undefined, true) })
+        } else opts.push({ side: 'lnv', text: l.lnv!, on: fin === l.lnv && fin !== l.muso, pick: () => chooseRowTitle(keepG, ls, 'lnv', undefined, true) })
+        rows.push({ fl: 'Title', opts, other: opts.some((o) => o.on) ? null : fin })
+      } else same.push('Title')
     }
     for (const fl of KEEP_FIELDS) {
       const fc = choicesOf(merged, fl, mergedRows, mergedAlt, true)
       const raw = list(main.fields[fl])
       const mv = fl === 'Link' && !raw.length && main.link ? [main.link] : raw
       const lv = fc.lv
-      if (!mv.length || (lv.length && !differs(fl, mv, lv))) { if (mv.length || lv.length) same.push(labelOf(fl)); continue }
-      const mi = fc.opts.findIndex((v) => v.length > 0 && !differs(fl, v, mv))
-      const ii = fc.ipis.findIndex((x) => x.from !== 'the LNV' && !differs(fl, x.raw, mv))
-      const musoMode = mi >= 0 ? `m${mi}` : ii >= 0 ? `i${ii}` : null
-      if (!musoMode) { same.push(labelOf(fl)); continue }
       const own = fc.def.startsWith('i') && fc.ipis[Number(fc.def.slice(1))]?.from === 'the LNV'
       const lnvMode = lv.length ? (own ? fc.def : 'lnv') : 'blank'
-      const opt = (side: KeepOption['side'], mode: string, text: string): KeepOption => ({ side, text, on: fc.mode === mode, pick: () => choosePick(keepG, fl, fc.pickOf(mode)) })
-      const opts = [opt('muso', musoMode, typedText(fl, mi >= 0 ? mv : fc.ipis[ii].v)), opt('lnv', lnvMode, lv.length ? typedText(fl, fc.lvShown) : '')]
-      if (fl === 'ISRC' && fc.all.length) opts.push(opt('all', 'all', typedText(fl, fc.all)))
-      if (lv.length) opts.push(opt('blank', 'blank', ''))   // v2.3.2: neither – the cell left empty
+      const mi = mv.length ? fc.opts.findIndex((v) => v.length > 0 && !differs(fl, v, mv)) : -1
+      const ii = mv.length ? fc.ipis.findIndex((x) => x.from !== 'the LNV' && !differs(fl, x.raw, mv)) : -1
+      // Muso's value the LNV's too: picking it keeps the LNV's
+      const musoMode = mi >= 0 ? `m${mi}` : ii >= 0 ? `i${ii}` : mv.length && lv.length && !differs(fl, mv, lv) ? lnvMode : null
+      const both = (fl === 'ISRC' || fl === 'Link') && fc.all.length > 0
+      const ek = `${keepG.key}|${fl}`
+      if (fc.now.length && ![musoMode, lnvMode, 'blank', ...(both ? ['all'] : [])].includes(fc.mode)) edits.current.set(ek, fc.now)
+      const ed = edits.current.get(ek)
+      const side = ed ?? lv
+      if (!mv.length || !musoMode || (side.length && !differs(fl, mv, side))) { if (mv.length || side.length) same.push(labelOf(fl)); continue }
+      const opt = (s: KeepOption['side'], mode: string, text: string): KeepOption => ({ side: s, text, on: fc.mode === mode, pick: () => choosePick(keepG, fl, fc.pickOf(mode)) })
+      const opts = [opt('muso', musoMode, typedText(fl, mi >= 0 ? mv : ii >= 0 ? fc.ipis[ii].v : lv))]
+      if (ed) {
+        const edOn = !opts[0].on && fc.mode !== lnvMode && fc.mode !== 'blank' && fc.mode !== 'all' && !differs(fl, fc.now, ed)
+        opts.push({ side: 'lnv', text: typedText(fl, ed), edited: true, on: edOn, pick: () => choosePick(keepG, fl, ed) })
+        if (lv.length && lnvMode !== musoMode && differs(fl, lv, ed)) opts.push(opt('file', lnvMode, typedText(fl, fc.lvShown)))
+      } else opts.push(opt('lnv', lnvMode, lv.length ? typedText(fl, fc.lvShown) : ''))
+      if (both) opts.push(opt('all', 'all', typedText(fl, fc.all)))
+      if (lv.length || ed) opts.push(opt('blank', 'blank', ''))   // v2.3.2: neither – the cell left empty
       rows.push({ fl, opts, other: opts.some((o) => o.on) ? null : `${keepText(fc.keep, source)}: ${typedText(fl, fc.now) || '—'}` })
     }
     return { rows, same }
@@ -1650,7 +1670,9 @@ function SongMenu({ items }: { items: MenuItem[] }) {
 
 /** v2.2: the fields "What the Original keeps" asks about (after the title), in the order of the tables. */
 const KEEP_FIELDS = ['Film / album', 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date', 'Link']
-type KeepOption = { side: 'muso' | 'lnv' | 'all' | 'blank'; text: string; on: boolean; pick: () => void }
+/** side 'lnv' with edited: the value typed or picked on the LNV row before it went into Original; 'file': then the LNV
+ *  file's own value. */
+type KeepOption = { side: 'muso' | 'lnv' | 'file' | 'all' | 'blank'; text: string; on: boolean; pick: () => void; edited?: boolean }
 type KeepRow = { fl: string; opts: KeepOption[]; other: string | null }
 
 /** What the Original keeps: for each field where the main version and the Original's LNV row differ, Muso's value or
@@ -1665,8 +1687,10 @@ function KeepDialog({ rows, same, source, row, close }: { rows: KeepRow[]; same:
   const all = (side: KeepOption['side']) => rows.forEach((r) => { const o = r.opts.find((x) => x.side === side); if (o && !o.on) o.pick() })
   const opt = (o: KeepOption | undefined) => !o ? <span className="keep-o none muted">—</span> : (
     <button type="button" className={`keep-o ${o.side} ${o.on ? 'on' : ''}`} aria-pressed={o.on} onClick={o.pick}>
-      <i className="keep-radio" aria-hidden /><span>{o.text || <span className="muted">— leave it blank</span>}</span></button>
+      <i className="keep-radio" aria-hidden /><span>{o.edited && <i className="keep-tag custom keep-ed" title="Typed or picked on this LNV row before it went into Original">Edited</i>}
+        {o.text || <span className="muted">— leave it blank</span>}</span></button>
   )
+  const edited = rows.some((r) => r.opts.some((o) => o.edited))
   return createPortal(
     <div className="modal-backdrop" onClick={close}>
       <div className="modal keep-dlg" role="dialog" aria-modal="true" aria-label="What the Original keeps" onClick={(e) => e.stopPropagation()}>
@@ -1684,14 +1708,16 @@ function KeepDialog({ rows, same, source, row, close }: { rows: KeepRow[]; same:
             <div className="keep-r keep-h" role="row"><span role="columnheader" /><span role="columnheader"><i className="keep-tag muso">{source}</i>Main version</span>
               <span role="columnheader"><i className="keep-tag lnv">LNV</i>{row}</span></div>
             {rows.map((r) => {
-              const both = r.opts.find((o) => o.side === 'all'), none = r.opts.find((o) => o.side === 'blank')
+              const both = r.opts.find((o) => o.side === 'all'), none = r.opts.find((o) => o.side === 'blank'), file = r.opts.find((o) => o.side === 'file')
               return (
                 <div key={r.fl} className="keep-r" role="row">
                   <b role="rowheader">{labelOf(r.fl)}</b>
                   {opt(r.opts.find((o) => o.side === 'muso'))}
                   {opt(r.opts.find((o) => o.side === 'lnv'))}
+                  {file && <div className="keep-more"><button type="button" className={`keep-o file ${file.on ? 'on' : ''}`} aria-pressed={file.on} onClick={file.pick}>
+                    <i className="keep-radio" aria-hidden /><span><b>The LNV file’s own</b> – before the edit: {file.text}</span></button></div>}
                   {both && <div className="keep-more"><button type="button" className={`keep-o all ${both.on ? 'on' : ''}`} aria-pressed={both.on} onClick={both.pick}>
-                    <i className="keep-radio" aria-hidden /><span><b>Both</b> – every ISRC, each once: {both.text}</span></button></div>}
+                    <i className="keep-radio" aria-hidden /><span><b>{r.fl === 'Link' ? 'All links' : 'Both'}</b> – every {r.fl === 'Link' ? 'link' : 'ISRC'}, each once: {both.text}</span></button></div>}
                   {none && <div className="keep-more"><button type="button" className={`keep-o blank ${none.on ? 'on' : ''}`} aria-pressed={none.on} onClick={none.pick}>
                     <i className="keep-radio" aria-hidden /><span><b>Leave it blank</b> – neither, nothing in this cell</span></button></div>}
                   {r.other && <small className="keep-more keep-other">Now: {r.other} – or pick one</small>}
@@ -1700,11 +1726,12 @@ function KeepDialog({ rows, same, source, row, close }: { rows: KeepRow[]; same:
             })}
           </div>
         ) : <p className="cv-none"><CircleCheck size={15} /> {source}’s main version and {row} agree on every value – nothing to pick.</p>}
+        {edited && <p className="keep-same muted"><i className="keep-tag custom keep-ed">Edited</i> what you typed or picked on {row} before it went into Original – it stays unless you pick another value.</p>}
         {same.length > 0 && <p className="keep-same muted">The same in both (or in one only): {same.join(', ')}.</p>}
         <div className="modal-actions">
           {rows.length > 0 && <>
             <button type="button" className="btn sm" onClick={() => all('muso')} title={`Every value above from ${source}’s main version`}>All from {source}</button>
-            <button type="button" className="btn sm" onClick={() => all('lnv')} title={`Every value above from ${row}`}>All from the LNV</button>
+            <button type="button" className="btn sm" onClick={() => all('lnv')} title={`Every value above from ${row}${edited ? ' – your edits on it included' : ''}`}>All from the LNV</button>
             <span className="grow" /></>}
           <button type="button" className="btn primary" autoFocus onClick={close}><Check size={15} />Done – compare the rest with it</button>
         </div>

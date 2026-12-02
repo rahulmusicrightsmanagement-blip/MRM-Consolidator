@@ -2,6 +2,12 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.0': [
+    'What the Original keeps: a value edited on the LNV row in To check is its LNV value, marked Edited.',
+    'It is picked already – the preview and the LNV file keep it. Pick Muso’s and it stays on offer.',
+    'The LNV file’s own value (before the edit) and Leave it blank are offered under it.',
+    'All from the LNV keeps your edits. Link: All links is offered when the song has more than one.',
+  ],
   '2.4.0': [
     'Edits in To check stay on their own LNV row – a title typed for one row no longer changes others.',
     '“Keep the LNV’s title” keeps each row’s own title, never the first row’s on all of them.',
