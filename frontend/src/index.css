@@ -4000,3 +4000,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 .lpa-sw.sw-dup, .lpa-t td.lpa-dup { background: #FFC7CE; }
 .lpa-t td.lpa-dup { color: #9C0006; }
 .lpa-t td.lpa-app, .lpa-t td.lpa-added, .lpa-t td.lpa-twice, .lpa-t td.lpa-own { color: #1b2420; }
+
+/* v2.5.0: What the Original keeps – the value edited on the LNV row before it went into Original */
+.keep-tag.keep-ed { min-width: 0; margin-right: 6px; padding: 0 6px; font-size: 0.6875rem; vertical-align: 1px; }
+.keep-o.file .keep-radio, .keep-o.all .keep-radio, .keep-o.blank .keep-radio { flex: none; }
+.keep-o span { min-width: 0; overflow-wrap: anywhere; }
