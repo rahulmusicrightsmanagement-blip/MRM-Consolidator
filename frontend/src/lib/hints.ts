@@ -172,7 +172,7 @@ const E: Entry[] = [
   [/^role$/i, 'What the person did: composer, author, publisher…'],
   [/^base n(o|umber)$/i, 'The society’s number for the whole member.'],
   [/^other names in the list$/i, 'The member’s pseudonyms and group names.'],
-  [/^(no )?remark$|^remark$|^several remarks$/i, 'Why the song is mapped. It shows in the LNV’s Remark column.'],
+  [/^(no )?remark$|^remark$|^several remarks$/i, 'Why the song is mapped. It shows in the Remark column of the LNV’s MRM details sheet.'],
   [/^edit the list in settings$/i, 'Add or change remarks. Everyone sees the same list.'],
   [/^add remark$/i, 'Add this remark to the dropdown of every user.'],
   [/^put back$/i, 'Offer it in the dropdown again.'],

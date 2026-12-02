@@ -2,6 +2,29 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.3.1': [
+    'Suggestions find a member by any word as you type: “Joshua” finds Joshua Rajinder Singh Panesar.',
+    '“Joshua Rajendra” or “Joshua Raj” put Joshua Rajinder Singh Panesar first.',
+    'A name written the way you type it comes before one that only sounds like it.',
+  ],
+  '2.3.0': [
+    'Customise a singer, composer, lyricist or publisher: the IPI / CAE list suggests as you type.',
+    '“Did you mean”: the member with that name (PA or PP), their real name, IPI and every PP name.',
+    'Then names like it, for a name spelt another way. A click puts the member’s PA name in.',
+    'Enter keeps the name as typed; ↑ ↓ pick a suggestion; Esc closes the list.',
+    'Every match checked but not saved? Before the next song opens, its preview shows again.',
+    'Save to LNV moves it to Completed and opens the next song – or go on without saving.',
+    'Stage 1 LNV: the ISRC column has the ISRC the LNV kept only in its IPRS columns (ISRC 1 …).',
+    'Download Completed songs only – or Checked songs, or Every row.',
+    'Filter All checked or Completed → Preview every row of the file, songs or albums A–Z, then download.',
+  ],
+  '2.2.2': [
+    'The downloaded LNV has the LNV Final Format’s columns, in its order.',
+    'New after Movie Name: Orginal Title (the song’s Original), Track version (Original, Lofi, Remix …).',
+    'Checked as, Row in the uploaded LNV, Main version and Remark moved to a new MRM details sheet.',
+    'Every value, link, colour, width and formula stays in its column – a person’s CAE stays beside them.',
+    'A column the format lacks stays at the end only when it holds values; the change list says so.',
+  ],
   '2.2.1': [
     'To check: each LNV row shows the LNV’s own values – its pencil changes the LNV row, not Muso.',
     'Every match says how many fields match ("3/8 match"). Point at it or click: which ones.',

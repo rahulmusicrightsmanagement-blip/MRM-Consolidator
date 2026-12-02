@@ -1,13 +1,16 @@
 """Excel outputs for each step. Every builder writes into a workbook so the
 full report can reuse them."""
 import io
+import json
 import re
+from difflib import SequenceMatcher
+from pathlib import Path
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from . import typed
+from . import review, typed
 from .dataclean import VERSION_RE, person_key, phonetic, release_date, same_name, same_people, title_key
 from .iprs import SHARE_KEYS
 from .master import lnv_link, read_layout
@@ -360,10 +363,21 @@ def _merge_isrcs(ws, layout, dsp):
         return changes
     col = fields["isrc"] + 1
     plan = {int(r): list(v) for r, v in (dsp.get("isrcs") or {}).items()}
+    # v2.3.0: the ISRCs the LNV itself has for a row – also the ones only in its society columns ("ISRC 1" …)
+    lnv = {int(r): list(v) for r, v in (dsp.get("lnv_isrcs") or {}).items()}
     for row in range(2, len(ws.rows) + 1):
         old = clean_text(ws.cell(row, col).value)
         own = isrc_list(old)
         if (row, "ISRC") in kept or (old and isrc_rest(old)):
+            continue
+        if not own:   # a blank ISRC cell: the row's ISRCs as the screens show them – the LNV's own, a linked song's too
+            want = list(dict.fromkeys(lnv.get(row, []) + plan.get(row, [])))
+            if want:
+                _put(ws, row, fields["isrc"], pipe_isrcs(want), FILLED_FILL)
+                theirs = [i for i in want if i not in lnv.get(row, [])]
+                changes.append([row, clean_text(ws.cell(row, fields["title"] + 1).value) if "title" in fields else "", "ISRC filled",
+                                f"{pipe_isrcs(want)} – " + ("the LNV's own ISRC from its society columns (ISRC 1 …)" if lnv.get(row) else "")
+                                + (f"{'; ' if lnv.get(row) else ''}{', '.join(theirs)} from {dsp['source']}" if theirs else "")])
             continue
         # a row that is not linked only has what it holds written one way: no ISRC twice, a pipe between two
         want = list(dict.fromkeys(own + plan.get(row, [])))
@@ -789,6 +803,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             changes += _write_fill_row(ws, iprs_blocks, last, plan[r["key"]])
     added = {}   # song key -> its new row, for the versions naming it
     answered = {}   # new rows of songs the reviewer answered themselves: the "Checked as" column
+    track = {}   # v2.2.1: the new rows' "Track version" – Original, or the kind of version (Lofi, Remix …)
     why = {int(r): list(ns) for r, ns in ((dsp or {}).get("remarks") or {}).items()}   # row -> its remarks
 
     def remark(row, names):
@@ -817,6 +832,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             answered[last] = "New row"
         remark(last, song.get("remark"))
         g = song.get("origin")
+        track[last] = review.version_kind([song["title"]], song.get("type")) if g else "Original"
         _write_dsp_song(ws, layout, last, song, sn,
                         {"version": "MOD", "original_work": g["title"], "original_movie": g["album"], "language": g.get("language", "")} if g
                         else {"version": "ORI"} if "original" in song else None, dsp=dsp)
@@ -843,6 +859,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         remark(last, v.get("remark"))
         if o.get("add"):
             o = {**o, "row": added.get(o["add"])}
+        track[last] = "Original" if v.get("lead") else review.version_kind([v["title"]], v.get("type"))
         if v.get("lead"):   # v2.2.1: the main version put in Original with no LNV row there – the song itself
             _write_dsp_song(ws, layout, last, v, sn, {"version": "ORI"}, dsp=dsp)
             changes.append([last, v["title"], "Added song", f"The main version, put in Original; not in the LNV; from {dsp['source']}"
@@ -862,6 +879,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             o = {**o, "row": added.get(o["add"])}
         typed.write(ws, layout, header, last, sn, t["data"], o, _put, ADDED_FILL, _cae)
         answered[last] = "Typed by you"
+        track[last] = review.version_kind([t["data"]["title"]]) if o else "Original"
         changes.append([last, t["data"]["title"], "Added song (typed)", "Typed by the reviewer" + (f", added to '{o['title']}'" + (f" (row {o['row']})" if o.get("row") else "") if o else "")
                         + f" (ISRC {t['data']['isrc']})"])
         if arrange is not None and t.get("family"):
@@ -905,13 +923,163 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         if arrange is None:
             ws.order = [r for r in range(2, last + 1) if r not in merged and r not in deleted]
     if arrange is not None:
-        changes = _arrange(ws, layout, last, uploaded, {**arrange, "dropped": set(merged) | deleted, "checked": {**(arrange.get("checked") or {}), **answered}}, changes, by=order)
+        changes = _arrange(ws, layout, last, uploaded, {**arrange, "dropped": set(merged) | deleted, "checked": {**(arrange.get("checked") or {}), **answered},
+                                                        "track": track}, changes, by=order)
     if dsp:
         _remark_column(ws, why, uploaded)
-    return ws.save(changes, ["LNV row", "Title", "Change", "Detail"], (10, 45, 22, 90), log_name=log_name)
+    # v2.2.1: the LNV Final Format – its columns in its order; the app's own columns on a sheet of their own
+    changes, details = _final_format(ws, last, changes)
+    return ws.save(changes, ["LNV row", "Title", "Change", "Detail"], (10, 45, 22, 90), log_name=log_name, extra=details)
 
 
 ARRANGE_COLUMNS = ("Main version row", "Main version title", "Row in the uploaded LNV", "Checked as")
+# v2.2.1: the LNV Final Format (Docs/LNV Final Format.xlsx): the columns of every downloaded LNV, in this order – the
+# LNV's own, with "Orginal Title" (the song's Original) and "Track version" (Original, Lofi, Remix …) after Movie Name
+LNV_FORMAT = json.loads(Path(__file__).with_name("lnv_format.json").read_text("utf-8"))
+TRACK_COLUMNS = ("Orginal Title", "Track version")
+# the app's own columns: on the MRM details sheet, one line per row of the LNV, never in the LNV's columns
+DETAILS_NAME = "MRM details"
+DETAIL_COLUMNS = ("Row in the uploaded LNV", "Checked as", "Main version row", "Main version title", *ORIGINAL_COLUMNS.values(), REMARK_COLUMN)
+_ALIASES = {"original title": "orginal title"}
+# names an LNV gives a column of the format: {the format's name: the LNV's names}
+_FORMAT_ALIASES = {"sn": ("sr no", "sr. no", "s no", "s.no", "sl no", "serial no")}
+
+
+def _hkey(header):
+    """A column's name as a key: spaces (no-break ones too) and case aside."""
+    k = " ".join(str(header or "").replace("\xa0", " ").split()).casefold()
+    return _ALIASES.get(k, k)
+
+
+def _column_named(ws, header, fill=ADDED_FILL):
+    """The column (0-based) with this name – a new one after the last when the sheet has none."""
+    want = _hkey(header)
+    width = max(len(ws.rows[0]) if ws.rows else 0, max([c for (r, c) in ws.values if r == 1], default=0))
+    for c in range(1, width + 1):
+        if _hkey(ws.cell(1, c).value) == want:
+            return c - 1
+    col = _last_column(ws) + 1
+    if fill is None:
+        ws.cell(1, col + 1).value = header
+    else:
+        _put(ws, 1, col, header, fill)
+    return col
+
+
+# the columns of a person's slot after the name, by what their names say
+_SLOT_PARTS = (("cae", r"\bcae\b"), ("joshua", r"joshua"), ("role", r"^role\b"), ("perf", r"performance"), ("mech", r"mechanical"))
+
+
+def _format_map(head):
+    """Where each column of the LNV Final Format is in an LNV (its header, 0-based): {format column: LNV column}. The
+    people's slots go as a whole – the n-th composer's name, CAE, Joshua ID, role and shares to the format's n-th
+    composer, whatever an LNV numbers them ('Artist CAE 1' or 'Artist CAE 26') – and the society blocks by society and
+    number; the other columns by their name, in order (a name twice: its first, then its second), one moved elsewhere
+    too ('Sr No' is the SN)."""
+    fmt, src = read_layout(LNV_FORMAT), read_layout(head)
+    skeys = [_hkey(h) for h in head]
+    names = sorted(s["name"] for slots in src["slots"].values() for s in slots)
+    out = {}
+    for kind, slots in fmt["slots"].items():
+        for t, s in zip(slots, src["slots"].get(kind, [])):
+            out[t["name"]] = s["name"]
+            # the columns after a name, up to the next name: each by what it is (an LNV may lack one – Mithoon's slot
+            # 43 has no Joshua ID and calls its role 'Role 44'), never by its place
+            end = min([n for n in names if n > s["name"]] + [s["name"] + 7, len(head)])
+            for k, rx in _SLOT_PARTS:
+                c = next((c for c in range(s["name"] + 1, end) if re.search(rx, skeys[c] or "") and c not in out.values()), None)
+                if c is not None:
+                    out[t[k]] = c
+    blocks = {(b["society"], b["slot"]): b for b in src["blocks"]}
+    for t in fmt["blocks"]:
+        s = blocks.get((t["society"], t["slot"]))
+        if s:
+            out.update({t[k]: s[k] for k in ("isrc", "iswc", "code") if 0 <= s[k] < len(head)})
+            out.update({t["fields"][f]: s["fields"][f] for f in t["fields"] if f in s["fields"]})
+    taken = set(out.values())
+    tkeys = [_hkey(h) for h in LNV_FORMAT]
+    stem = lambda k: re.sub(r"\d+", "#", k or "")
+    rest_t = [i for i in range(len(LNV_FORMAT)) if i not in out]
+    rest_s = [c for c in range(len(head)) if c not in taken and skeys[c]]
+    sm = SequenceMatcher(a=[skeys[c] for c in rest_s], b=[tkeys[i] for i in rest_t], autojunk=False)
+    for tag, a1, a2, b1, b2 in sm.get_opcodes():
+        if tag == "equal":
+            for a, b in zip(range(a1, a2), range(b1, b2)):
+                out[rest_t[b]] = rest_s[a]
+                taken.add(rest_s[a])
+        elif tag == "replace":   # 'Role 44' where the format has 'Role 43': the same kind of column, in its place
+            for b in range(b1, b2):
+                a = next((a for a in range(a1, a2) if rest_s[a] not in taken and skeys[rest_s[a]] == tkeys[rest_t[b]]), None)
+                a = a if a is not None else next((a for a in range(a1, a2) if rest_s[a] not in taken and stem(skeys[rest_s[a]]) == stem(tkeys[rest_t[b]])), None)
+                if a is not None:
+                    out[rest_t[b]] = rest_s[a]
+                    taken.add(rest_s[a])
+    for i in range(len(LNV_FORMAT)):   # a column moved elsewhere in the LNV: by its name
+        if i not in out:
+            want = _FORMAT_ALIASES.get(tkeys[i], ()) + (tkeys[i],)
+            c = next((c for c in range(len(head)) if c not in taken and skeys[c] in want), None)
+            if c is not None:
+                out[i] = c
+                taken.add(c)
+    return out
+
+
+def _final_format(ws, last, changes):
+    """The LNV in the LNV Final Format: its columns in the format's order with the format's own names (_format_map); a
+    column of the format the LNV lacks is there, blank. The app's columns (row in the uploaded LNV, checked as, main
+    version, original work, remark) go to the MRM details sheet, line by line beside the LNV's rows. A column of neither
+    that holds values stays, after the last one (said in the change list); an empty one goes. Returns (changes, the MRM
+    details or None)."""
+    width = max(len(ws.rows[0]) if ws.rows else 0, max([c for (r, c) in ws.values if r == 1], default=0))
+    head = [ws.cell(1, c).value for c in range(1, width + 1)]
+    keys = [None] + [_hkey(h) for h in head]
+    where = _format_map(head)
+    used, cols = set(), []
+    for i, h in enumerate(LNV_FORMAT):
+        src = where[i] + 1 if i in where else None
+        if src is None:   # a column of the format the LNV lacks: blank, with the format's name and its neighbour's look
+            width += 1
+            src = width
+            keys.append(_hkey(h))
+            if cols:
+                ws.like[(1, src)] = cols[-1]
+        elif src > len(ws.rows[0] if ws.rows else ()) and cols:   # one the app added (Orginal Title …): the same
+            ws.like[(1, src)] = cols[-1]
+        if ws.cell(1, src).value != h:
+            ws.cell(1, src).value = h
+        used.add(src)
+        cols.append(src)
+    rows = ws.order if ws.order is not None else [r for r in range(2, max(last, ws.max_row) + 1) if r not in ws.drop]
+    detail = {k for k in map(_hkey, DETAIL_COLUMNS)}
+    # the columns that hold a value on a row of the file (read once: an LNV can be 16,000 columns wide) – the rows
+    # after the last song too (they stay where they are)
+    wanted = {r for r in range(2, max(last, ws.max_row) + 1) if r not in ws.drop}
+    held = {c for (r, c), v in ws.values.items() if r in wanted and clean_text(v)}
+    for r in wanted:
+        if r - 1 < len(ws.rows):
+            held.update(c for c, v in enumerate(ws.rows[r - 1], start=1) if v not in (None, "") and c not in held and clean_text(v))
+    mine = [c for c in range(1, width + 1) if c not in used and keys[c] in detail]
+    extra = [c for c in range(1, width + 1) if c not in used and c not in mine and c in held]
+    for c in extra:
+        changes.append([None, clean_text(ws.cell(1, c).value) or f"Column {get_column_letter(c)}", "Column kept",
+                        "Not a column of the LNV Final Format – it holds values, so it stays after the format's last column"])
+    ws.columns, ws.width = cols + extra, width
+    if not mine:
+        return changes, None
+    # the MRM details: the row in this file, its SN and title, then the app's columns – each of them once
+    by_name = {}
+    for c in mine:
+        by_name.setdefault(keys[c], c)
+    shown = [(h, by_name[_hkey(h)]) for h in DETAIL_COLUMNS if _hkey(h) in by_name]
+    out, n = [], 1
+    for r in rows:
+        n += 1
+        sn, title = ws.cell(r, cols[0]).value, ws.cell(r, cols[1]).value
+        if clean_text(sn) or clean_text(title):
+            out.append([n, sn, title, *(ws.cell(r, c).value for _, c in shown)])
+    header = ["Row in this file", LNV_FORMAT[0], LNV_FORMAT[1], *(h for h, _ in shown)]
+    widths = (10, 8, 45, *(30 if "title" in h.lower() or h == REMARK_COLUMN else 16 for h, _ in shown))
+    return changes, {"name": DETAILS_NAME, "header": header, "rows": out, "widths": widths}
 _ISRC = re.compile(r"[A-Z]{2}[A-Z0-9]{3}\d{7}")
 # letters and digits of any script kept (a Hindi album sorts by its words, after the Latin ones), the rest dropped
 _sort_text = lambda t: re.sub(r"\s+", " ", re.sub(r"[\W_]+", " ", (t or "").lower())).strip()
@@ -1003,9 +1171,13 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
         order.sort(key=lambda x: (not album(x), album(x), at[x["row"]]))
     done_of = lambda x: checked.get(x["row"]) or (None if x["row"] <= uploaded else next((isrc_checked[i] for i in sorted(x["isrcs"]) if i in isrc_checked), None))
     only = bool(fam.get("only_checked"))
-    if only:   # the songs checked in step 2 only: every other row is left out of the file
-        order = [x for x in order if done_of(x)]
-        ws.drop = set(ws.drop) | {x["row"] for x in rows if not done_of(x)}
+    families, isrc_family = fam.get("only_families"), fam.get("isrc_family") or {}
+    # v2.3.0: the song name a checked row belongs to – its LNV row's, else (a new row) its ISRC's
+    family_of = lambda x: moved_rows.get(x["row"]) or (next((isrc_family[i] for i in sorted(x["isrcs"]) if i in isrc_family), None) if x["row"] > uploaded else None)
+    if only:   # the songs checked in step 2 only (or only the completed ones): every other row is left out of the file
+        order = [x for x in order if done_of(x) and (families is None or family_of(x) in families)]
+        inside = {x["row"] for x in order}
+        ws.drop = set(ws.drop) | {x["row"] for x in rows if x["row"] not in inside}
     else:
         order += [x for x in rows if not x["title"]]   # rows with no title stay together at the end
     new_of = {x["row"]: n for n, x in enumerate(order, start=2)}
@@ -1016,36 +1188,49 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
         for n, x in enumerate((x for x in order if x["title"]), start=1):
             ws.cell(x["row"], sn_col + 1).value = n
 
-    # the three columns, after the LNV's last one
-    col = _last_column(ws)
-    for i, header in enumerate(ARRANGE_COLUMNS, start=1):
-        _put(ws, 1, col + i, header, ADDED_FILL)
+    # the app's columns (the MRM details sheet), each once – an LNV downloaded before and uploaded again has them
+    col = {h: _column_named(ws, h) for h in ARRANGE_COLUMNS}
     for k, xs in groups.items():
         m = main_of[k]
         for x in xs:
-            ws.cell(x["row"], col + 2).value = new_of.get(m["row"])   # (blank: its main version is not in this file)
-            ws.cell(x["row"], col + 3).value = m["title"]
+            ws.cell(x["row"], col["Main version row"] + 1).value = new_of.get(m["row"])   # (blank: its main version is not in this file)
+            ws.cell(x["row"], col["Main version title"] + 1).value = m["title"]
     for x in rows:
         if x["row"] <= uploaded and x["title"]:
-            ws.cell(x["row"], col + 4).value = x["row"]
+            ws.cell(x["row"], col["Row in the uploaded LNV"] + 1).value = x["row"]
         done = done_of(x)
         if done:
-            ws.cell(x["row"], col + 5).value = done
+            ws.cell(x["row"], col["Checked as"] + 1).value = done
+    # v2.2.1, the LNV Final Format: "Orginal Title" – the song's Original (its main version's row: its own title on that
+    # row) – and "Track version": Original, or the kind of version (Lofi, Remix …) it was checked as / added as
+    track, fmt = fam.get("track") or {}, {h: _column_named(ws, h, None) for h in TRACK_COLUMNS}
+    for k, xs in groups.items():
+        m = main_of[k]
+        for x in xs:
+            ws.cell(x["row"], fmt["Orginal Title"] + 1).value = m["title"]
+            done = done_of(x)
+            kind = review.track_version(done, x["title"]) if done and done != "Typed by you" else track.get(x["row"])
+            if kind:
+                ws.cell(x["row"], fmt["Track version"] + 1).value = kind
 
     renum = lambda text: re.sub(r"\b(rows?) (\d+)", lambda m: f"{m.group(1)} {new_of.get(int(m.group(2)), m.group(2))}", text)
     out = [[new_of.get(c[0], c[0]) if isinstance(c[0], int) else c[0], c[1], c[2], renum(c[3]) if isinstance(c[3], str) else c[3]] for c in changes
            if not isinstance(c[0], int) or c[0] in new_of]   # (a row left out of the file: its changes too)
-    if only:
+    if only and families is not None:
+        out.insert(0, [None, "", "Completed songs only", f"The {len(order)} rows of the songs saved to the LNV (completed) after their preview "
+                       "– every other row of the LNV is left out. Download 'Checked songs' or 'Every row' for more."])
+    elif only:
         out.insert(0, [None, "", "Checked songs only", f"The {len(order)} rows of the songs checked in step 2 (Original, Other version, "
                        "a new row, a typed song) – every other row of the LNV is left out. Download 'Every row' for the whole LNV."])
-    out.insert(0, [None, "", "Serial numbers", "SN is 1, 2, 3 … in this file's order; the number each row had is in 'Row in the uploaded LNV'."] if sn_col is not None else None)
+    out.insert(0, [None, "", "Serial numbers", "SN is 1, 2, 3 … in this file's order; the number each row had is in 'Row in the uploaded LNV' (the MRM details sheet)."] if sn_col is not None else None)
     out = [c for c in out if c]
     out.insert(0, [None, "", "Sorted A–Z by album" if by == "album" else "Sorted A–Z",
                    ("Rows by album A–Z (rows with no album last); in each album " if by == "album" else "Rows in alphabetical order, ")
                    + "each song's rows together, its main version first (Original is one row), then its other versions. "
-                   "'Main version row' and 'Main version title' name each song's main version; 'Checked as' the section a row was checked in "
-                   "(Original, Other version); 'Row in the uploaded LNV' is the row "
-                   "each one had before. Row numbers in this list are the new ones."])
+                   "The columns are the LNV Final Format's: 'Orginal Title' names the song's Original, 'Track version' says Original or the "
+                   "kind of version (Lofi, Remix …). On the MRM details sheet, line by line: 'Main version row' and 'Main version title' name "
+                   "each song's main version; 'Checked as' the section a row was checked in (Original, Other version); 'Row in the uploaded LNV' "
+                   "is the row each one had before. Row numbers in this list are the new ones."])
     return out
 
 
@@ -1208,3 +1393,52 @@ def clean_workbook(client, dsp_name, result):
     _sheet(wb, "To check", ["DSP song", "Album", "ISRCs", "LNV row", "LNV title", "Score /10", "Evidence", "Problem",
                             "Decision"], check_rows, widths={"Evidence": 50, "Problem": 60})
     return _bytes(wb)
+
+
+# ---------------------------------------------------------------- v2.3.0: the stage 1 LNV to look at before downloading it
+
+# the columns the preview shows (the LNV Final Format's names) – the people's slots joined into one column each
+PREVIEW_COLUMNS = ("SN", "Work*", "ISRC", "Alternate Work", "Movie Name *", "Orginal Title", "Track version", "Label *",
+                   "Release Year(YYYY) *", "Date Of Release(DD-MM-YYYY)", "Language *")
+PREVIEW_PEOPLE = (("Singer", "singers"), ("Composer", "composers"), ("Lyricist", "authors"), ("Publisher", "publishers"))
+PREVIEW_AFTER = ("VERSION *", "Website1")
+
+
+def lnv_preview(content):
+    """The stage 1 LNV as rows to look at – read back from the very file the download gives, so what is seen is what is
+    downloaded: {"columns", "rows": [{column: value, "row": its row in the file, "changes": [what the app changed]}],
+    "total"}. The MRM details sheet's columns (Checked as, Row in the uploaded LNV, Remark) are on each row too."""
+    from .xlsx import Book
+    with Book(io.BytesIO(content)) as b:
+        rows = b.rows(b.sheetnames[0])
+        details = b.rows(DETAILS_NAME) if DETAILS_NAME in b.sheetnames else []
+        log = b.rows("MRM changes") if "MRM changes" in b.sheetnames else []
+    head = list(rows[0]) if rows else []
+    keys = [_hkey(h) for h in head]
+    layout = read_layout(head)
+    at = lambda name: keys.index(_hkey(name)) if _hkey(name) in keys else None
+    show = lambda v: "" if v is None else clean_text(str(int(v)) if isinstance(v, float) and v.is_integer() else str(v))
+    plain = [(name, at(name)) for name in PREVIEW_COLUMNS + PREVIEW_AFTER if at(name) is not None]
+    people = [(label, [s["name"] for s in layout["slots"].get(kind, [])]) for label, kind in PREVIEW_PEOPLE]
+    extra = list(details[0][3:]) if details else []
+    lines = {int(d[0]): d for d in details[1:] if d and isinstance(d[0], (int, float))}
+    changed = {}
+    for c in log[1:]:
+        if c and isinstance(c[0], (int, float)):
+            changed.setdefault(int(c[0]), []).append(f"{show(c[2])}: {show(c[3])}")
+    out = []
+    for n, r in enumerate(rows[1:], start=2):
+        get = lambda i: r[i] if i is not None and i < len(r) else None
+        if not show(get(at("Work*"))) and not show(get(at("SN"))):
+            continue
+        line = {name: show(get(i)) for name, i in plain}
+        for label, idxs in people:
+            line[label] = ", ".join(x for x in (show(get(i)) for i in idxs) if x)
+        d = lines.get(n)
+        for h, v in zip(extra, (d[3:] if d else [])):
+            line[h] = show(v)
+        line["row"], line["changes"] = n, changed.get(n, [])
+        out.append(line)
+    names = [name for name, _ in plain if name not in PREVIEW_AFTER]
+    columns = names + [label for label, _ in people] + [name for name, _ in plain if name in PREVIEW_AFTER] + [h for h in extra if h]
+    return {"columns": columns, "rows": out, "total": len(out)}

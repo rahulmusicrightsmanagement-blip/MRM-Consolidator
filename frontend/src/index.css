@@ -3950,3 +3950,38 @@ body.resizing { cursor: col-resize; user-select: none; }
 .lp-kind-chip { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 0.8125rem; font-weight: 650; white-space: nowrap; }
 .lp-kind-chip.orig { background: var(--good-bg); color: var(--good); }
 .lp-kind-chip.ver { background: var(--violet-bg); color: var(--violet); }
+
+/* ---------- v2.3.0 ---------- */
+/* names from the IPI / CAE list, suggested under the box a name is typed in */
+.nh { position: fixed; z-index: 90; max-height: min(420px, calc(100vh - 24px)); overflow-y: auto; padding: 6px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r); box-shadow: var(--shadow-lg); font-size: 0.875rem; }
+.nh-head { margin: 6px 8px 4px; font-size: 0.75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.nh-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 7px 9px; border: 0; border-radius: var(--r-sm); background: none;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.nh-item:hover, .nh-item.at { background: var(--brand-soft); }
+.nh-main { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.nh-main > svg { color: var(--muted); flex: none; }
+.nh-main b { font-weight: 650; }
+.nh-tag { padding: 0 6px; border-radius: 6px; background: var(--good-bg); color: var(--good); font-size: 0.6875rem; font-weight: 750; }
+.nh-meta { color: var(--muted); font-size: 0.78125rem; }
+.nh-via { padding-left: 22px; color: var(--info); font-size: 0.8125rem; }
+.nh-names { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 22px; color: var(--text-2); font-size: 0.8125rem; }
+.nh-names span { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 99px; background: var(--surface-3); }
+.nh-names i { font-style: normal; font-size: 0.6875rem; font-weight: 700; color: var(--muted); }
+.nh-foot { margin: 6px 8px 2px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 0.75rem; color: var(--muted); }
+
+/* the preview opened on the way to another song: save this one first */
+.lp-leave { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border-radius: var(--r); background: var(--good-bg); color: var(--text); font-size: 0.9375rem; }
+.lp-leave > svg { flex: none; margin-top: 2px; color: var(--good); }
+
+/* the stage 1 LNV before downloading it: every row of the file */
+.modal.lpa { width: min(1500px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.lpa-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lpa-search { flex: 0 1 280px; min-width: 180px; }
+.lpa-wrap { max-height: calc(100vh - 300px); overflow: auto; }
+.lpa-t td, .lpa-t th { min-width: 110px; }
+.lpa-t .lpa-wide, .lpa-t td.lp-title { min-width: 200px; }
+.lpa-t tr.lp-keep .lp-row { box-shadow: inset 3px 0 0 var(--good), 1px 0 0 var(--border); }
+.lpa-t .lp-row { min-width: 90px; width: 90px; }
+.lpa-ch { display: inline-block; margin-top: 3px; padding: 0 6px; border-radius: 99px; background: var(--warn-bg); color: var(--warn); font-size: 0.75rem; cursor: help; }
+.lpa-open { width: 100%; justify-content: center; }

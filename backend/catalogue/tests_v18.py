@@ -163,8 +163,8 @@ class StageNameTests(SimpleTestCase):
                                                              "picks": [{"row": 2, "field": "Singer", "value": ["RK"], "choice": "muso"},
                                                                        {"row": 3, "field": "Composer", "value": ["RK", "Somebody"], "choice": "custom"}]})
         ws = openpyxl.load_workbook(io.BytesIO(out)).worksheets[0]
-        head = [c.value for c in ws[1]]
+        head = [str(c.value or "").strip() for c in ws[1]]   # (v2.2.1: the LNV Final Format's names, 'Singer Name 1 ' too)
         at = lambda r, h: ws.cell(r, head.index(h) + 1).value
-        self.assertEqual((at(2, "Singer Name 1"), at(2, "Artist CAE 4")), ("Ram Krishna", 111111111))
+        self.assertEqual((at(2, "Singer Name 1"), ws.cell(2, head.index("Singer Name 1") + 2).value), ("Ram Krishna", 111111111))   # (its CAE: the next column)
         self.assertEqual(at(3, "Composer Name 1"), "Ram Krishna")
         self.assertNotIn("RK", [c.value for r in ws.iter_rows() for c in r])

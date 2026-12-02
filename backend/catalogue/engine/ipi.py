@@ -10,6 +10,7 @@ member it is (one of them is on the same LNV row by CAE); a group name (PG) is n
 import csv
 import re
 from collections import defaultdict
+from difflib import SequenceMatcher
 from functools import lru_cache
 
 from .normalize import clean_id, clean_text, norm_ipi
@@ -132,6 +133,34 @@ def _keys(name):
     return tuple(dict.fromkeys(k for k in out if k))
 
 
+def _name_words(name):
+    """A name's words, each as written (lower case) and as it sounds: [("joshua", "josua"), ("rajinder", …)]."""
+    from .dataclean import HONORIFIC, _ascii, phonetic
+    text = re.sub(r"[^\w\s]+", " ", HONORIFIC.sub("", clean_text(name)))
+    raw = [w for w in re.findall(r"[a-z]+", _ascii(text))]
+    return tuple((w, phonetic(w)) for w in (([w for w in raw if len(w) > 1]) or raw))
+
+
+def _word_score(w, ws):
+    """How well one word typed (as written, as it sounds) is in a name's words: the very word 1, the start of one as
+    written (still being typed) 0.95, the start of one as it sounds 0.85, else the closest spelling."""
+    raw, sound = w
+    if any(sound == x for _, x in ws):
+        return 1.0
+    if len(raw) >= 2 and any(r.startswith(raw) for r, _ in ws):
+        return 0.95
+    if len(sound) >= 3 and any(x.startswith(sound) for _, x in ws):
+        return 0.85
+    return max(SequenceMatcher(None, sound, x).ratio() for _, x in ws)
+
+
+def _typed_score(words, ws):
+    """How close a name is to what is typed: every word typed found in it (in any order – 'Joshua' is in 'Joshua
+    Rajinder Singh Panesar', 'Joshua Rajendra' too), the name's other words costing a little."""
+    found = sum(_word_score(w, ws) for w in words) / len(words)
+    return found * (0.9 + 0.1 * min(1.0, len(words) / len(ws)))
+
+
 class Index:
     """The list ready to look names up: by IPI name number, and by name key (PA and PP names)."""
 
@@ -141,6 +170,7 @@ class Index:
         self.by_ipi = defaultdict(set)
         self.by_key = defaultdict(set)
         other = {}   # a member's first own IPI, for one whose PA row has none
+        self.names_of = defaultdict(list)   # member -> [(name as shown, type)] – for the suggestions
         for e in entries:
             m = e["member"]
             info = self.members.setdefault(m, {"name": e["member_name"] or display(e["name"]), "ipi": "", "role": e["role"]})
@@ -148,6 +178,7 @@ class Index:
                 info.update(name=e["member_name"] or display(e["name"]), ipi=e["ipi"] or info["ipi"], role=e["role"] or info["role"])
             if e["type"] == "PG":   # a group's name is not one person's
                 continue
+            self.names_of[m].append((display(e["name"]), e["type"]))
             if e["ipi"]:
                 self.by_ipi[e["ipi"]].add(m)
                 other.setdefault(m, e["ipi"])
@@ -157,6 +188,69 @@ class Index:
             if not info["ipi"]:
                 info["ipi"] = other.get(m, "")
         self._cache = {}
+        self._words = None   # the suggestions' word index, built at the first one
+
+    # ---- v2.3.0: names suggested as a name is typed (Customise): "Did you mean" – the members that have the name as their
+    # real name (PA) or a pseudonym (PP) – then members with a name like it
+
+    def _word_index(self):
+        if self._words is None:
+            rows, by = [], defaultdict(set)
+            for m, ns in self.names_of.items():
+                for name, typ in ns:
+                    words = _name_words(name)
+                    if not words:
+                        continue
+                    rows.append((m, name, typ, words))
+                    for raw, sound in set(words):   # found by the start of a word as written and as it sounds
+                        by[raw[:3]].add(len(rows) - 1)
+                        by["~" + sound[:3]].add(len(rows) - 1)
+            self._words = (rows, by)
+        return self._words
+
+    def _member_json(self, m, via, score=1.0):
+        info = self.members[m]
+        seen, names = {info["name"].casefold()}, []
+        for name, typ in sorted(self.names_of.get(m, []), key=lambda x: (x[1] != "PP", x[0])):
+            if name.casefold() not in seen:
+                seen.add(name.casefold())
+                names.append({"name": name, "type": typ})
+        return {"member": m, "name": info["name"], "ipi": info["ipi"], "role": ROLES.get(info["role"], info["role"] or ""),
+                "names": names, "via": via, "score": round(score, 2)}
+
+    def suggest(self, q, limit=8):
+        """{"exact": members with this very name (PA or PP), "similar": members with a name like it, the closest first}."""
+        q = clean_text(q)
+        if len(q) < 2 or not self.members:
+            return {"exact": [], "similar": []}
+        exact = []
+        for k in _keys(q):
+            for m in sorted(self.by_key.get(k, ()), key=lambda x: self.members[x]["name"]):
+                if m not in exact:
+                    exact.append(m)
+        via = lambda m: next((n for n, _ in self.names_of.get(m, []) if _key(n) in _keys(q)), q)
+        rows, by = self._word_index()
+        words = _name_words(q)
+        if not words:
+            return {"exact": [self._member_json(m, via(m)) for m in exact[:limit]], "similar": []}
+        # v2.3.1: as it is typed – every name with a word that starts like a word typed (3 letters on)
+        cands = set()
+        for raw, sound in words:
+            if len(raw) >= 3:
+                cands |= by.get(raw[:3], set())
+            if len(sound) >= 3:
+                cands |= by.get("~" + sound[:3], set())
+        best = {}
+        for i in cands:
+            m, name, _, ws = rows[i]
+            if m in exact:
+                continue
+            score = _typed_score(words, ws)
+            if score >= 0.7 and score > best.get(m, (0, ""))[0]:
+                best[m] = (score, name)
+        similar = sorted(best.items(), key=lambda t: (-t[1][0], self.members[t[0]]["name"]))[:limit]
+        return {"exact": [self._member_json(m, via(m)) for m in exact[:limit]],
+                "similar": [self._member_json(m, name, score) for m, (score, name) in similar]}
 
     def __bool__(self):
         return bool(self.members)

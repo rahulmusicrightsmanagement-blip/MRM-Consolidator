@@ -1250,13 +1250,16 @@ def _dsp_part(decisions, master, dsp, clean):
     # each version of a song the LNV lacks gets a row of its own
     parsed = _cached(f"master-parsed-{master.id}-{ENGINE_VERSION}", lambda: parse_master(master.file.path))
     sheet, merge = _dsp_sheet(dsp)
+    # v2.3.0: every ISRC the LNV has for a row – its society columns' too: a blank ISRC cell gets them
+    part["lnv_isrcs"] = {s["row"]: s["isrcs"] for s in parsed["songs"] if s.get("isrcs")}
     step = review.build(sheet, merge, decisions, clean, parsed)
     arrange = review.families(step["cases"])
     # the sections of step 2: an exact match is one row (its other rows merged into it), the possible matches and the
     # other versions one row each under it
     plan = review.export_plan(step["cases"], decisions, arrange)
     arrange = {**arrange, "rows": {**plan["rows"], **(arrange.get("rows") or {})}, "rank": plan["rank"], "isrc_rank": plan["isrc_rank"],
-               "keep": {r: m["family"] for r, m in plan["keep"].items()}, "checked": plan["checked"], "isrc_checked": plan["isrc_checked"]}
+               "keep": {r: m["family"] for r, m in plan["keep"].items()}, "checked": plan["checked"], "isrc_checked": plan["isrc_checked"],
+               "isrc_family": plan["isrc_family"]}
     part["typed"] = _typed_part(step["typed"], parsed, arrange)
     part["versions"] = dataclean.lnv_versions(clean, parsed["songs"], songmerge.moves(decisions))
     # a recording put in Original gets no row of its own (the Original row has it), nor does a deleted one
@@ -1330,8 +1333,12 @@ def _stage1_lnv(client, order="song", rows="all"):
     if not master:
         return None
     part, arrange = _dsp_part(decisions, master, dsp, clean)
-    # rows="checked": only the songs checked in step 2 (the download); "all": every row of the LNV (the stage 2 LNV)
-    return export.final_report(master.file.path, dsp=part, arrange={**arrange, "only_checked": rows == "checked"}, order=order)
+    # rows="checked": only the songs checked in step 2 (the download); "completed": only the songs saved to the LNV after
+    # their preview (v2.3.0); "all": every row of the LNV (the stage 2 LNV)
+    only = {"only_checked": rows in ("checked", "completed")}
+    if rows == "completed":
+        only["only_families"] = set(review.completed_of(decisions))
+    return export.final_report(master.file.path, dsp=part, arrange={**arrange, **only}, order=order)
 
 
 ORDERS = ("song", "album")
@@ -1347,11 +1354,13 @@ def lnv_update_export(request, client_id):
     try:
         if request.GET.get("stage") == "1":
             # the songs checked in step 2 (the default) – or ?rows=all, every row of the LNV
-            rows = "all" if request.GET.get("rows") == "all" else "checked"
+            rows = request.GET.get("rows") if request.GET.get("rows") in ("all", "completed") else "checked"
             content = _stage1_lnv(client, order, rows)
             if content is None:
                 return JsonResponse({"error": "Upload the LNV master first"}, status=409)
-            return _xlsx(content, f"{name}_LNV_stage1{'_checked' if rows == 'checked' else ''}{'_by_album' if order == 'album' else ''}_{date.today()}")
+            if request.GET.get("preview") == "1":   # v2.3.0: the very file, as rows to look at before downloading it
+                return JsonResponse(export.lnv_preview(content))
+            return _xlsx(content, f"{name}_LNV_stage1{'' if rows == 'all' else '_' + rows}{'_by_album' if order == 'album' else ''}_{date.today()}")
         run = _iprs_run(client)
         result = compute(run) if run else None
         lnv2 = client.stage2_master()

@@ -305,6 +305,52 @@ def class_type(decisions):
     return out
 
 
+# the words in a title that say the kind of version – the most telling first (the screen's matchModel.versionKindOf):
+# a 'Lofi Mix' is a lofi, a 'Female Version' never male
+KIND_WORDS = (
+    ("Medley / Mashup", re.compile(r"medley|mash-?up|smashup|jukebox|non[\s-]?stop", re.I)),
+    ("Lofi", re.compile(r"lo[\s-]?fi", re.I)),
+    ("Slowed / Reverb", re.compile(r"slowed|reverb|sped[\s-]?up", re.I)),
+    ("Female version", re.compile(r"\bfemale\b", re.I)),
+    ("Male version", re.compile(r"\bmale\b", re.I)),
+    ("Remake", re.compile(r"remake|recreat|revisit|reloaded|\b[23]\.0\b|\bcover\b|tribute", re.I)),
+    ("Jhankar", re.compile(r"jh?ank+aa?r|\(jb\)", re.I)),
+    ("Remix", re.compile(r"remix|\brmx\b|\bmix\b|\bclub\b|\btrap\b|\bhouse\b|phonk|\bedm\b|\bdj\b|rework|bootleg", re.I)),
+    ("Reprise", re.compile(r"reprise", re.I)),
+    ("Unplugged / Acoustic", re.compile(r"unplugged|acoustic", re.I)),
+    ("Live", re.compile(r"\blive\b|concert", re.I)),
+    ("Instrumental", re.compile(r"instrumental|karaoke", re.I)),
+    ("Sad version", re.compile(r"\bsad\b", re.I)),
+)
+# the app's version tag of a recording (dataclean.VERSION_TYPES) as one of the kinds
+TAG_KIND = {"Lofi": "Lofi", "Remix": "Remix", "Jhankar": "Jhankar", "Slowed / Reverb": "Slowed / Reverb", "Reprise": "Reprise",
+            "Unplugged / Acoustic": "Unplugged / Acoustic", "Live": "Live", "Instrumental": "Instrumental", "Recreated / Cover": "Remake",
+            "Medley / Mashup": "Medley / Mashup", "Sad / Happy Version": "Sad version"}
+
+
+def version_kind(titles, tag=None):
+    """The kind of version its titles say (the first that says one), else its version tag, else Other – as the screen
+    picks it before the reviewer changes it."""
+    for t in titles:
+        hit = next((k for k, rx in KIND_WORDS if t and rx.search(str(t))), None)
+        if hit:
+            return hit
+    return TAG_KIND.get(tag or "", "Other")
+
+
+def track_version(checked, title, tag=None):
+    """v2.2.1: the LNV's "Track version" of a row from the section it was checked in: Original (also a song sent to a new
+    row, or merged into one row), else the kind of version ("Other version · Lofi" – Lofi; an older one with no kind:
+    what its title says). None for a row nobody checked."""
+    if not checked:
+        return None
+    if checked.startswith("Original") or checked in ("New row", "Exact match"):
+        return "Original"
+    if " · " in checked:
+        return checked.split(" · ", 1)[1]
+    return version_kind([title], tag)
+
+
 def checked_as(x, t=None):
     """'Checked as' in the downloaded LNV: the section – with the kind of version for an other version."""
     return f"{CLASS_NAMES[x]} · {t}" if x == "version" and t else CLASS_NAMES[x]
@@ -360,7 +406,7 @@ def export_plan(cases, decisions, fam):
         k = root(c.get("family")) if c.get("family") else None
         if k in mains:
             by_fam.setdefault(k, []).append(c)
-    out = {"keep": {}, "rank": {}, "rows": {}, "solo": {}, "isrc_rank": {}, "checked": {}, "isrc_checked": {}, "solo_rows": [],
+    out = {"keep": {}, "rank": {}, "rows": {}, "solo": {}, "isrc_rank": {}, "checked": {}, "isrc_checked": {}, "isrc_family": {}, "solo_rows": [],
            "delete": [], "gone": set()}
     for k, cs in by_fam.items():
         main = mains[k]
@@ -423,6 +469,7 @@ def export_plan(cases, decisions, fam):
                     lead = row
                 for i in r["fields"].get("ISRC") or []:
                     out["isrc_checked"][i] = checked_as(x, kinds.get(f"class:m{r['id']}"))
+                    out["isrc_family"][i] = k   # v2.3.0: whose new row it is (the Completed songs download)
         if lead and not exact:   # Original holds recordings only: the first is the row, the others its work names
             for r in merged:
                 t = clean_text(r["fields"].get("Title") or "")

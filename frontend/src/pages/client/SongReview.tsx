@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Link2, Lock, LockOpen, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Eye, Link2, Lock, LockOpen, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { ConfirmDialog, Dropdown, Guide, LockToggle, ResizeHandle } from '../../components/ui'
 import { LIST_W, SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../../lib/peek'
@@ -26,7 +26,7 @@ import { LastUpdated } from './LastUpdated'
 import { whenText } from './when'
 import { PICK_SHOWN, draftOf, isDeleted, isNewRow, itemsOf, keyOf, matchOf, pickKey, ready } from './reviewModel'
 import type { Choice, Draft } from './reviewModel'
-import { CompleteBar, Stage1Download } from './LnvStages'
+import { CompleteBar, Stage1Download, Stage1Preview } from './LnvStages'
 import { EACH, LIST_NAMES, listCount, sheetsOf } from './lists'
 import type { ListId, Lists } from './lists'
 import { MapTo, RemarkPick } from './MapTo'
@@ -112,7 +112,12 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
   // the song the reviewer was on is still open when they come back
   const placeKey = `mrm-place-${clientId}`
   const [selectedId, setSelectedId] = useState<string | null>(() => { try { return localStorage.getItem(placeKey) } catch { return null } })
-  const pickSection = (s: Section) => { setView('review'); setSection(s); setSelectedId(null) }
+  // v2.3.0: a song checked through but not saved to the LNV shows its preview again before another song opens – Save
+  // to LNV completes it and goes on; "Go on without saving" goes on (and is not asked again for it while the page is open)
+  const leaveGuard = useRef<((go: () => void) => boolean) | null>(null)
+  const skipped = useRef(new Set<string>())
+  const leave = (go: () => void) => { if (!leaveGuard.current?.(go)) go() }
+  const pickSection = (s: Section) => leave(() => { setView('review'); setSection(s); setSelectedId(null) })
 
   // ---- the queue: ticks, values, titles and sections save themselves a moment after the last change, or at once with Save
   const [pending, setPending] = useState<Pending>(NO_PENDING)
@@ -236,7 +241,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
 
   const sel = shown.find((x) => x.id === selectedId) ?? shown[0] ?? null
   const at = sel ? shown.indexOf(sel) : -1
-  const go = (delta: number) => { const x = shown[at + delta]; if (x) setSelectedId(x.id) }
+  const go = (delta: number) => { const x = shown[at + delta]; if (x) leave(() => setSelectedId(x.id)) }
   const open = (x: Item) => !x.lnvOnly && !x.t && (x.f ? left(x.f) > 0 : !isDone(x.c!))
   const next = (from: ReviewCase) => {
     const after = shown.slice(at + 1).concat(shown.slice(0, at))
@@ -289,6 +294,8 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
   // the stage bar (Mark as completed, Download stage 1 LNV) and the summary (which list, Download Excel, progress,
   // last updated song): in the ⋯ menu at the end of the tabs, so the songs get the room (H)
   const [more, setMore] = useState(false)
+  // v2.3.0: the checked (or completed) songs as the stage 1 LNV has them – looked at, then downloaded
+  const [previewAll, setPreviewAll] = useState<'checked' | 'completed' | null>(null)
   const moreBtn = useRef<HTMLButtonElement>(null)
   const morePop = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -301,7 +308,10 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
     window.addEventListener('pointerdown', away, true)
     return () => window.removeEventListener('pointerdown', away, true)
   }, [more])
-  const pick = (id: string) => { setSelectedId(id); if (!listLock) listPeek.set(false) }
+  const pick = (id: string) => {
+    if (id === sel?.id) { if (!listLock) listPeek.set(false); return }
+    leave(() => { setSelectedId(id); if (!listLock) listPeek.set(false) })
+  }
   useKeys({ w: lockList, '/': () => { if (!listLock) listPeek.set(true); searchRef.current?.focus() }, '?': () => setHelp((h) => !h), h: () => setMore((m) => !m), escape: () => setMore(false) })
   // locked open, the song list and the sidebar are as wide as you like: dragged at their edge, or set in the ⋯ menu
   const [listW, setListW] = useWidth(LIST_W.key, LIST_W.min, LIST_W.max)
@@ -414,7 +424,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             const Icon = k === 'done' || k === 'complete' ? CircleCheck : k === 'part' ? CircleDot : Circle
             const id: Show = k === 'todo' ? 'new' : k
             return (
-              <button key={k} type="button" className={`pg-item ${k} ${show === id ? 'on' : ''}`} aria-pressed={show === id} onClick={() => { setShow(show === id ? 'all' : id); setSelectedId(null); setMore(false) }}
+              <button key={k} type="button" className={`pg-item ${k} ${show === id ? 'on' : ''}`} aria-pressed={show === id} onClick={() => { setMore(false); leave(() => { setShow(show === id ? 'all' : id); setSelectedId(null) }) }}
                 title={k === 'todo' ? 'No match of these songs is answered yet' : k === 'part' ? 'Some matches of these songs are answered, others still to check'
                   : k === 'done' ? 'Every match checked – see the song in the LNV (Preview in LNV) and save it to complete it' : 'Saved to the LNV after their preview'}>
                 <Icon size={15} /><span>{STATUS[k]}</span><b>{n(states[k])}</b><small>{k === 'todo' ? 'not started' : k === 'part' ? 'in progress' : k === 'done' ? 'to save to the LNV' : 'saved to the LNV'}</small>
@@ -472,7 +482,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             </div>
             {help && <div className="rv-keys"><span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span><span><Kbd>Enter</Kbd> accept</span><span><Kbd>S</Kbd> same</span><span><Kbd>N</Kbd> add</span><span><Kbd>X</Kbd> not the client's</span><span><Kbd>M</Kbd> map to a song</span><span><Kbd>U</Kbd> undo</span><span><Kbd>/</Kbd> search</span><span><Kbd>W</Kbd> lock the list</span><span><Kbd>H</Kbd> the ⋯ menu</span></div>}
             <div className="rv-list-tools">
-              {(section === 'songs' || section === 'new') && <Dropdown className="rv-dd" label="Which songs" value={show} onChange={(v) => { setShow(v); setSelectedId(null) }} options={[
+              {(section === 'songs' || section === 'new') && <Dropdown className="rv-dd" label="Which songs" value={show} onChange={(v) => leave(() => { setShow(v); setSelectedId(null) })} options={[
                 { value: 'all', label: <ListOpt name="Show all" count={showCount('all')} />, hint: section === 'songs' ? 'Every song name' : 'Every song not in the LNV' },
                 { value: 'todo', label: <ListOpt name={section === 'songs' ? 'Left to check' : 'Needs an answer'} count={showCount('todo')} />, hint: section === 'songs' ? 'A match not answered yet – the song stays here until its last one is' : 'No answer saved yet' },
                 ...(section === 'songs' ? [
@@ -481,13 +491,18 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
                 { value: 'done', label: <ListOpt name={section === 'songs' ? 'All checked' : 'Done'} count={showCount('done')} />, hint: section === 'songs' ? 'Every match answered – not saved to the LNV yet' : 'Answered' },
                 ...(section === 'songs' ? [{ value: 'complete' as const, label: <ListOpt name="Completed" count={showCount('complete')} />, hint: 'Saved to the LNV after the preview' }] : []),
               ]} />}
-              {section === 'songs' && <Dropdown<FactFilter> className="rv-dd rv-fact" label="Match on" value={fact} onChange={(v) => { setFact(v); setSelectedId(null) }}
+              {section === 'songs' && <Dropdown<FactFilter> className="rv-dd rv-fact" label="Match on" value={fact} onChange={(v) => leave(() => { setFact(v); setSelectedId(null) })}
                 shown={<>{fact === 'all' ? 'Any match' : `${FACT_NAME[fact]} ${n(factCount(fact))}`}</>} options={[
                   { value: 'all', label: <ListOpt name="Any match" count={factCount('all')} />, hint: 'Every song name' },
                   ...(['isrc', 'singer', 'production'] as const).map((k) => ({ value: k, label: <ListOpt name={FACT_NAME[k]} count={factCount(k)} />,
                     hint: k === 'isrc' ? 'An LNV row has the ISRC of one of its recordings' : k === 'singer' ? 'An LNV row names one of its singers' : 'An LNV row has its label / production company' })),
                 ]} />}
               <Dropdown className="rv-dd" label="Order" value={sortShown} onChange={setSort} options={sorts.map(([id, label]) => ({ value: id, label }))} />
+              {section === 'songs' && (show === 'done' || show === 'complete') && (
+                <button type="button" className="btn sm lpa-open" onClick={() => setPreviewAll(show === 'complete' ? 'completed' : 'checked')}
+                  title={`Every row of the ${show === 'complete' ? 'completed' : 'checked'} songs as the stage 1 LNV has them – then pick songs or albums A–Z and download`}>
+                  <Eye size={14} />Preview &amp; download {show === 'complete' ? 'completed' : 'checked'} songs</button>
+              )}
               {section === 'new' && confirmable > 0 && (
                 <button type="button" className="btn sm" onClick={() => setAsking(true)} title="Accept the app's answer on every song shown that has one">
                   <CheckCheck size={14} />Accept all {n(confirmable)}</button>
@@ -553,7 +568,8 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}>
               {families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>}</TypedCard></div></div>
           : sel?.f ? <FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
-            wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))} />
+            wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))}
+            leaveGuard={leaveGuard} skipped={skipped.current} />
           : sel?.c ? <CaseView key={`${sel.c.id}-${sel.c.done}-${JSON.stringify(sel.c.answer)}-${sel.c.merge?.status}-${sel.c.muso.length}`} c={sel.c} source={d.source} done={isDone(sel.c)} picks={d.picks} savedCount={saved.length} showSaved={showSaved}
             titles={d.titles ?? {}} d={d} p={pending} families={families} targets={targets} mapped={(all, t) => { toast(`${all ? 'Every version' : 'The version'} now belongs to “${t.title}”${t.row != null ? ` (LNV row ${t.row})` : ''}`, 'good'); if (all && sel.c) next(sel.c) }}
             linked={(t) => toast(`“${sel.c!.title}” is now the same song as LNV row ${t.row} “${t.title}” – it is under Songs`, 'good')}
@@ -562,6 +578,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             wideBtn={null} />
             : <div className="sm-detail sm-detail-none muted">Nothing to show.</div>}
       </div>}
+      {previewAll && <Stage1Preview clientId={clientId} before={() => commit()} rows={previewAll} close={() => setPreviewAll(null)} />}
       {editing && families[0] && <AddSong f={families.find((f) => f.typed.some((t) => t.key === editing.key)) ?? families[0]} families={families} loose={loose} d={d} p={pending} edit={editing} commit={commit} act={act}
         close={() => setEditing(null)} done={(t) => toast(t, 'good')} />}
       <ConfirmDialog open={asking} tone="primary" title={`Accept the app's answer on ${n(confirmable)} songs?`} confirmLabel="Accept all" onCancel={() => setAsking(false)}
@@ -935,7 +952,7 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
           )}
           {/* why it is mapped: the remark, and the way to the song it belongs to */}
           <section className="rm-box" aria-label="Remark">
-            <div className="rm-head"><h4>Remark</h4><p>Why this song is mapped to an exact or possible match. It goes into the LNV’s Remark column, word for word.</p></div>
+            <div className="rm-head"><h4>Remark</h4><p>Why this song is mapped to an exact or possible match. It goes into the Remark column of the LNV’s MRM details sheet, word for word.</p></div>
             <div className="rm-line">
               <RemarkPick d={d} now={remarkOf(d, c.muso.filter(isIn))} pick={(r) => { void save(remarkItems(c.muso.filter(isIn), r)) }} />
               <button type="button" className="btn" onClick={mapToSong}><Link2 size={15} />Map to an exact / possible match…</button>

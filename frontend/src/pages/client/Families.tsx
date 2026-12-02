@@ -528,7 +528,7 @@ type Col =
 /** The tables of the song screen: the matches to check (against the main version), Original, Other version. */
 type Kind = 'todo' | 'exact' | 'version'
 
-export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targets, commit, toast, families, loose, act, showUndo, updated, completed = false }: {
+export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targets, commit, toast, families, loose, act, showUndo, updated, completed = false, leaveGuard, skipped }: {
   f: Family; d: Step1; p: Pending; set: (fn: (p: Pending) => Pending) => void
   pos: number; total: number; prev: () => void; next: () => void; wideBtn: ReactNode
   targets: Target[]
@@ -544,6 +544,10 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   updated?: string
   /** marked completed after its preview in the LNV */
   completed?: boolean
+  /** v2.3.0: asked before another song opens – true: it waits (the preview is open again, to save the song first) */
+  leaveGuard?: { current: ((go: () => void) => boolean) | null }
+  /** songs left without saving on purpose: not asked again while the page is open */
+  skipped?: Set<string>
 }) {
   const source = d.source
   const [opened, setOpened] = useState<number | null>(null)   // the recording whose details are open (index in f.recs)
@@ -567,6 +571,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   // a Muso value corrected on a recording that stands beside an LNV row: the same change on that row too?
   const [syncing, setSyncing] = useState<{ r: CaseRecord; fl: string; v: string[]; gs: Group[] } | null>(null)
   const [previewing, setPreviewing] = useState(false)   // how the song looks in the LNV: the popup
+  // v2.3.0: the song another click wants to open, while this one – checked through – waits to be saved to the LNV
+  const [leaving, setLeaving] = useState<(() => void) | null>(null)
   const [axis, setAxis] = useAxis()   // the other versions: one table scrolled across (X, the default) or cards one below another (Y)
   const acrossT = useAcross(`${f.id}:t`)   // the matches to check, against the main version: drag, ← →, the arrow buttons
   const across = useAcross(f.id)   // Original
@@ -688,7 +694,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       <div className="vk">
         <span className="vk-label">Version</span>
         <Dropdown className="vk-dd" label="What kind of version" value={now} menuWidth={250} onChange={(v) => { if (v === ADD_KIND) ask(); else set((q) => withKind(q, keys, v)) }}
-          title="What kind of version it is – picked from its title; change it when it is another kind. It goes into “Checked as” in the LNV"
+          title="What kind of version it is – picked from its title; change it when it is another kind. It goes into the LNV’s Track version column (Checked as on its MRM details sheet)"
           shown={<>{now}{!kindSaved(keys) && <small className="vk-auto">from the title</small>}</>}
           options={[...kindsWith(now).map((k) => ({ value: k, label: k, ...(k === auto ? { hint: 'What its title says' } : !(VERSION_KINDS as readonly string[]).includes(k) ? { hint: 'Added by a reviewer' } : {}) })),
             { value: ADD_KIND, label: <span className="vk-add"><Plus size={13} />Add a kind…</span>, hint: 'A kind the list lacks – added for every user', sep: true }]} />
@@ -1325,7 +1331,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const open = openOf(p, f)
   const counts: [Kind | 'deleted', string, number][] = [['todo', 'To check', open.todo], ['exact', 'Original', open.exact], ['version', 'Other version', open.version], ['deleted', 'Deleted', open.deleted]]
   const none = (k: Kind) => !colsOf(k).length
-  /** Saved to the LNV: the song is marked completed (its preview seen) – or taken back. */
+  /** Saved to the LNV: the song is marked completed (its preview seen) – or taken back. Asked on the way to another
+   *  song: it opens once saved. */
   const markComplete = async (on: boolean) => {
     setBusy(true)
     const ok = await commit([{ key: completeKey(f), choice: on ? 'yes' : null,
@@ -1333,8 +1340,27 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     setBusy(false)
     if (!ok) return
     toast(on ? `“${f.title}” is saved to the LNV – completed. Preview in LNV shows it again any time` : `“${f.title}” is not completed any more`, 'good')
-    if (on) setPreviewing(false)
+    if (on) {
+      setPreviewing(false)
+      const go = leaving
+      setLeaving(null)
+      go?.()
+    }
   }
+  // every match checked, not saved to the LNV yet: before another song opens, the preview again (v2.3.0)
+  const ready = todo === 0 && prog.total > 0 && !completed
+  useEffect(() => {
+    if (!leaveGuard) return
+    leaveGuard.current = (go) => {
+      if (!ready || skipped?.has(f.id)) return false
+      setLeaving(() => go)
+      setPreviewing(true)
+      return true
+    }
+    return () => { leaveGuard.current = null }
+  })
+  const closePreview = () => { setPreviewing(false); setLeaving(null) }
+  const goOn = () => { const go = leaving; skipped?.add(f.id); setPreviewing(false); setLeaving(null); go?.() }
   /** The section's head: its name and count, what it means, and the X / Y choice for the two that scroll either way. */
   const axisBtns = (
     <span className="axis" role="group" aria-label="How the possible matches and other versions scroll">
@@ -1529,7 +1555,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
           {moving.to !== 'exact' && moving.g && keepG?.key === moving.g.key && f.exact.length > 1 && <p>It is the song’s row now: LNV row {f.exact[1].rows[0]} becomes the song’s row instead.</p>}
         </> : <p>It goes back to <b>To check</b>{moving?.g && !gLocked(moving.g) ? ' – the values chosen for it go back to the LNV’s' : ''}.</p>}
       </ConfirmDialog>
-      {previewing && <LnvPreview f={f} d={d} source={source} busy={busy} todo={todo} completed={completed} close={() => setPreviewing(false)} mark={(on) => void markComplete(on)}
+      {previewing && <LnvPreview f={f} d={d} source={source} busy={busy} todo={todo} completed={completed} close={closePreview} mark={(on) => void markComplete(on)}
+        leaving={!!leaving} goOn={goOn}
         rows={previewRows} mainTitle={keepG ? titleFinal(keepG) : finalOf(mainLine)} left={leftOut} prog={prog} />}
       {/* the same correction on the LNV row the recording matches: one row in the LNV, never two */}
       {syncing && (
@@ -1811,9 +1838,11 @@ const PREVIEW_FIELDS = ['Title', 'Alternate title', 'Film / album', 'Lyricist', 
 /** How a song looks in the downloaded LNV once checked: its Original row, a row for each other version, what is left
  *  out – each value changed in place (it is saved like any other choice) – and "Save to LNV", which marks the song
  *  completed. It opens by itself once every match is checked, and again from "Preview in LNV" any time. */
-function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainTitle, left, prog }: {
+function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainTitle, left, prog, leaving, goOn }: {
   f: Family; d: Step1; source: string; busy: boolean; todo: number; completed: boolean; close: () => void; mark: (on: boolean) => void
   rows: PreviewRow[]; mainTitle: string; left: string[]; prog: { status: Status; done: number; total: number }
+  /** v2.3.0: opened on the way to another song – save this one first, or go on without saving */
+  leaving?: boolean; goOn?: () => void
 }) {
   useKeys({ escape: close })
   return (
@@ -1827,15 +1856,16 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
           <button type="button" className="sm-nav" onClick={close} aria-label="Close"><X size={16} /></button>
         </header>
         {todo > 0 && <p className="pc-warn">{n(todo)} match{todo > 1 ? 'es are' : ' is'} still to check – the rows below may change. Check {todo > 1 ? 'them' : 'it'} first, then save the song to the LNV.</p>}
+        {leaving && <p className="lp-leave"><CircleCheck size={16} /><span>Every match of “{f.title}” is checked, but it is not saved to the LNV yet. <b>Save to LNV · completed</b> moves it to Completed and opens the next song.</span></p>}
         {rows.length ? (
           <div className="lp-wrap">
             <table className="lp-t">
-              <thead><tr><th className="lp-row">Row</th>{PREVIEW_FIELDS.map((fl) => <th key={fl}>{labelOf(fl)}</th>)}<th>Main version title</th><th className="lp-kind">Version</th></tr></thead>
+              <thead><tr><th className="lp-row">Row</th>{PREVIEW_FIELDS.map((fl) => <th key={fl}>{labelOf(fl)}</th>)}<th title="The LNV Final Format's Orginal Title: the song's Original – its own title on the Original row">Orginal Title</th><th className="lp-kind" title="The LNV Final Format's Track version: Original, or the kind of version">Track version</th></tr></thead>
               <tbody>{rows.map((r) => (
                 <tr key={r.key} className={`lp-${r.tone}`}>
                   <th className="lp-row"><b>{r.label}</b><small>{r.note}</small></th>
                   {PREVIEW_FIELDS.map((fl) => <td key={fl} className={fl === 'ISRC' ? 'mono' : fl === 'Title' ? 'lp-title' : ''}><PreviewCell fl={fl} {...r.cells[fl]} source={source} /></td>)}
-                  <td className="muted">{r.tone === 'keep' ? '—' : mainTitle}</td>
+                  <td className="muted">{r.tone === 'keep' ? (r.cells.Title?.v ?? []).join(', ') || mainTitle : mainTitle}</td>
                   <td className="lp-kind"><span className={`lp-kind-chip ${r.tone === 'keep' ? 'orig' : 'ver'}`}>{r.kind}</span></td>
                 </tr>))}</tbody>
             </table>
@@ -1843,12 +1873,15 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
         ) : <p className="cv-none">No row yet – put a match in Original or Other version.</p>}
         {left.length > 0 && <p className="lp-left"><b>Left out of the LNV:</b> {left.join(' · ')}</p>}
         <div className="modal-actions">
-          <button type="button" className="btn ghost" onClick={close}>Close</button>
+          <button type="button" className="btn ghost" onClick={close} title={leaving ? 'Stay on this song – the next one does not open' : undefined}>{leaving ? 'Stay here' : 'Close'}</button>
           {completed ? <>
             <span className="st complete"><CircleCheck size={14} />Completed</span>
             <button type="button" className="btn" disabled={busy} onClick={() => mark(false)}>Not completed</button>
-          </> : <button type="button" className="btn primary" autoFocus disabled={busy || todo > 0 || !rows.length} onClick={() => mark(true)}
-            title={todo > 0 ? 'Check every match first' : 'Save the song to the LNV as shown, and mark it completed'}><Check size={15} />Save to LNV · completed</button>}
+          </> : <>
+            {leaving && <button type="button" className="btn" disabled={busy} onClick={goOn} title="Open the next song – this one stays All checked, not completed">Go on without saving</button>}
+            <button type="button" className="btn primary" autoFocus disabled={busy || todo > 0 || !rows.length} onClick={() => mark(true)}
+              title={todo > 0 ? 'Check every match first' : 'Save the song to the LNV as shown, and mark it completed'}><Check size={15} />Save to LNV · completed</button>
+          </>}
         </div>
       </div>
     </div>

@@ -690,5 +690,8 @@ export interface ChangeT {
 
 export interface RemarkChoice { id: number; name: string; help: string }
 export interface RemarkT extends RemarkChoice { active: boolean; by: string; at: string }
+/** v2.3.0: a member of the IPI / CAE list suggested for a name typed: its real name (PA), IPI, role, its other names (PP …),
+ *  the name of it that matched (via) and how close (score, 1 – the very name). */
+export interface IpiHit { member: string; name: string; ipi: string; role: string; names: { name: string; type: string }[]; via: string; score: number }
 /** v2.2.1: a kind of version (Other version): the app's own, or added by a reviewer – for everyone. */
 export interface VersionKindT { name: string; own: boolean; by: string; at: string | null }

@@ -94,9 +94,9 @@ export function MapTo({ c, recs, families, d, p, save, close, done, same }: {
           <h3>How does “{c.title}” go into the LNV?</h3>
           <div className="rm-how" role="radiogroup" aria-label="How it goes into the LNV">
             <label className={how === 'version' ? 'on' : ''}><input type="radio" name="rm-how" checked={how === 'version'} onChange={() => setHow('version')} />
-              <span><b>A song of its own, mapped to “{at.title}”</b><small>A new LNV row naming {at.row != null ? `LNV row ${at.row}` : 'that song'} as its original{recs.length > 1 ? ' – one row per recording' : ''}. The Remark column says why.</small></span></label>
+              <span><b>A song of its own, mapped to “{at.title}”</b><small>A new LNV row naming {at.row != null ? `LNV row ${at.row}` : 'that song'} as its original{recs.length > 1 ? ' – one row per recording' : ''}. Its Remark (the LNV’s MRM details sheet) says why.</small></span></label>
             {at.row != null && <label className={how === 'same' ? 'on' : ''}><input type="radio" name="rm-how" checked={how === 'same'} onChange={() => setHow('same')} />
-              <span><b>The same song as LNV row {at.row}</b><small>No row of its own. The Remark column of that row says why.</small></span></label>}
+              <span><b>The same song as LNV row {at.row}</b><small>No row of its own. The Remark of that row (the LNV’s MRM details sheet) says why.</small></span></label>}
           </div>
           {how === 'version' && recs.length > 1 && <label className="rm-all"><input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} />All {recs.length} recordings of this song{whole ? '' : ` – now only “${recs[0].fields.Title}”`}</label>}
           <div className="as-foot"><button type="button" className="btn primary" disabled={busy} onClick={go}>{busy ? <span className="spinner small" /> : <Check size={15} />}Map it</button>
