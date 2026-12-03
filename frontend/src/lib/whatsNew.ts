@@ -2,6 +2,13 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.1': [
+    'Download preview: the colour key shows how many cells have each colour.',
+    'Hover a colour (or Tab to it): its cells column by column – ISRC, Singer, Label … – most first.',
+    'The box is in that colour. With a search, the counts are of the rows found.',
+    'The preview opens over a blurred page and takes 80% of the screen.',
+    'Extra explanations (“When the checks are done …”) sit behind an ⓘ – hover it to read them.',
+  ],
   '2.5.0': [
     'What the Original keeps: a value edited on the LNV row in To check is its LNV value, marked Edited.',
     'It is picked already – the preview and the LNV file keep it. Pick Muso’s and it stays on offer.',

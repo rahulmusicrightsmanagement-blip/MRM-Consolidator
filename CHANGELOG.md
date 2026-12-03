@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 2.5.1 – 2026-12-03 (patch)
+- Download preview: the number of cells in each colour beside the colour key; hover a colour to see its count column by column (ISRC, Singer …); extra explanations moved behind an "i" (shown on hover); the preview opens over a blurred page on 80% of the screen
+
 ## 2.5.0 – 2026-12-02 (minor)
 - What the Original keeps shows the value edited on the LNV row before it went into Original – picked, kept in the preview and the file
 

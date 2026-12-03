@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type { ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Eye, Link2, Lock, LockOpen, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { ConfirmDialog, Dropdown, Guide, LockToggle, ResizeHandle } from '../../components/ui'
+import { ConfirmDialog, Dropdown, Guide, InfoTip, LockToggle, ResizeHandle } from '../../components/ui'
 import { LIST_W, SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../../lib/peek'
 import type { CleanDecisionIn } from '../../lib/api'
 import { useClient } from '../../lib/client'
@@ -410,7 +410,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             options={[...EACH.map((id) => ({ value: id as ListId, label: <ListOpt name={LIST_NAMES[id]} count={listCount(lists, id)} />, disabled: !!preparing,
               ...(listCount(lists, id) ? {} : { hint: 'Empty for now – the file has its columns only' }) })),
               { value: 'all', label: LIST_NAMES.all, hint: 'One file, each list on a sheet of its own', sep: true, disabled: !!preparing }]} />
-          <span className="rv-total-note muted">One match is one LNV row.
+          <span className="rv-total-note muted"><InfoTip label="How the songs are counted">One match is one LNV row.</InfoTip>
             <button type="button" className="rv-text-btn rv-sum-btn" onClick={() => setSumOpen(!sumOpen)} aria-expanded={sumOpen}>{sumOpen ? 'Hide how it adds up' : 'How it adds up'}</button></span>
         </div>
       )}
