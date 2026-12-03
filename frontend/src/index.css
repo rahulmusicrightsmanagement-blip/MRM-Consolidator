@@ -4001,6 +4001,38 @@ body.resizing { cursor: col-resize; user-select: none; }
 .lpa-t td.lpa-dup { color: #9C0006; }
 .lpa-t td.lpa-app, .lpa-t td.lpa-added, .lpa-t td.lpa-twice, .lpa-t td.lpa-own { color: #1b2420; }
 
+/* v2.5.1: cells in each colour; hover (or focus) a colour → its count column by column, in that colour */
+.lpa-legend { position: relative; }
+.lpa-legend > span { cursor: help; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; outline: none; }
+.lpa-legend > span:hover, .lpa-legend > span:focus-visible { background: var(--surface-3); }
+.lpa-n { flex: none; min-width: 22px; padding: 0 7px; border-radius: 99px; background: var(--brand-soft); color: var(--brand); font-style: normal; font-weight: 700; font-size: 0.75rem; text-align: center; font-variant-numeric: tabular-nums; }
+.lpa-n.zero { background: var(--surface-3); color: var(--muted); font-weight: 600; }
+.lpa-tip { position: absolute; z-index: 30; width: 400px; max-width: calc(100% - 16px); padding: 10px 12px; border-radius: var(--r); border: 1px solid rgb(0 0 0 / 18%); box-shadow: var(--shadow-lg); color: #1b2420; font-size: 0.8125rem; pointer-events: none; animation: fade .1s; }
+.lpa-tip p { margin: 0; }
+.lpa-tip p b { font-size: 0.9375rem; }
+.lpa-tip ul { list-style: none; margin: 8px 0 0; padding: 8px 0 0; border-top: 1px solid rgb(0 0 0 / 15%); display: grid; grid-template-columns: 1fr 1fr; gap: 3px 16px; max-height: 260px; overflow: auto; }
+.lpa-tip li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.lpa-tip b { color: inherit; white-space: normal; }
+.lpa-tip li span { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lpa-tip li b { font-variant-numeric: tabular-nums; }
+.lpa-tip-none { margin-top: 6px !important; opacity: .75; }
+.lpa-tip .lpa-tip-means { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid rgb(0 0 0 / 15%); }
+.lpa-tip .lpa-tip-means b { font-size: inherit; }
+
+/* v2.5.1: the preview over a blurred page, on 80% of the screen */
+.modal-backdrop.lpa-backdrop { background: rgb(8 12 11 / 38%); -webkit-backdrop-filter: blur(8px) saturate(115%); backdrop-filter: blur(8px) saturate(115%); }
+.modal.lpa { width: 80vw; height: 80vh; max-height: 80vh; }
+.modal.lpa .lpa-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
+.modal.lpa .modal-actions { margin-top: auto; }
+@media (max-width: 900px) { .modal.lpa { width: calc(100vw - 32px); height: calc(100vh - 32px); max-height: none; } }
+.lp-head h2 .itip { margin-left: 8px; vertical-align: 2px; }
+
+/* v2.5.1: an "i" – its words show only on hover or focus */
+.itip { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 99px; color: var(--muted); cursor: help; outline: none; vertical-align: middle; font-weight: 400; }
+.itip:hover, .itip.on, .itip:focus-visible { color: var(--brand); background: var(--brand-soft); }
+.itip:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.itip-box { position: fixed; z-index: 200; width: min(340px, calc(100vw - 16px)); padding: 9px 12px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg); color: var(--text-2); font-size: 0.8125rem; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; pointer-events: none; animation: fade .1s; }
+
 /* v2.5.0: What the Original keeps – the value edited on the LNV row before it went into Original */
 .keep-tag.keep-ed { min-width: 0; margin-right: 6px; padding: 0 6px; font-size: 0.6875rem; vertical-align: 1px; }
 .keep-o.file .keep-radio, .keep-o.all .keep-radio, .keep-o.blank .keep-radio { flex: none; }

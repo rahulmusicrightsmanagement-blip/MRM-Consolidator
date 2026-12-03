@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Check, CircleCheckBig, Eye, Flag, RotateCcw, Search, X } from 'lucide-react'
-import { Button, ConfirmDialog, Dropdown, FileButton } from '../../components/ui'
+import { Button, ConfirmDialog, Dropdown, FileButton, InfoTip } from '../../components/ui'
 import { api } from '../../lib/api'
 import type { LnvOrder, LnvPreviewT, LnvRows } from '../../lib/api'
 import { fmtDate } from '../../lib/client'
+import { colourCounts } from '../../lib/lnvColours'
 import type { Stage1Done } from '../../types'
 import { n } from './Block'
 
@@ -34,6 +35,8 @@ const ROWS = [
 /** A cell's colour in the file (v2.4.0): the app's (filled or changed, a row added, entered twice), the LNV's own rule
  *  on two rows with one title, or the LNV's own colour (painted with its very colour). */
 const markClass = (m?: string) => !m ? '' : m.startsWith('own') ? 'lpa-own' : `lpa-${m}`
+/** width of the hover box with a colour's count by column (the CSS's .lpa-tip) */
+const TIP_W = 400
 const ROWS_NAME: Record<LnvRows, string> = { completed: 'Completed songs', checked: 'Checked songs', all: 'Every row' }
 
 const ORDERS = [
@@ -97,15 +100,25 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
   const data = ready?.data
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const shown = (data?.rows ?? []).filter((r) => !words.length || words.every((w) => Object.values(r).some((v) => typeof v === 'string' && v.toLowerCase().includes(w))))
+  // v2.5.1: cells in each colour (in the rows shown), and on hover column by column
+  const counts = useMemo(() => colourCounts(shown, data?.columns ?? []), [data, q])   // eslint-disable-line react-hooks/exhaustive-deps
+  const legend = useRef<HTMLDivElement>(null)
+  const [tip, setTip] = useState<{ key: string; left: number; top: number } | null>(null)
+  const showTip = (key: string, el: HTMLElement) => {
+    const box = legend.current?.getBoundingClientRect()
+    if (!box) return
+    const r = el.getBoundingClientRect()
+    setTip({ key, left: Math.max(8, Math.min(r.left - box.left, box.width - TIP_W - 8)), top: r.bottom - box.top + 6 })
+  }
   const wide = (c: string) => ['Work*', 'Alternate Work', 'Movie Name *', 'Orginal Title', 'Singer', 'Composer', 'Lyricist', 'Publisher', 'Remark'].includes(c)
   return createPortal(
-    <div className="modal-backdrop" onClick={close}>
+    <div className="modal-backdrop lpa-backdrop" onClick={close}>
       <div className="modal lp lpa" role="dialog" aria-modal="true" aria-label="The stage 1 LNV before downloading it" onClick={(e) => e.stopPropagation()}>
         <header className="lp-head">
           <div className="modal-icon primary"><Eye size={20} /></div>
           <div className="grow">
-            <h2>The stage 1 LNV – before you download it</h2>
-            <p className="muted">Every row exactly as the file has it (the LNV Final Format’s columns; Checked as and Row in the uploaded LNV from its MRM details sheet). Pick the rows and their order, then download.</p>
+            <h2>The stage 1 LNV – before you download it
+              <InfoTip label="What this preview shows">Every row exactly as the file has it (the LNV Final Format’s columns; Checked as and Row in the uploaded LNV from its MRM details sheet). Pick the rows and their order, then download. Hover a colour below for what it means and its cells column by column.</InfoTip></h2>
           </div>
           <button type="button" className="sm-nav" onClick={close} aria-label="Close"><X size={16} /></button>
         </header>
@@ -117,8 +130,30 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
           <span className="grow" />
           {data && <span className="muted">{n(shown.length)}{shown.length !== data.total ? ` of ${n(data.total)}` : ''} row{data.total === 1 ? '' : 's'}</span>}
         </div>
-        {data?.colours && <div className="lpa-legend" role="list" aria-label="What the colours mean">
-          {data.colours.map((c) => <span key={c.key} role="listitem" title={c.means}><i className={`lpa-sw sw-${c.key}`} style={c.key === 'own' ? { background: `#${c.rgb}` } : undefined} /><b>{c.name}</b>{c.means}</span>)}
+        {data?.colours && <div className="lpa-legend" ref={legend} role="list" aria-label="What the colours mean – hover a colour for its count by column">
+          {data.colours.map((c) => {
+            const k = counts[c.key]
+            return (
+              <span key={c.key} role="listitem" tabIndex={0} aria-describedby={tip?.key === c.key ? 'lpa-tip' : undefined}
+                onMouseEnter={(e) => showTip(c.key, e.currentTarget)} onFocus={(e) => showTip(c.key, e.currentTarget)}
+                onMouseLeave={() => setTip(null)} onBlur={() => setTip(null)}>
+                <i className={`lpa-sw sw-${c.key}`} style={c.key === 'own' ? { background: `#${c.rgb}` } : undefined} />
+                <b>{c.name}</b><em className={`lpa-n ${k ? '' : 'zero'}`}>{n(k?.cells)}</em>
+              </span>
+            )
+          })}
+          {tip && (() => {
+            const c = data.colours.find((x) => x.key === tip.key)!
+            const k = counts[tip.key]
+            return (
+              <div id="lpa-tip" role="tooltip" className="lpa-tip" style={{ left: tip.left, top: tip.top, background: `#${c.rgb}` }}>
+                <p className="lpa-tip-means"><b>{c.name}</b> – {c.means}</p>
+                <p><b>{n(k?.cells)}</b> cell{k?.cells === 1 ? '' : 's'} in this colour{k ? ` · in ${n(k.rows)} row${k.rows === 1 ? '' : 's'}` : ''}{words.length ? ' found' : ''}</p>
+                {k ? <ul>{k.cols.map((x) => <li key={x.col}><span>{x.col}</span><b>{n(x.n)}</b></li>)}</ul>
+                  : <p className="lpa-tip-none">No cell in this colour{words.length ? ' in the rows found' : ''}.</p>}
+              </div>
+            )
+          })()}
         </div>}
         {!ready ? <div className="loading"><span className="spinner" />Preparing the file – a few seconds…</div>
           : ready.error ? <div className="alert bad">{ready.error}</div>
@@ -166,12 +201,13 @@ export function CompleteBar({ clientId, stage1, needs, flush, complete }: {
       <span className="lnv-bar-icon" aria-hidden>{stage1 ? <CircleCheckBig size={20} /> : <Flag size={18} />}</span>
       <div className="lnv-bar-text">
         {stage1 ? <>
-          <b>Muso vs LNV completed<span className="lnv-stage">Stage 1 LNV</span></b>
-          <span>{fmtDate(stage1.done_at)}{stage1.by ? ` · by ${stage1.by}` : ''} – its LNV is the stage 2 LNV in LNV vs IPRS.</span>
+          <b>Muso vs LNV completed<span className="lnv-stage">Stage 1 LNV</span>
+            <InfoTip label="What completed means">Its LNV is the stage 2 LNV in LNV vs IPRS. Answers changed later go into it only when you complete the step again.</InfoTip></b>
+          <span>{fmtDate(stage1.done_at)}{stage1.by ? ` · by ${stage1.by}` : ''}</span>
           {stage1.changed && <span className="t-warn">Answers changed since then – complete again to put them into the stage 2 LNV.</span>}
         </> : <>
-          <b>{needs ? `${n(needs)} song${needs === 1 ? '' : 's'} still need an answer` : 'Every song answered'}<span className="lnv-stage">Stage 1 LNV</span></b>
-          <span>When the checks are done, mark it completed: the LNV with these answers goes on to LNV vs IPRS as the stage 2 LNV.</span>
+          <b>{needs ? `${n(needs)} song${needs === 1 ? '' : 's'} still need an answer` : 'Every song answered'}<span className="lnv-stage">Stage 1 LNV</span>
+            <InfoTip label="When to mark it completed">When the checks are done, mark it completed: the LNV with these answers goes on to LNV vs IPRS as the stage 2 LNV.</InfoTip></b>
         </>}
       </div>
       <div className="lnv-bar-acts">

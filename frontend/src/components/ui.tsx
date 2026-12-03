@@ -286,6 +286,28 @@ export function LockToggle({ locked, toggle, what, label, className = '' }: {
   )
 }
 
+/** v2.5.1: an "i" – the extra words behind it show only while it is hovered (or focused), in a box over the page that no
+ *  scrolling panel can cut off. */
+export function InfoTip({ children, label = 'More about this', className = '' }: { children: ReactNode; label?: string; className?: string }) {
+  const id = useId()
+  const me = useRef<HTMLSpanElement>(null)
+  const [at, setAt] = useState<{ x: number; y: number; up: boolean } | null>(null)
+  const show = () => {
+    const r = me.current?.getBoundingClientRect()
+    if (!r) return
+    const w = Math.min(340, window.innerWidth - 16)
+    const up = r.bottom + 160 > window.innerHeight && r.top > 160
+    setAt({ x: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)), y: up ? window.innerHeight - r.top + 8 : r.bottom + 8, up })
+  }
+  return (
+    <span ref={me} className={`itip ${at ? 'on' : ''} ${className}`} tabIndex={0} aria-label={label} aria-describedby={at ? id : undefined}
+      onMouseEnter={show} onFocus={show} onMouseLeave={() => setAt(null)} onBlur={() => setAt(null)} onClick={(e) => e.stopPropagation()}>
+      <Info size={14} aria-hidden />
+      {at && createPortal(<span id={id} role="tooltip" className="itip-box" style={{ left: at.x, ...(at.up ? { bottom: at.y } : { top: at.y }) }}>{children}</span>, document.body)}
+    </span>
+  )
+}
+
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>
 }
