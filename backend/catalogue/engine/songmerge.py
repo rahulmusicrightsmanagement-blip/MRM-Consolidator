@@ -20,6 +20,7 @@ from collections import Counter, OrderedDict, defaultdict
 import xlsxwriter
 
 from .dataclean import DSU, EDIT_FIELDS, ORIGINAL, _columns, _primary_order, clean_title, is_placeholder, isrc_tokens, title_key, version_type
+from .normalize import name_case, name_header
 from .xlsx_patch import compact
 
 FUZZY_RATIO = 0.89
@@ -383,6 +384,8 @@ def workbook(dsp, analysis, decisions, credits):
 
     ws = wb.add_worksheet("Merged Songs")
     cols = [x for h in header + tail for x in (h, f"{h} (Duplicates)")]
+    kinds = [name_header(h) for h in cols]   # v2.5.3: names "Raju Singh", never "RAJU SINGH"
+    named = lambda c, v: name_case(v, kinds[c] == "company") if c < len(kinds) and kinds[c] and isinstance(v, str) else v
     _header(ws, cols, fmt)
     for n, song in enumerate(final, start=1):
         heads = {recs[r][0]: r for r in song}
@@ -397,11 +400,12 @@ def workbook(dsp, analysis, decisions, credits):
         miss = not_ours(song)
         for c, v in enumerate(out):
             kind = ("dup_miss" if c % 2 else "miss") if miss else "dup" if c % 2 else "isrc" if c == 2 * isrc_col else "plain"
-            ws.write(n, c, _value(v), fmt[kind])
+            ws.write(n, c, _value(named(c, v)), fmt[kind])
     _finish(ws, cols, len(final))
 
     ws = wb.add_worksheet("All Songs")
     cols = header + tail
+    kinds = [name_header(h) for h in cols]
     _header(ws, cols, fmt)
     rid_of = {i: rid for rid, idxs in enumerate(recs) for i in idxs}
     for n, r in enumerate(rows, start=1):
@@ -409,7 +413,7 @@ def workbook(dsp, analysis, decisions, credits):
         miss = not_ours(final[song_of[rid]])
         cells = (list(r["cells"]) + [None] * len(header))[:len(header)]
         for c, v in enumerate(cells + extra(rid)):
-            ws.write(n, c, _value(v), fmt["miss" if miss else "isrc" if c == isrc_col else "plain"])
+            ws.write(n, c, _value(named(c, v)), fmt["miss" if miss else "isrc" if c == isrc_col else "plain"])
     _finish(ws, cols, len(rows))
     wb.close()
     return compact(buf.getvalue())

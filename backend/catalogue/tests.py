@@ -241,7 +241,8 @@ class ApiTests(TestCase):
         ws = openpyxl.load_workbook(io.BytesIO(self.client.get(f"/api/runs/{run_id}/export/final/").content)).worksheets[0]
         header = [c.value for c in ws[1]]
         col = {h.strip().upper().rstrip("*"): i + 1 for i, h in reversed(list(enumerate(header))) if isinstance(h, str)}
-        self.assertEqual(ws.cell(missing[0]["master_row"], col["PUBLISHER NAME 1"]).value, missing[1]["iprs"].split(" (")[0])
+        from .engine.normalize import name_case   # v2.5.3: names in a download are written "Raju Singh"
+        self.assertEqual(ws.cell(missing[0]["master_row"], col["PUBLISHER NAME 1"]).value, name_case(missing[1]["iprs"].split(" (")[0], company=True))
         self.assertEqual(ws.cell(differ[0]["master_row"], col["WORK"]).value, differ[1]["iprs"])
         # Keeping our master's value changes nothing; clearing removes the choice.
         edits[1]["choice"] = "master"
@@ -1770,7 +1771,7 @@ class IpiApiTests(TestCase):
         self.assertEqual((dil["lnv"][0]["check"]["level"], dil["lnv"][0]["check"]["stage2"]), ("exact", False))
         self.assertNotIn("ipi", step)
         sheet, _ = self._lnv_cells(cid)
-        self.assertIn("VERMA, RAVI KUMAR", [c for r in sheet for c in r])
+        self.assertIn("Verma, Ravi Kumar", [c for r in sheet for c in r])   # the LNV's own name (v2.5.3: written "Raju Singh")
 
         self.assertEqual(self._post("/api/ipi/", f"{self.tmp}/list.xlsx").status_code, 200)
         step = self.client.get(f"/api/clients/{cid}/steps/?step=1").json()["step"]
@@ -1804,9 +1805,9 @@ class IpiApiTests(TestCase):
         self.assertEqual(step["counts"]["picks"], 1)   # keeping the LNV's own is no change
         sheet, changes = self._lnv_cells(cid)
         at = lambda n: next(r for r in sheet[1:] if r[head.index("Row in the uploaded LNV")] == n)
-        self.assertEqual(at(2)[head.index("Composer Name 1")], "VERMA, RAVI KUMAR")
+        self.assertEqual(at(2)[head.index("Composer Name 1")], "Verma, Ravi Kumar")   # the LNV's own, written "Raju Singh" (v2.5.3)
         self.assertIsNone(at(2)[head.index("Composer Name 1") + 1])
-        self.assertEqual(at(2)[head.index("Author Name 1")], "BAKSHI, ANAND")   # a name the list does not know stays as written
+        self.assertEqual(at(2)[head.index("Author Name 1")], "Bakshi, Anand")   # a name the list does not know stays (capitals aside)
         row6 = at(6)
         self.assertEqual((row6[head.index("Author Name 1")], row6[head.index("Author Name 1") + 1]), ("Lata Dinanath Mangeshkar", 333333331))
         self.assertTrue(any("Lyricist changed" in c and "the name in the IPI / CAE list" in c for c in changes), changes)

@@ -635,6 +635,8 @@ export interface Step1 {
   version_kinds?: string[]
   /** the song names marked completed after their preview in the LNV (song name keys) */
   completed?: string[]
+  /** v2.5.4: when each was marked completed (song name key -> ISO time) */
+  completed_at?: Record<string, string>
   cases: ReviewCase[]
   lnv_only: { row: number; title: string; film: string; year: string; writers: string[] }[]
   /** One answer that settles many songs: a name under two spellings, a DSP name that is no writer, one company under two names */

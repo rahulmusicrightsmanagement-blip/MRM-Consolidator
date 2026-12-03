@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, Clock, Ellipsis, Eye, Info, Link2, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react'
-import { ConfirmDialog, Dropdown, Guide } from '../../components/ui'
+import { ConfirmDialog, Dropdown, Guide, InfoTip } from '../../components/ui'
 import type { DropOption } from '../../components/ui'
 import type { CleanDecisionIn } from '../../lib/api'
 import type { CaseRecord, MatchClass, MovedOut, RemarkChoice, ReviewCase, Step1, TitleMode, TypedSong } from '../../types'
@@ -1697,9 +1697,9 @@ function KeepDialog({ rows, same, source, row, close }: { rows: KeepRow[]; same:
         <div className="keep-head">
           <div className="modal-icon primary"><CircleCheck size={20} /></div>
           <div>
-            <h2>What does the Original keep?</h2>
-            <p className="muted">{row} is the song’s row in the LNV. Where {source}’s main version and it differ, pick the value to keep. The matches
-              left to check are then compared with this Original – not with {source}.</p>
+            <h2>What does the Original keep?
+              <InfoTip label="How to pick">{row} is the song’s row in the LNV. Where {source}’s main version and it differ, pick the value to keep. The matches
+                left to check are then compared with this Original – not with {source}.</InfoTip></h2>
           </div>
           <button type="button" className="sm-nav keep-x" onClick={close} aria-label="Close" title="Close (Esc) – what is picked stays"><X size={16} /></button>
         </div>
@@ -1917,8 +1917,8 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
       <div className="modal lp" role="dialog" aria-modal="true" aria-label={`“${f.title}” in the LNV`} onClick={(e) => e.stopPropagation()}>
         <header className="lp-head">
           <div className="modal-icon primary"><Eye size={20} /></div>
-          <div className="grow"><h2>“{f.title}” in the LNV</h2>
-            <p className="muted">The rows this song gets in the downloaded LNV. A value that needs a change: click it, type, Enter – it is saved like any other choice.</p></div>
+          <div className="grow"><h2>“{f.title}” in the LNV
+            <InfoTip label="What this shows">The rows this song gets in the downloaded LNV. A value that needs a change: click it, type, Enter – it is saved like any other choice.</InfoTip></h2></div>
           <StatusChip status={prog.status} done={prog.done} total={prog.total} />
           <button type="button" className="sm-nav" onClick={close} aria-label="Close"><X size={16} /></button>
         </header>

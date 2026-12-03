@@ -28,7 +28,6 @@ from .engine.fill import fill_iprs_columns
 from .engine.verify import verify as verify_run
 from .engine.iprs import IPRSFormatError, parse_iprs
 from .engine.normalize import is_link, isrc_list, norm_date, norm_ipi, printable, show_date
-from .engine.xlsx_patch import compact
 from .engine.pair import build_pair
 from .engine.master import MasterFormatError, parse_master
 from .engine.xlsx import read_rows
@@ -689,8 +688,7 @@ def client_stage2(request, client_id):
         if not lnv2:
             return JsonResponse({"error": "There is no stage 2 LNV yet: complete Muso vs LNV (step 2), or upload one"}, status=404)
         try:
-            with open(lnv2.file.path, "rb") as fh:
-                return _xlsx(fh.read(), Path(lnv2.original_name).stem)
+            return _xlsx(export.names_cased(lnv2.file.path), Path(lnv2.original_name).stem)   # v2.5.3: names "Raju Singh"
         except (FileNotFoundError, DriveError) as e:
             return JsonResponse({"error": f"The stage 2 LNV could not be opened: {e}"}, status=502)
     uploaded = request.FILES.get("file")
@@ -1186,6 +1184,9 @@ def client_steps(request, client_id):
             built["1"]["remarks"], built["1"]["remark_list"] = remarks.of(decisions), remarks.offered()
             built["1"]["version_kinds"] = kinds.added()   # the kinds of version reviewers added, for everyone
             built["1"]["updates"] = changes.updates(client)   # last updated: the song to go on from
+            # v2.5.4: when each song name was marked completed (the "Completed today" list)
+            built["1"]["completed_at"] = {k[9:]: at.isoformat() for k, at in client.clean_decisions.filter(
+                key__startswith="complete:", choice="yes").values_list("key", "updated_at")}
             # the names as the IPI / CAE list has them, for the review screens
             ipi.annotate_step(built["1"], index)
         flow = {"needs": built["1"]["counts"]["needs"], "songs": built["1"]["counts"]["songs"]}
@@ -1369,8 +1370,7 @@ def lnv_update_export(request, client_id):
         lnv2 = client.stage2_master()
         if lnv2:   # step 2 is in it already; its change list stays, step 3's goes on a sheet of its own
             if not (result and result.get("final")):
-                with open(lnv2.file.path, "rb") as fh:
-                    return _xlsx(compact(fh.read()), f"{name}_LNV_final_{date.today()}")
+                return _xlsx(export.names_cased(lnv2.file.path), f"{name}_LNV_final_{date.today()}")
             content = export.final_report(lnv2.file.path, result["iprs"], result["final"], _master_edits(client),
                                           fill_plan(run, result), log_name="MRM changes IPRS")
             return _xlsx(content, f"{name}_LNV_final_{date.today()}")

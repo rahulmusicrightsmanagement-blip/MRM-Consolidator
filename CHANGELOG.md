@@ -1,5 +1,14 @@
 # MRM changelog
 
+## 2.5.4 – 2026-12-03 (patch)
+- Which songs: Completed today – the songs saved to the LNV today
+
+## 2.5.3 – 2026-12-03 (patch)
+- Every download writes names "Raju Singh" (not RAJU SINGH / RAJU Singh): Singer, Composer, Lyricist, Publisher, Label in the LNV files, Excel lists and the merged Excel; initials and company letters (KK, AR, TV, UTV) stay; titles and films as the LNV has them
+
+## 2.5.2 – 2026-12-03 (patch)
+- Every popup opens over a blurred page (song in the LNV, What the Original keeps, confirmations, What's new, drawers); their explanations sit behind an "i"
+
 ## 2.5.1 – 2026-12-03 (patch)
 - Download preview: the number of cells in each colour beside the colour key; hover a colour to see its count column by column (ISRC, Singer …); extra explanations moved behind an "i" (shown on hover); the preview opens over a blurred page on 80% of the screen
 
