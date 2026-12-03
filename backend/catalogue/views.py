@@ -1184,6 +1184,9 @@ def client_steps(request, client_id):
             built["1"]["remarks"], built["1"]["remark_list"] = remarks.of(decisions), remarks.offered()
             built["1"]["version_kinds"] = kinds.added()   # the kinds of version reviewers added, for everyone
             built["1"]["updates"] = changes.updates(client)   # last updated: the song to go on from
+            # v2.5.4: when each song name was marked completed (the "Completed today" list)
+            built["1"]["completed_at"] = {k[9:]: at.isoformat() for k, at in client.clean_decisions.filter(
+                key__startswith="complete:", choice="yes").values_list("key", "updated_at")}
             # the names as the IPI / CAE list has them, for the review screens
             ipi.annotate_step(built["1"], index)
         flow = {"needs": built["1"]["counts"]["needs"], "songs": built["1"]["counts"]["songs"]}

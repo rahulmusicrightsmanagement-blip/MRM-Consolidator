@@ -2,6 +2,10 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.4': [
+    'Which songs → “– completed today”: only the songs saved to the LNV today, with their count.',
+    'Today is this computer’s date. A song completed again keeps its newest time.',
+  ],
   '2.5.3': [
     'Every download writes names “Raju Singh” – never RAJU SINGH, RAJU Singh or raju singh.',
     'Singer, Composer, Lyricist, Publisher and Label – the LNV’s own names too.',

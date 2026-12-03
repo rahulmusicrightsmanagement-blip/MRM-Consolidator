@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 2.5.4 – 2026-12-03 (patch)
+- Which songs: Completed today – the songs saved to the LNV today
+
 ## 2.5.3 – 2026-12-03 (patch)
 - Every download writes names "Raju Singh" (not RAJU SINGH / RAJU Singh): Singer, Composer, Lyricist, Publisher, Label in the LNV files, Excel lists and the merged Excel; initials and company letters (KK, AR, TV, UTV) stay; titles and films as the LNV has them
 
