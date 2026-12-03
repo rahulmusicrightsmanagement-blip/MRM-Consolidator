@@ -13,7 +13,7 @@ from openpyxl.utils import get_column_letter
 
 from .fill import AMEND, NOT_OUR_WORK, NOT_REGISTERED, UPLOADED, is_not_our_work
 from .master import read_layout
-from .normalize import clean_text, norm_isrc, norm_iswc, norm_title, same_party, title_similarity
+from .normalize import clean_text, name_case, norm_isrc, norm_iswc, norm_title, same_party, title_similarity
 
 PASS, WARN, FAIL, INFO = "pass", "warn", "fail", "info"
 STATUSES = {UPLOADED, AMEND, NOT_REGISTERED, NOT_OUR_WORK}
@@ -227,6 +227,8 @@ def verify(master_path, out_bytes, iprs, mapping, final, fill, tunecodes, edits,
     added_set = set(added_rows)
     added_code = {r: next((b["code"] for b in out_blocks.get(r, []) if b["code"]), "") for r in added_rows}
     changed, unexplained = [], []
+    from .export import name_columns
+    names = name_columns(header)   # v2.5.3: the download writes every name "Raju Singh"
     preview_cells = defaultdict(list)
     used_cols = set()
     for r in after_rows:
@@ -252,6 +254,8 @@ def verify(master_path, out_bytes, iprs, mapping, final, fill, tunecodes, edits,
                 why = f"You chose the IPRS {SLOT_GROUP[info['group'].lower()]} in Match & review"
             elif info.get("block") is not None and info["role"] in ("iswc", "isrc") and (r, info["role"].upper()) in edit_by:
                 why = f"You chose the IPRS {info['role'].upper()} in Match & review"
+            if not why and c in names and b and a == name_case(b, names[c] == "company"):
+                why = "Name written “Raju Singh” – capitals only"
             state = "changed" if why else "unexpected"
             if not why:
                 unexplained.append({"row": r, "title": title_of(after, r),

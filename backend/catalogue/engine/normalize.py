@@ -254,3 +254,73 @@ def display_name(name):
         last, first = [p.strip() for p in text.split(",", 1)]
         text = f"{first} {last}".strip()
     return text.title()
+
+
+# ---- v2.5.3: names in every download written "Raju Singh" – never "RAJU SINGH", "RAJU Singh" or "raju singh" ----------
+# two-letter words that are words, not initials ("AR Rahman", "KK" stay in capitals)
+_WORDS2 = {"AL", "AN", "AS", "AT", "BY", "CO", "DA", "DE", "DI", "DO", "DU", "ED", "EL", "IN", "IS", "IT", "LA", "LE", "MY",
+           "NO", "OF", "OM", "ON", "OR", "SO", "TO", "UP", "US", "WE", "DR", "MR", "MS", "JR", "SR", "ST"}
+# short words in capitals that are words, not a company's letters ("ZEE", "UTV", "AVK" stay in capitals)
+_WORDS3 = {"AND", "THE", "FOR", "NEW", "ART", "BIG", "TOP", "ONE", "TWO", "RED", "SUN", "OUR", "ALL", "BAY", "INC", "MRS",
+           "PVT", "LTD", "AUR", "HUM", "TUM", "DIL", "MAA", "RAM"}
+_ROMAN = {"II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII"}
+_NAME_WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
+
+
+def _capital(word):
+    """'D'CRUZ' -> "D'Cruz", 'SKIPPY'S' -> "Skippy's", 'MERGULHÃO' -> 'Mergulhão'."""
+    head, *rest = re.split(r"(['’])", word)
+    out = head[:1].upper() + head[1:].lower()
+    for sep, part in zip(rest[::2], rest[1::2]):
+        out += sep + (part[:1].upper() + part[1:].lower() if len(head) == 1 else part.lower())
+    return out
+
+
+def name_case(text, company=False):
+    """A person's or company's name as "Raju Singh": each word a capital then small letters. Kept as written: initials and
+    letters with no vowel (NK, KK, AR, RDB, TV, LLP), a single letter, Roman numerals, a word already written that way
+    (D'Cruz, McDonald) – and, in a company's name, its letters (ZEE, UTV, AVK Records). Text with no letters (N/A's
+    letters stay) is returned as it is."""
+    if not isinstance(text, str) or not text:
+        return text
+
+    def word(m):
+        w = m.group(0)
+        letters = re.sub(r"['’]", "", w)
+        if letters.upper() == letters.lower():   # a script with no capitals
+            return w
+        up = letters.upper()
+        short = len(letters) <= 3 and not re.search(r"[AEIOU]", up)
+        if w.isupper():
+            if len(letters) == 1 or up in _ROMAN:
+                return w
+            if short and up not in ("PVT", "LTD", "MR", "DR", "MS", "JR", "SR", "ST", "MRS"):
+                return w
+            if len(letters) == 2 and up not in _WORDS2:
+                return w   # initials: AR, KK, SP
+            if company and len(letters) == 3 and up not in _WORDS3:
+                return w   # a company's letters: ZEE, UTV, EMI
+            return _capital(w)
+        if w.islower():
+            return w.upper() if short and up not in ("PVT", "LTD", "MR", "DR", "MS", "JR", "SR", "ST", "MRS") else _capital(w)
+        # capitals and small letters mixed: kept when it starts with a capital and has at most two (D'Cruz, McDonald)
+        if w[0].isupper() and sum(c.isupper() for c in letters) <= 2:
+            return w
+        return _capital(w)
+
+    return _NAME_WORD.sub(word, text)
+
+
+_PEOPLE_HEADERS = {"singer", "singers", "singer name", "composer", "composers", "composer name", "lyricist", "lyricists", "author",
+                   "authors", "author name", "writer", "writers", "performer", "performers", "artist", "artists",
+                   "main artist (all)", "featured artist", "producer", "director", "principal", "supporting"}
+_COMPANY_HEADERS = {"publisher", "publishers", "publisher name", "label", "music label", "record label (credited org)", "channel"}
+
+
+def name_header(header):
+    """Whether a column holds names, by its header: None (no), "person" or "company". 'Singer Name 3', 'Label *',
+    'Lyricist – LNV keeps', 'Composer (Duplicates)' all count."""
+    h = clean_text(header).lower()
+    h = re.split(r"\s+[–-]\s+|\s+\(duplicates\)", h)[0]
+    h = re.sub(r"\s*\*$", "", re.sub(r"\s+\d+$", "", h)).strip()
+    return "person" if h in _PEOPLE_HEADERS else "company" if h in _COMPANY_HEADERS else None

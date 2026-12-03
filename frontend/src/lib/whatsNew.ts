@@ -2,6 +2,16 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.3': [
+    'Every download writes names “Raju Singh” – never RAJU SINGH, RAJU Singh or raju singh.',
+    'Singer, Composer, Lyricist, Publisher and Label – the LNV’s own names too.',
+    'In the LNV files, the Excel lists and the merged Excel. Initials stay: KK, AR Rahman, Zee TV, UTV.',
+    'Song titles and films stay as the LNV has them. MRM changes says how many names were written so.',
+  ],
+  '2.5.2': [
+    'Every popup opens over a blurred page: “… in the LNV”, What the Original keeps, What’s new …',
+    'Their explanations sit behind an ⓘ beside the title – hover it to read them.',
+  ],
   '2.5.1': [
     'Download preview: the colour key shows how many cells have each colour.',
     'Hover a colour (or Tab to it): its cells column by column – ISRC, Singer, Label … – most first.',

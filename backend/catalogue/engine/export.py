@@ -15,7 +15,7 @@ from .dataclean import VERSION_RE, person_key, phonetic, release_date, same_name
 from .iprs import SHARE_KEYS
 from .master import LINK_FIELDS, lnv_link, lnv_links, read_layout
 from .xlsx_patch import PatchSheet, compact
-from .normalize import clean_text, is_link, isrc_list, isrc_rest, norm_ipi, norm_isrc, norm_title, pipe_isrcs, printable, same_party, show_date
+from .normalize import clean_text, is_link, isrc_list, isrc_rest, name_case, name_header, norm_ipi, norm_isrc, norm_title, pipe_isrcs, printable, same_party, show_date
 
 HEADER_FILL = PatternFill("solid", fgColor="1F4E46")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
@@ -36,8 +36,10 @@ def _sheet(wb, title, header, rows, status_col=None, widths=None):
     for cell in ws[1]:
         cell.fill, cell.font = HEADER_FILL, HEADER_FONT
         cell.alignment = Alignment(vertical="center", wrap_text=True)
+    kinds = [name_header(h) for h in header]   # v2.5.3: names "Raju Singh", never "RAJU SINGH"
     for n, row in enumerate(rows, start=2):   # (ws.max_row walks every cell: not asked for each row)
-        ws.append(["" if v is None else printable(v) for v in row])
+        ws.append(["" if v is None else printable(name_case(v, kinds[c] == "company") if c < len(kinds) and kinds[c] and isinstance(v, str) else v)
+                   for c, v in enumerate(row)])
         for c, v in enumerate(row, start=1):   # text stays text: a title that starts with "=" is never a formula
             if isinstance(v, str) and v[:1] == "=":
                 ws.cell(n, c).data_type = "s"
@@ -67,6 +69,49 @@ def _bytes(wb):
     buf = io.BytesIO()
     wb.save(buf)
     return compact(buf.getvalue())
+
+
+def name_columns(header):
+    """v2.5.3: the columns of an LNV that hold names (0-based) -> "person" or "company": every Singer / Composer / Author
+    / Publisher Name slot, Label, and the people the format has (Producer, Director, Principal, Supporting, Channel)."""
+    layout = read_layout(header)
+    out = {s["name"]: "company" if kind == "publishers" else "person" for kind, slots in layout["slots"].items() for s in slots}
+    for i, h in enumerate(header):
+        kind = name_header(h) if i not in out else None
+        if kind and i not in out:
+            out[i] = kind
+    return out
+
+
+def case_names(ws, last=None):
+    """v2.5.3: every name in the sheet written "Raju Singh" – not "RAJU SINGH", "RAJU Singh" or "raju singh" – the cell's
+    look kept. ws: a PatchSheet or an openpyxl sheet. How many cells changed."""
+    cols = name_columns([c.value for c in ws[1]])
+    if hasattr(ws, "_cells"):   # openpyxl: the cells it has (asking for one would add it)
+        cells = [(cell, cols[c - 1]) for (r, c), cell in list(ws._cells.items()) if r > 1 and c - 1 in cols]
+    else:
+        cells = [(ws.cell(r, col + 1), kind) for col, kind in cols.items() for r in range(2, (last or ws.max_row) + 1)]
+    n = 0
+    for cell, kind in cells:
+        v = cell.value
+        if isinstance(v, str) and v:
+            new = name_case(v, kind == "company")
+            if new != v:
+                cell.value = new
+                n += 1
+    return n
+
+
+NAMES_NOTE = "names written with a capital first letter, the rest small (Raju Singh, not RAJU SINGH) – Singer, Composer, Lyricist, Publisher, Label …"
+
+
+def names_cased(path):
+    """v2.5.3: an LNV file as kept (the stage 2 LNV), with its names written "Raju Singh" – nothing else changed."""
+    ws = PatchSheet(path)
+    if not case_names(ws):
+        with open(path, "rb") as fh:
+            return compact(fh.read())
+    return ws.save([], [], (), log_name=None)
 
 
 # ---- Step 1 -----------------------------------------------------------------
@@ -707,6 +752,7 @@ def lnv_action_report(master_path, iprs, final, tunecodes, society, status):
         notes.append([r["title"], ", ".join(res["codes"]) or "—", label, "\n".join(res["reasons"])])
 
     _keep_rows(ws, keep)
+    case_names(ws)   # v2.5.3: names "Raju Singh"
     sn_col = layout["fields"].get("sn")
     if sn_col is not None:
         for n in range(2, ws.max_row + 1):
@@ -1012,6 +1058,10 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
                                                         "track": track}, changes, by=order)
     if dsp:
         _remark_column(ws, why, uploaded)
+    # v2.5.3: every name "Raju Singh" – the LNV's own too
+    cased = case_names(ws, last)
+    if cased:
+        changes.append([None, "", "Names", f"{cased} {NAMES_NOTE}"])
     # v2.2.1: the LNV Final Format – its columns in its order; the app's own columns on a sheet of their own
     changes, details = _final_format(ws, last, changes)
     changes.insert(0, [None, "", "Colours", " · ".join(f"{name}: {means}" for _, _, name, means in COLOURS)])

@@ -410,7 +410,8 @@ class PatchSheet:
         styles = files["xl/styles.xml"].decode("utf-8")
 
         # an earlier "MRM changes" sheet goes (this file may be a final LNV uploaded again) – and the MRM details
-        for gone in [log_name] + ([extra["name"]] if extra else []):
+        # log_name None (v2.5.3): no change list – the file's own sheets only
+        for gone in ([log_name] if log_name else []) + ([extra["name"]] if extra else []):
             m = re.search(rf'<sheet\b[^>]*name="{re.escape(escape(gone))}"[^>]*/>', workbook)
             if not m:
                 continue
@@ -451,7 +452,7 @@ class PatchSheet:
             self._recolumn_notes(files, sheet_path)
 
         # the MRM details (when there are) and the change list as new sheets
-        for name, header, rows, widths in ([(extra["name"], extra["header"], extra["rows"], extra["widths"])] if extra else []) + [(log_name, log_header, log_rows, log_widths)]:
+        for name, header, rows, widths in ([(extra["name"], extra["header"], extra["rows"], extra["widths"])] if extra else []) + ([(log_name, log_header, log_rows, log_widths)] if log_name else []):
             n = 1
             while f"xl/worksheets/sheet{n}.xml" in files:
                 n += 1

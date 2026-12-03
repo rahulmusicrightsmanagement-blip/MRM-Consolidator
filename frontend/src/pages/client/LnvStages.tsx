@@ -112,7 +112,7 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
   }
   const wide = (c: string) => ['Work*', 'Alternate Work', 'Movie Name *', 'Orginal Title', 'Singer', 'Composer', 'Lyricist', 'Publisher', 'Remark'].includes(c)
   return createPortal(
-    <div className="modal-backdrop lpa-backdrop" onClick={close}>
+    <div className="modal-backdrop" onClick={close}>
       <div className="modal lp lpa" role="dialog" aria-modal="true" aria-label="The stage 1 LNV before downloading it" onClick={(e) => e.stopPropagation()}>
         <header className="lp-head">
           <div className="modal-icon primary"><Eye size={20} /></div>
