@@ -108,6 +108,12 @@ export function describe(it: CleanDecisionIn, batch: CleanDecisionIn[], x: LogCo
       }
       return { group: it.key, songs: refs(x.row.get(Number(rest)) ?? OTHER), text: name ? `LNV row ${rest} checked as ${name}` : `LNV row ${rest}: check taken back` }
     }
+    case 'tag': {   // v2.5.6: a recording's Language, Type of Work, Work type (its new row's)
+      const [rid, ...f] = rest.split(':')
+      const r = x.rec.get(Number(rid.slice(1))), field = f.join(':')
+      const v = list(it.data?.value).join(', ')
+      return { group: it.key, songs: refs(r?.s ?? OTHER), text: `${field} of “${short(r?.title ?? '')}”: ${it.choice ? (v ? `“${short(v)}”` : 'left blank') : 'back to the Original’s'}` }
+    }
     case 'title': {
       const r = x.rec.get(Number(rest))
       return { group: it.key, songs: refs(r?.s ?? OTHER), text: it.choice ? `Title of “${short(r?.title ?? '')}”: “${short(list(it.data?.value).join(', '))}”` : `Title of “${short(r?.title ?? '')}”: choice taken back` }

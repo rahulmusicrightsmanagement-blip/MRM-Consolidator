@@ -381,6 +381,19 @@ class Remark(models.Model):
         ordering = ["position", "id"]
 
 
+class SongListValue(models.Model):
+    """v2.5.6: a value a reviewer added to one of step 2's lists – Language, Type of Work, Work type – beside the app's
+    own; shared by every user and client, each name once per list (case aside)."""
+    field = models.CharField(max_length=30)
+    name = models.CharField(max_length=60)
+    position = models.PositiveIntegerField(default=0)
+    created_by = models.CharField(max_length=254, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["field", "position", "id"]
+
+
 class VersionKind(models.Model):
     """v2.2.1: a kind of version added by a reviewer (beside the app's own: Lofi, Remix …) – shared by every user and
     client, each name once (case aside). A match in Other version keeps the name in its class decision ("type")."""

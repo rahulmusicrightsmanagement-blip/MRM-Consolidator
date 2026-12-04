@@ -2,6 +2,18 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.6': [
+    'Review songs: new rows after Link – Language, Type of Work, Work type – dropdowns with a search box.',
+    'Language: India’s languages (Hindi, Bengali, Bhojpuri …) – “oriya” finds Odia, “bangla” Bengali.',
+    'Type of Work: Film Song, Album Song, Film BGM, TV BGM, TV Title, TV Songs, WEB Series …, AD Jingle.',
+    'Work type: Vocals or Instrumental. Not in a list? Type it → Add – it is there for every user.',
+    'Put a match in Original: pick its three in What the Original keeps.',
+    'Other versions start with their LNV row’s, compared with the Original (yellow when different).',
+    'The song preview, the download preview and every stage 1 LNV have the three columns.',
+  ],
+  '2.5.5': [
+    'Database not answering: pages show an error after 10 seconds instead of loading for minutes.',
+  ],
   '2.5.4': [
     'Which songs → “– completed today”: only the songs saved to the LNV today, with their count.',
     'Today is this computer’s date. A song completed again keeps its newest time.',

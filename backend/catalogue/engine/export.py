@@ -339,12 +339,18 @@ def lnv_update(master_path, fills, adds, repeats, source):
 
 
 PICK_FIELDS = {"Title": "title", "Film / album": "movie", "Year": "release_year", "ISRC": "isrc", "Label": "label",
-               "Release date": "release_date", "Alternate title": "alt_title", "Link": "website"}
+               "Release date": "release_date", "Alternate title": "alt_title", "Link": "website",
+               # v2.5.6: the song's language, Type of Work and Work type, picked in step 2 (the Original's, each other version's)
+               "Language": "language", "Type of Work": "type_of_work", "Work type": "work_type"}
+# v2.5.6: the LNV columns of step 2's song details: a new row names its Original's unless one was picked for it ("tags")
+SONG_TAGS = {"Language": "language", "Type of Work": "type_of_work", "Work type": "work_type"}
 PICK_SLOTS = {"Lyricist": "authors", "Composer": "composers", "Singer": "singers", "Publisher": "publishers"}
 
 
 # columns of the LNV a few sheets do not have: added after the last one when there is something to write
-EXTRA_COLUMNS = {"release_date": "Date Of Release(DD-MM-YYYY)", "alt_title": "Alternate Work", "website": "Website1"}
+EXTRA_COLUMNS = {"release_date": "Date Of Release(DD-MM-YYYY)", "alt_title": "Alternate Work", "website": "Website1",
+                 # v2.5.6: the LNV Final Format's names – a sheet without them gets them when a value is picked
+                 "language": "Language *", "type_of_work": "Type of Work *", "work_type": "Work Type *"}
 
 
 def _last_column(ws):
@@ -953,9 +959,13 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         remark(last, song.get("remark"))
         g = song.get("origin")
         track[last] = review.version_kind([song["title"]], song.get("type")) if g else "Original"
+        # v2.5.6: the language, Type of Work and Work type picked for the recording, else (a new recording of an LNV work)
+        # its Original's
+        tags = {c: (song.get("tags") or {}).get(c, (g or {}).get(c, "")) for c in SONG_TAGS.values()}
         _write_dsp_song(ws, layout, last, song, sn,
-                        {"version": "MOD", "original_work": g["title"], "original_movie": g["album"], "language": g.get("language", "")} if g
-                        else {"version": "ORI"} if "original" in song else None, dsp=dsp)
+                        {"version": "MOD", **tags, "original_work": g["title"], "original_movie": g["album"]} if g
+                        else {"version": "ORI", **{c: t for c, t in tags.items() if t}} if "original" in song
+                        else {c: t for c, t in tags.items() if t} or None, dsp=dsp)
         changes.append([last, song["title"], "Added recording" if g else "Added song",
                         (f"A new recording of '{g['title']}' (row {g['row']}); " if g else "Not in the LNV; ") + f"from {dsp['source']}"
                         + (f" (ISRC {song['isrcs'][0]})" if song.get("isrcs") else "")])
@@ -981,11 +991,13 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             o = {**o, "row": added.get(o["add"])}
         track[last] = "Original" if v.get("lead") else review.version_kind([v["title"]], v.get("type"))
         if v.get("lead"):   # v2.2.1: the main version put in Original with no LNV row there – the song itself
-            _write_dsp_song(ws, layout, last, v, sn, {"version": "ORI"}, dsp=dsp)
+            _write_dsp_song(ws, layout, last, v, sn, {"version": "ORI", **{c: t for c, t in (v.get("tags") or {}).items() if t}}, dsp=dsp)
             changes.append([last, v["title"], "Added song", f"The main version, put in Original; not in the LNV; from {dsp['source']}"
                             + (f" (ISRC {v['isrcs'][0]})" if v.get("isrcs") else "")])
             continue
-        _write_dsp_song(ws, layout, last, v, sn, {"version": "MOD", "language": o.get("language", ""),
+        # v2.5.6: the language, Type of Work and Work type picked for the recording, else the Original's
+        tags = {c: (v.get("tags") or {}).get(c, o.get(c, "")) for c in SONG_TAGS.values()}
+        _write_dsp_song(ws, layout, last, v, sn, {"version": "MOD", **tags,
                                                   "original_work": o["title"], "original_movie": o["album"]}, dsp=dsp)
         changes.append([last, v["title"], "Added version", f"{_version_of({**v, 'original': o})}; not in the LNV; from {dsp['source']}"
                         + (f" (ISRC {v['isrcs'][0]})" if v.get("isrcs") else "")])
@@ -1535,7 +1547,9 @@ def clean_workbook(client, dsp_name, result):
 
 # the columns the preview shows (the LNV Final Format's names) – the people's slots joined into one column each
 PREVIEW_COLUMNS = ("SN", "Work*", "ISRC", "Alternate Work", "Movie Name *", "Orginal Title", "Track version", "Label *",
-                   "Release Year(YYYY) *", "Date Of Release(DD-MM-YYYY)", "Language *")
+                   "Release Year(YYYY) *", "Date Of Release(DD-MM-YYYY)", "Language *",
+                   # v2.5.6: step 2's Work type (Vocals · Instrumental) and Type of Work (Film Song …), in the format's order
+                   "Work Type *", "Type of Work *")
 PREVIEW_PEOPLE = (("Singer", "singers"), ("Composer", "composers"), ("Lyricist", "authors"), ("Publisher", "publishers"))
 PREVIEW_AFTER = ("VERSION *", "Website1")
 

@@ -140,24 +140,47 @@ export function FileButton({ url, className = '', size = 15, title, before, chil
 
 /* ---------- dropdown ---------- */
 
-export type DropOption<T extends string = string> = { value: T; label: ReactNode; hint?: ReactNode; disabled?: boolean; sep?: boolean }
+export type DropOption<T extends string = string> = { value: T; label: ReactNode; hint?: ReactNode; disabled?: boolean; sep?: boolean
+  /** v2.5.6: the words a search box finds it by (else its label, when that is text) */
+  search?: string }
+/** v2.5.6: a dropdown with a search box on top of its list – typing narrows it; extra: an option made from what is
+ *  typed (e.g. "Add “…”"), offered when the search finds nothing. */
+export type DropSearch<T extends string = string> = { placeholder: string; extra?: (q: string) => DropOption<T> | null; empty?: string }
+
+const searchText = (o: DropOption) => (o.search ?? (typeof o.label === 'string' ? o.label : String(o.value))).toLowerCase()
+/** The options a search keeps: every word typed in its words – the ones that start with it first. */
+export function searched<T extends string>(options: DropOption<T>[], q: string, extra?: (q: string) => DropOption<T> | null): DropOption<T>[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return options
+  const hits = options.filter((o) => !o.disabled && words.every((w) => searchText(o).includes(w)))
+  const starts = (o: DropOption) => searchText(o).split(/[^a-z0-9]+/).some((x) => x.startsWith(words[0]))
+  const out: DropOption<T>[] = [...hits.filter(starts), ...hits.filter((o) => !starts(o))].map((o) => ({ ...o, sep: false }))
+  // the option made from what is typed: only when nothing in the list has it ('ben' finds Bengali – no "Add “ben”")
+  const more = out.length ? null : extra?.(q.trim())
+  if (more && !options.some((o) => o.value === more.value)) out.push(more)
+  return out
+}
 
 /** The app's dropdown: a button showing the choice, and a list under it (above it near the bottom of the screen) –
  *  each option with a line of detail. Keys: ↑ ↓ Home End to move, Enter or Space to choose, Esc to close; they never
- *  reach the page's own shortcuts. The list is in <body>, so a table that scrolls never cuts it off. */
-export function Dropdown<T extends string>({ value, options, onChange, label, shown, className = '', tone, title, menuWidth }: {
+ *  reach the page's own shortcuts. The list is in <body>, so a table that scrolls never cuts it off. With search, a box
+ *  on top of the list narrows it as one types (↑ ↓ Enter still choose). */
+export function Dropdown<T extends string>({ value, options, onChange, label, shown, className = '', tone, title, menuWidth, search }: {
   value: T; options: DropOption<T>[]; onChange: (v: T) => void; label: string
   /** what the closed button shows, when not the chosen option's label */
   shown?: ReactNode; className?: string; tone?: string; title?: string; menuWidth?: number
+  search?: DropSearch<T>
 }) {
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState(0)
+  const [q, setQ] = useState('')
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; max: number } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const id = `dd-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const current = options.find((o) => o.value === value)
-  const usable = options.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0)
+  const list = search && q.trim() ? searched(options, q, search.extra) : options
+  const usable = list.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0)
 
   const place = () => {
     const b = btn.current?.getBoundingClientRect()
@@ -168,10 +191,10 @@ export function Dropdown<T extends string>({ value, options, onChange, label, sh
     setPos(below >= 220 || below >= above ? { left, top: b.bottom + 4, width, max: Math.min(360, below) }
       : { left, bottom: window.innerHeight - b.top + 4, width, max: Math.min(360, above) })
   }
-  const show = () => { place(); setAt(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(true) }
+  const show = () => { place(); setQ(''); setAt(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(true) }
   const close = (focus = true) => { setOpen(false); if (focus) btn.current?.focus({ preventScroll: true }) }
   // the chosen option again still counts: "Customise…" on a typed value opens it for editing
-  const choose = (i: number) => { const o = options[i]; if (!o || o.disabled) return; close(); onChange(o.value) }
+  const choose = (i: number) => { const o = list[i]; if (!o || o.disabled) return; close(); onChange(o.value) }
 
   useEffect(() => {
     if (!open) return
@@ -207,6 +230,15 @@ export function Dropdown<T extends string>({ value, options, onChange, label, sh
     e.stopPropagation()   // the page's shortcuts (↑ ↓ for the next song, Enter to accept) stay out of it
     fn()
   }
+  // the search box: letters, space, Home / End type; ↑ ↓ Enter choose, Esc closes – none reaches the page or a popup
+  const onSearchKey = (e: React.KeyboardEvent) => {
+    e.stopPropagation()
+    const keys: Record<string, () => void> = { ArrowDown: () => step(1), ArrowUp: () => step(-1), Enter: () => choose(at), Escape: () => close(), Tab: () => close(false) }
+    const fn = keys[e.key]
+    if (!fn) return
+    if (e.key !== 'Tab') e.preventDefault()
+    fn()
+  }
 
   return (
     <>
@@ -217,9 +249,18 @@ export function Dropdown<T extends string>({ value, options, onChange, label, sh
         <ChevronDown size={15} className="dd-chev" aria-hidden />
       </button>
       {open && pos && createPortal(
-        <div ref={menu} id={id} role="listbox" aria-label={label} className="dd-menu"
+        <div ref={menu} id={id} role="listbox" aria-label={label} className={`dd-menu ${search ? 'has-search' : ''}`}
           style={{ left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, maxHeight: pos.max }}>
-          {options.map((o, i) => (
+          {search && (
+            <div className="dd-search">
+              <Search size={14} aria-hidden />
+              <input autoFocus value={q} placeholder={search.placeholder} aria-label={search.placeholder} aria-controls={id} aria-activedescendant={`${id}-${at}`}
+                onChange={(e) => { setQ(e.target.value); setAt(0) }} onKeyDown={onSearchKey} />
+              {q && <button type="button" className="dd-search-x" aria-label="Clear the search" onClick={() => { setQ(''); setAt(0) }}><X size={13} /></button>}
+            </div>
+          )}
+          {!list.length && <p className="dd-empty muted">{search?.empty ?? 'Nothing found'}</p>}
+          {list.map((o, i) => (
             <Fragment key={o.value}>
               {o.sep && i > 0 && <div className="dd-sep" role="separator" />}
               <div id={`${id}-${i}`} role="option" aria-selected={o.value === value} aria-disabled={o.disabled || undefined}

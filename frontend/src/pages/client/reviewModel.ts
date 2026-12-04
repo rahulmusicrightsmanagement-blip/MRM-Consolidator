@@ -1,6 +1,7 @@
 import type { CleanDecisionIn } from '../../lib/api'
 import type { CaseRecord, ReviewCase } from '../../types'
 import { list, norm } from './Block'
+import { SONG_TAGS } from '../../lib/songTags'
 
 /** Step 2's answers as the reviewer gives them (a draft per song) and the decisions each one saves. */
 
@@ -12,10 +13,12 @@ export type Draft = { in: number[]; rows: number[]; choice: Choice; reject: stri
 
 /** Fields where the reviewer may take Muso's value over the LNV's, or type one of their own. A publisher picked or
  *  typed replaces the LNV's publisher names (a slot keeps its IPI only while it holds the same company). */
-export const PICKABLE = ['Title', 'Alternate title', 'Film / album', 'Year', 'Release date', 'ISRC', 'Lyricist', 'Composer', 'Singer', 'Publisher', 'Link']
+export const PICKABLE = ['Title', 'Alternate title', 'Film / album', 'Year', 'Release date', 'ISRC', 'Lyricist', 'Composer', 'Singer', 'Publisher', 'Link',
+  // v2.5.6: the song's details, picked from step 2's lists (an LNV row's own unless one is picked)
+  'Language', 'Type of Work', 'Work type']
 export const pickKey = (row: number, f: string) => `pick:${row}:${f}`
 /** Fields offered in "which value goes into the LNV" – the title has a part of its own (the titles part). */
-export const PICK_SHOWN = PICKABLE.filter((f) => f !== 'Title')
+export const PICK_SHOWN = PICKABLE.filter((f) => f !== 'Title' && !(SONG_TAGS as readonly string[]).includes(f))
 /** Fields that hold a list of names: a typed value is split at its commas. */
 export const NAME_FIELDS = new Set(['Lyricist', 'Composer', 'Singer', 'Publisher'])
 

@@ -1,5 +1,11 @@
 # MRM changelog
 
+## 2.5.6 – 2026-12-04 (patch)
+- Review songs: Language, Type of Work and Work type rows after Link – each a dropdown with a search box (Indian languages; Film Song … Channel ID; Vocals, Instrumental), a value the list lacks added for every user; the Original's picked in What the Original keeps, other versions start with their LNV row's and are compared with it; in the song preview, the download preview and every stage 1 LNV
+
+## 2.5.5 – 2026-12-03 (patch)
+- Database not answering: an error after 10 s instead of endless loading
+
 ## 2.5.4 – 2026-12-03 (patch)
 - Which songs: Completed today – the songs saved to the LNV today
 

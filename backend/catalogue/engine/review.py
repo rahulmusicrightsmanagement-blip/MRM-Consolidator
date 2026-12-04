@@ -294,6 +294,14 @@ def classes_of(decisions):
     return out
 
 
+def tags_of(decisions):
+    """v2.5.6: the language, Type of Work and Work type the reviewer picked for each recording beside no LNV row – its
+    new row's ("tag:m<recording id>:<field>" -> the value; "" – left blank)."""
+    return {k: str(v[0] if isinstance(v, list) and v else v if isinstance(v, str) else "")
+            for k, d in decisions.items() if k.startswith("tag:m") and d.get("choice") == "set"
+            for v in [(d.get("data") or {}).get("value")]}
+
+
 def class_type(decisions):
     """The kind of version of each match in Other version ("class:<LNV row>" / "class:m<recording id>" -> "Lofi" …)."""
     out = {}
@@ -466,7 +474,7 @@ def export_plan(cases, decisions, fam):
             for i in r["fields"].get("ISRC") or []:
                 out["isrc_rank"][i] = 0 if x == "exact" else 1 if x == "version" else 2
             if x:   # checked: in the LNV, its song answered or not
-                row = {"id": r["id"], "class": x, "home": home, "main": main.get("title") or "", "alt": [], "isrcs": [],
+                row = {"id": r["id"], "class": x, "home": home, "main": main.get("title") or "", "alt": [], "isrcs": [], "family": k,
                        # the main version as the Original's new row: the song itself, no version of another row
                        **({"lead": True} if x == "exact" and r["id"] == mid and not exact else {}), **({"main": True} if r["id"] == mid else {})}
                 out["solo_rows"].append(row)
@@ -920,6 +928,9 @@ def build(dsp, analysis, decisions, clean, master):
         "picks": {k: (d.get("data") or {}).get("value") for k, d in decisions.items() if k.startswith("pick:")},
         # the section the reviewer put a match in (Original · Other version · Deleted): checked – and when
         "classes": classes_of(decisions), "class_at": class_at(decisions), "class_type": class_type(decisions),
+        # v2.5.6: the language, Type of Work, Work type picked for a recording beside no LNV row
+        # ("tag:m<id>:Language" -> "Hindi"; "" – left blank)
+        "tags": tags_of(decisions),
         # the song names marked completed after their preview in the LNV
         "completed": completed_of(decisions),
         # the title the reviewer chose for a recording (its id): mode main · muso · lnv · custom, and the title itself
