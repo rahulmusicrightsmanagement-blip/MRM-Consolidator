@@ -167,7 +167,9 @@ def database_from_url(url):
         'CONN_HEALTH_CHECKS': True,
         # Poolers such as Neon's (PgBouncer, transaction mode) cannot keep server-side cursors.
         'DISABLE_SERVER_SIDE_CURSORS': True,
-        'OPTIONS': dict(parse_qsl(parts.query)),
+        # A database that does not answer: give up after MRM_DB_CONNECT_TIMEOUT seconds (a clear error, not a page
+        # that loads for minutes). The URL's own ?connect_timeout= wins.
+        'OPTIONS': {'connect_timeout': int(os.environ.get('MRM_DB_CONNECT_TIMEOUT', '10')), **dict(parse_qsl(parts.query))},
     }
 
 

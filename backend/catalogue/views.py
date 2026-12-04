@@ -21,7 +21,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import require_http_methods
 
-from . import changes, ipilist, kinds, remarks
+from . import changes, ipilist, kinds, remarks, songlists
 from .drive import DriveError
 from .engine import dataclean, export, ipi, review, songmerge, steps, typed
 from .engine.fill import fill_iprs_columns
@@ -720,7 +720,10 @@ CLEAN_CHOICES = {"dup": {"duplicate", "different"}, "isrc": {"owner", "neither"}
                  # the section a match is checked in: "class:<LNV row>" or "class:m<recording id>" (data.at: when)
                  "class": set(review.CLASSES),
                  # a song name marked completed after its preview in the LNV: "complete:<song name key>"
-                 "complete": {"yes"}}
+                 "complete": {"yes"},
+                 # v2.5.6: the language, Type of Work, Work type of a recording beside no LNV row – its new row's:
+                 # "tag:m<recording id>:<field>"
+                 "tag": {"set"}}
 # the LNV fields a value can be chosen for
 PICK_FIELDS = set(export.PICK_FIELDS) | set(export.PICK_SLOTS)
 MAX_ITEMS = 20000   # decisions in one save
@@ -754,6 +757,10 @@ def _checked(key, choice, data):
         raise BadDecision(f"{key!r} names no recording")
     if kind == "class" and not (rest.isdigit() or (rest[:1] == "m" and rest[1:].isdigit())):
         raise BadDecision(f"{key!r} names no LNV row or recording")
+    if kind == "tag":
+        rid, _, field = rest.partition(":")
+        if not (rid[:1] == "m" and rid[1:].isdigit()) or field not in export.SONG_TAGS:
+            raise BadDecision(f"{key!r} names no recording or no detail of it")
     if kind == "complete" and len(rest) > 280:
         raise BadDecision(f"{key[:40]!r}… names no song")
     if kind == "pick":
@@ -807,6 +814,10 @@ def _checked(key, choice, data):
             data["value"] = dataclean.edit_value(rest.partition(":")[2], data["value"])
         except ValueError as e:
             raise BadDecision(str(e))
+    if (kind == "tag" or (kind == "pick" and rest.partition(":")[2] in export.SONG_TAGS)) and data.get("value"):
+        v = data["value"][0] if isinstance(data["value"], list) else data["value"]
+        if len(str(v)) > 60:
+            raise BadDecision(f"A {rest.rpartition(':')[2].lower()} is at most 60 letters")
     if kind == "pick" and rest.endswith(":Link") and data.get("value"):
         v = data["value"][0] if isinstance(data["value"], list) else data["value"]
         if not is_link(v):
@@ -1183,6 +1194,7 @@ def client_steps(request, client_id):
         if request.GET.get("step") == "1":
             built["1"]["remarks"], built["1"]["remark_list"] = remarks.of(decisions), remarks.offered()
             built["1"]["version_kinds"] = kinds.added()   # the kinds of version reviewers added, for everyone
+            built["1"]["song_lists"] = songlists.added()   # v2.5.6: the languages, Types of Work, Work types added, for everyone
             built["1"]["updates"] = changes.updates(client)   # last updated: the song to go on from
             # v2.5.4: when each song name was marked completed (the "Completed today" list)
             built["1"]["completed_at"] = {k[9:]: at.isoformat() for k, at in client.clean_decisions.filter(
@@ -1312,6 +1324,7 @@ def _dsp_part(decisions, master, dsp, clean):
     part["remarks"], part["versions"], part["adds"] = dataclean.place_remarks(
         clean, part["versions"], part["adds"], {k: v["name"] for k, v in remarks.of(decisions).items()})
     part["versions"], part["adds"] = dataclean.isrcs_once(part["versions"], part["adds"], part["isrcs"], clean.get("isrc_rows") or {})
+    _song_tags(part, decisions, plan, by_row)
     # Deleted in step 2: the LNV row leaves the file
     part["delete"] = sorted(set(plan["delete"]))
     # the Original's one row: its other rows go, their titles join its Alternative Work Name, their ISRCs its ISRC cell
@@ -1327,6 +1340,56 @@ def _dsp_part(decisions, master, dsp, clean):
         if m["drop"] or m["isrcs"]:
             part["isrcs"] = {**part["isrcs"], keep: list(OrderedDict.fromkeys([*(part["isrcs"].get(keep) or []), *m["isrcs"]]))}
     return part, arrange
+
+
+def _song_tags(part, decisions, plan, by_row):
+    """v2.5.6: step 2's song details on the new rows – Language, Type of Work, Work type. A version names its Original's:
+    the value picked on the Original's LNV row ("pick:<row>:<field>"), else that row's own – or, with the main version
+    put in Original as a new row, the one picked for it – unless one was picked for the recording itself
+    ("tag:m<id>:<field>": its "tags")."""
+    cols = export.SONG_TAGS
+    picked = {}   # (LNV row, column) -> value
+    for k, d in decisions.items():
+        row, _, field = k[5:].partition(":") if k.startswith("pick:") else ("", "", "")
+        if field in cols and row.isdigit() and d.get("choice") in ("muso", "custom", "blank"):
+            v = (d.get("data") or {}).get("value")
+            picked[int(row), cols[field]] = "" if d.get("choice") == "blank" else str(v[0] if isinstance(v, list) and v else v or "")
+    own = {}   # recording id -> {column: value}
+    for k, v in review.tags_of(decisions).items():
+        rid, _, field = k[5:].partition(":")
+        if rid.isdigit() and field in cols:
+            own.setdefault(int(rid), {})[cols[field]] = v
+    # the main version as the Original's new row: its song's other new rows name its details
+    lead = {x["family"]: own[x["id"]] for x in plan["solo_rows"] if x.get("lead") and x["id"] in own}
+    by_lead = {x["id"]: lead[x["family"]] for x in plan["solo_rows"] if not x.get("lead") and x.get("family") in lead}
+
+    def of_row(o):   # the Original's details: its LNV row's, the values picked on it over them
+        if not o or o.get("row") not in by_row:
+            return o
+        home = by_row[o["row"]]
+        return {**o, **{c: picked.get((o["row"], c), home.get(c, "")) for c in cols.values()}}
+    for v in part["versions"].get("rows", []):
+        o, ids = of_row(v.get("original")), v.get("sheet") or ()
+        if o is not None and o.get("row") is None:
+            o = {**o, **next((by_lead[i] for i in ids if i in by_lead), {})}
+        v["original"] = o
+        mine = next((own[i] for i in ids if i in own), None)
+        if mine:
+            v["tags"] = dict(mine)
+    # a song added as new: its row's recording names its details – and its versions' Original's
+    added = {}
+    for m in part["adds"]:
+        if m.get("origin"):
+            m["origin"] = of_row(m["origin"])
+        ids = ((m.get("original") or {}) if "original" in m else m).get("sheet") or ()
+        mine = next((own[i] for i in ids if i in own), None)
+        if mine:
+            m["tags"] = dict(mine)
+            added[m.get("key")] = mine
+    for v in part["versions"].get("rows", []):
+        o = v.get("original")
+        if o and o.get("row") is None and o.get("add") in added:
+            v["original"] = {**o, **added[o["add"]]}
 
 
 def _stage1_lnv(client, order="song", rows="all"):

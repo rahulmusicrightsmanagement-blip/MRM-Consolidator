@@ -171,6 +171,9 @@ export const api = {
   /** v2.2.1: the kinds of version (Other version), the app's and the ones reviewers added – one list for everyone. */
   versionKinds: () => request<{ kinds: VersionKindT[] }>('/api/version-kinds/').then((d) => d.kinds),
   addVersionKind: (name: string) => request<{ kinds: VersionKindT[] }>('/api/version-kinds/', send({ name })).then((d) => d.kinds),
+  /** v2.5.6: step 2's lists – Language, Type of Work, Work type: the app's values and the ones reviewers added, for everyone. */
+  songLists: () => request<{ lists: Record<string, VersionKindT[]> }>('/api/song-lists/').then((d) => d.lists),
+  addSongValue: (field: string, name: string) => request<{ lists: Record<string, VersionKindT[]> }>('/api/song-lists/', send({ field, name })).then((d) => d.lists),
   /** A list of the review screen as Excel. */
   listFile: async (clientId: number, name: string, sheets: ListSheet[]) => {
     const res = await fetch(`/api/clients/${clientId}/lists/`, { ...send({ name, sheets }), credentials: 'same-origin',

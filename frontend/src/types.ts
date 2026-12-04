@@ -631,6 +631,11 @@ export interface Step1 {
   class_at?: Record<string, number>
   /** v2.2: the kind of version of a match in Other version (Lofi, Remix, Male version …), the class decision's key -> kind */
   class_type?: Record<string, string>
+  /** v2.5.6: the Language, Type of Work, Work type picked for a recording beside no LNV row – "tag:m<recording id>:<field>"
+   *  -> its new row's ("" left blank) */
+  tags?: Record<string, string>
+  /** v2.5.6: the values reviewers added to the Language, Type of Work and Work type lists, for everyone */
+  song_lists?: Record<string, string[]>
   /** v2.2.1: the kinds of version reviewers added (beside the app's own), one list for every user */
   version_kinds?: string[]
   /** the song names marked completed after their preview in the LNV (song name keys) */

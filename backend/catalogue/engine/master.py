@@ -9,7 +9,7 @@ from .xlsx import read_rows
 WORK_FIELDS = {
     "SN": "sn", "WORK": "title", "ISRC": "isrc", "ISWC": "iswc", "ALTERNATEWORK": "alt_title",
     "MOVIENAME": "movie", "LABEL": "label", "RELEASEYEARYYYY": "release_year", "LANGUAGE": "language",
-    "TYPEOFWORK": "type_of_work", "WORKSUBCATEGORY": "sub_category", "DURATIONHHMMSS": "duration",
+    "TYPEOFWORK": "type_of_work", "WORKTYPE": "work_type", "WORKSUBCATEGORY": "sub_category", "DURATIONHHMMSS": "duration",
     "VERSION": "version", "ORIGINALWORK": "original_work", "ORIGINALMOVIEALBUM": "original_movie",
     "DATEOFRELEASEDDMMYYYY": "release_date", "WEBSITE1": "website", "WEBSITE2": "website2", "YOUTUBE": "youtube", "SPOTIFYID": "spotify_id",
 }

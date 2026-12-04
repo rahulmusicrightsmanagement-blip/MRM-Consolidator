@@ -67,6 +67,8 @@ def lnv_record(song):
         "Year": song.get("release_year", ""), "Release date": song.get("release_date", ""),
         "Label": song.get("label", ""), "Length": song.get("duration", ""), "Publisher": pub[0],
         "Alternate title": song.get("alt_title", ""), "Language": song.get("language", ""), "Link": lnv_link(song),
+        # v2.5.6: step 2's Type of Work (Film Song …) and Work type (Vocals · Instrumental)
+        "Type of Work": song.get("type_of_work", ""), "Work type": song.get("work_type", ""),
     }, **({"cae": cae} if cae else {})}
 
 
