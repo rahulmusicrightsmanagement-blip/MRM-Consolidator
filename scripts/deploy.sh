@@ -7,11 +7,35 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != "--no-pull" ]; then
-  git pull --ff-only   # stops when the server's copy has local edits or has gone its own way
+  # v2.5.8: say which branch of which repository is pulled – a copy on another branch or fork never gets main's updates
+  branch="$(git rev-parse --abbrev-ref HEAD)"
+  upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || echo 'none')"
+  echo "Pulling: branch $branch, tracking $upstream ($(git remote get-url "${upstream%%/*}" 2>/dev/null || echo 'no remote'))"
+  [ "$branch" = main ] || echo "WARNING: this copy is on branch '$branch', not main – the merged pull requests are on main." >&2
+  if [ "$upstream" = none ]; then
+    echo "Deploy FAILED: branch $branch follows no remote branch. Fix once: git branch -u origin/main" >&2
+    exit 1
+  fi
+  # fetch + fast-forward (not "git pull": a pull.rebase setting refuses any copy with an edited file)
+  git fetch --prune "${upstream%%/*}"
+  if ! git merge --ff-only "$upstream"; then
+    echo "Deploy FAILED: this copy cannot move to $upstream – local edits in the files below, or commits of its own:" >&2
+    git status --short --untracked-files=no >&2
+    git log --oneline "$upstream..HEAD" >&2
+    echo "  Throw the edits away: git checkout -- <file>   (or keep them: git stash), then run this script again." >&2
+    exit 1
+  fi
+  git log -1 --format='Now at %h %s (%cr)'
 fi
 want="$(cat VERSION)"
 echo "Building and starting MRM-Consolidator v$want …"
-docker compose up -d --build
+if ! docker compose up -d --build; then
+  # v2.5.8: a failed build leaves the running container as it was – the site stays on the old version
+  echo "Deploy FAILED: the build of v$want did not finish, so the old version is still the one running." >&2
+  echo "  Out of memory? The build needs about 1 GB free (npm ci, tsc, vite, pip). Free now:" >&2
+  free -m >&2 || true
+  exit 1
+fi
 id="$(docker compose ps -q mrm)"
 # migrate and the Google Drive sync run before the server starts: wait for the health check (up to 5 minutes)
 state=starting

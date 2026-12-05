@@ -114,6 +114,8 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     # First, so it times everything below (database, Google Drive, report processing per request).
     'catalogue.timing.TimingMiddleware',
+    # v2.5.8: the version this server runs on every response (X-MRM-Version) – an open page on an older one offers a reload
+    'catalogue.release.VersionMiddleware',
     # Compress responses: client pages send ~1 MB of JSON, ~10x smaller gzipped (Django adds BREACH padding).
     'django.middleware.gzip.GZipMiddleware',
     'corsheaders.middleware.CorsMiddleware',

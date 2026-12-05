@@ -2,6 +2,10 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.8': [
+    'A page left open during an update shows “vX is live – Reload”: one click to the latest version.',
+    'After an update the next visit always loads the latest version (no old copy kept).',
+  ],
   '2.5.7': [
     'On the main site: the Language, Type of Work and Work type rows of 2.5.6 (see below).',
   ],

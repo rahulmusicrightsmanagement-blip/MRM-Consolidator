@@ -1905,4 +1905,7 @@ def frontend(request, path=""):
     index = dist / "index.html"
     if not index.exists():
         return HttpResponse("Frontend not built yet. Run `npm run build` in frontend/ or use the Vite dev server.", status=503)
-    return FileResponse(open(index, "rb"), content_type="text/html")
+    response = FileResponse(open(index, "rb"), content_type="text/html")
+    # v2.5.8: never kept by a browser or a proxy – after an update the next visit loads the new version's files
+    response["Cache-Control"] = "no-cache"
+    return response

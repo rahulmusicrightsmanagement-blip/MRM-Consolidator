@@ -18,7 +18,18 @@ if [ -z "$MRM_SECRET_KEY" ]; then
   export MRM_SECRET_KEY
 fi
 
-python manage.py migrate --noinput -v 0
+# v2.5.8: a database that does not answer within MRM_DB_CONNECT_TIMEOUT (busy server) no longer stops the start at
+# once – try again for up to MRM_DB_WAIT seconds (default 300) before giving up.
+waited=0
+until python manage.py migrate --noinput -v 0; do
+  if [ "$waited" -ge "${MRM_DB_WAIT:-300}" ]; then
+    echo "The database did not answer for ${waited}s – giving up (check MRM_DATABASE_URL and the database server)." >&2
+    exit 1
+  fi
+  echo "migrate failed – trying again in 15 s (waited ${waited}s of ${MRM_DB_WAIT:-300}s)" >&2
+  sleep 15
+  waited=$((waited + 15))
+done
 # Creates the super admin from MRM_SUPER_ADMIN_PASSWORD the first time (no-op afterwards).
 python manage.py superadmin --no-input
 # Uploads that did not reach Google Drive last time (if Drive is set up); never blocks the start.
