@@ -65,7 +65,9 @@ docker compose up -d --build  # → http://localhost:8010
 
 - The database is PostgreSQL (`MRM_DATABASE_URL` in `.env`); uploaded spreadsheets are in Google Drive, with a
   local copy in `backend/media/` (mounted into the container). Rebuilding or restarting loses nothing.
-- Update to new code: `git pull && docker compose up -d --build`
+- Update to new code: `scripts/deploy.sh` – pulls main, rebuilds, waits for the app and checks that the version
+  running is the one pulled (it prints the logs and stops with an error when it is not, e.g. a failed build).
+  By hand: `git pull && docker compose up -d --build`.
 - Logs: `docker compose logs -f`  ·  Stop: `docker compose down`
 - Backup: back up the PostgreSQL database (ask the team how their server is backed up); the spreadsheets are
   already in Google Drive.
