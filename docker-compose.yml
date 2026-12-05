@@ -1,4 +1,4 @@
-# Start:  docker compose up -d --build      → http://localhost:8087
+# Start / update after git pull:  scripts/deploy.sh   (or docker compose up -d --build)  → http://localhost:8087
 # Stop:   docker compose down               (your data stays in the mrm-data volume)
 name: mrm-consolidator
 services:
@@ -8,6 +8,9 @@ services:
       # No "network: host": Docker Compose v5 builds via buildx bake, which rejects it
       # ("pass --allow=network.host"). The Dockerfile's npm/pip retries cover slow downloads.
     image: mrm-consolidator:latest
+    # Every "docker compose up" builds the image from the code on disk: a plain "up -d" after git pull no longer
+    # starts the old image again (the server stayed on an old version while main had moved on).
+    pull_policy: build
     container_name: mrm-consolidator
     restart: unless-stopped
     ports:

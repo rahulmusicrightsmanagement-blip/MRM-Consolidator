@@ -1,6 +1,8 @@
 #!/bin/sh
 # Prepare the data volume, then start the server.
 set -e
+# The version this image was built from – the first line of "docker compose logs"
+echo "MRM-Consolidator v$(cat /app/VERSION 2>/dev/null || echo '?') starting"
 mkdir -p "$MRM_DATA_DIR/media"
 # ./backend/media is bind-mounted here; if Docker created it, it belongs to root and every upload fails with HTTP 500.
 if [ ! -w "$MRM_DATA_DIR/media" ]; then
