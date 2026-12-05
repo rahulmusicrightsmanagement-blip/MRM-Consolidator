@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 2.5.7 – 2026-12-05 (patch)
+- Release of 2.5.6 to the main site: Language, Type of Work and Work type rows in Review songs, their shared lists and the stage 1 LNV columns
+
 ## 2.5.6 – 2026-12-04 (patch)
 - Review songs: Language, Type of Work and Work type rows after Link – each a dropdown with a search box (Indian languages; Film Song … Channel ID; Vocals, Instrumental), a value the list lacks added for every user; the Original's picked in What the Original keeps, other versions start with their LNV row's and are compared with it; in the song preview, the download preview and every stage 1 LNV
 

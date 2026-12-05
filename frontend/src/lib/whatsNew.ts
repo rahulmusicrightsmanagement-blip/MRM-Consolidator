@@ -2,6 +2,9 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.7': [
+    'On the main site: the Language, Type of Work and Work type rows of 2.5.6 (see below).',
+  ],
   '2.5.6': [
     'Review songs: new rows after Link – Language, Type of Work, Work type – dropdowns with a search box.',
     'Language: India’s languages (Hindi, Bengali, Bhojpuri …) – “oriya” finds Odia, “bangla” Bengali.',
