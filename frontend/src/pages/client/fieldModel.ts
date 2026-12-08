@@ -3,6 +3,7 @@ import { list } from './Block'
 import { differs } from './CaseParts'
 import type { Group } from './Families'
 import { NAME_FIELDS, ipiOf, valueKey } from './reviewModel'
+import { ALT_FIELDS } from './editModel'
 
 export { ipiOf }
 
@@ -71,7 +72,7 @@ export type Choices = {
 /** original (v2.4.0): the Original's one row – it keeps every link (its rows', its recordings'), each once. */
 export function fieldChoices(fl: string, g: Group, taken: string | string[] | undefined, source: string, alternative?: string, others: CaseRecord[] = [], original = false): Choices {
   const lv = list(g.lnv.fields[fl])
-  const vs = fl === 'Alternate title' ? [] : variantsOf(fl, g.recs)
+  const vs = ALT_FIELDS.has(fl) ? [] : variantsOf(fl, g.recs)
   const mvs = vs.map((x) => x.v)
   const ipis = NAME_FIELDS.has(fl) ? ipiChoices(fl, g.lnv, [...g.recs, ...others], source) : []
   // a name the IPI / CAE list knows goes into the LNV as the member's real name (PA): the DSP's stage name (PP) is offered
@@ -80,7 +81,7 @@ export function fieldChoices(fl: string, g: Group, taken: string | string[] | un
   const opts = (lv.length ? mvs.filter((v) => differs(fl, v, lv)) : mvs).filter((v) => !listed(v))
   // the other rows of an exact match: each value of theirs not offered already
   const rows: { row: number; v: string[] }[] = []
-  if (fl !== 'Alternate title') for (const r of others) {
+  if (!ALT_FIELDS.has(fl)) for (const r of others) {
     const v = list(r.fields[fl])
     if (v.length && r.row != null && (!lv.length || differs(fl, v, lv)) && !opts.some((x) => !differs(fl, x, v)) && !rows.some((x) => !differs(fl, x.v, v))) rows.push({ row: r.row, v })
   }
@@ -92,7 +93,7 @@ export function fieldChoices(fl: string, g: Group, taken: string | string[] | un
   const links = fl === 'Link' && original ? allLinks([...(g.lnv.links ?? lv), ...others.flatMap((r) => r.links ?? list(r.fields.Link)),
     ...(g.trs ?? []).map((r) => r.link), ...g.recs.map((r) => r.link)]) : []
   const all = fl === 'Link' ? (links.length > Math.max(1, (g.lnv.links ?? lv).length) ? links : []) : adds.length && !g.lnv.isrc_text ? [...lv, ...adds] : []
-  const auto = fl === 'Alternate title' && alternative && alternative !== lv.join('; ') ? [alternative] : []
+  const auto = ALT_FIELDS.has(fl) && alternative && alternative !== lv.join('; ') && alternative !== lv.join(' | ') ? [alternative] : []
   const fill = fl === 'Release date' ? g.lnv.date_add : fl === 'Link' ? g.lnv.link_add : undefined
   const fillAt = fill ? opts.findIndex((v) => v[0] === fill) : -1
   const def = fl === 'Link' && all.length ? 'all'
@@ -110,11 +111,19 @@ export function fieldChoices(fl: string, g: Group, taken: string | string[] | un
     const key = (v: string[]) => fl === 'Year' ? (v[0] ?? '').slice(0, 4) : fl === 'Link' ? v.join(' ') : valueKey(v)
     const m = opts.findIndex((v) => key(v) === key(t))
     const l = rows.findIndex((x) => key(x.v) === key(t))
-    mode = !t.length ? 'blank' : lv.length && same(t, lv) ? 'lnv' : all.length && key(t) === key(all) ? 'all'
+    mode = !t.length ? 'blank' : lv.length && same(t, lv) ? 'lnv' : all.length && key(t) === key(all) ? 'all' : auto.length && key(t) === key(auto) ? 'auto'
       : ipiAt(t) >= 0 ? `i${ipiAt(t)}` : m >= 0 ? `m${m}` : l >= 0 ? `l${l}` : 'custom'
   }
   const now = taken !== undefined ? (mode.startsWith('m') || /^l\d+$/.test(mode) ? valueOf(mode) : list(taken)) : valueOf(def)
   const keep: Keep = mode === 'lnv' || mode === 'custom' || mode === 'blank' || mode === 'all' || mode === 'auto' ? mode : mode.startsWith('i') ? 'ipi'
     : /^l\d+$/.test(mode) ? 'lnv' : 'muso'
   return { lv, lvShown: own?.names ?? lv, vs, opts, ipis, rows, all, auto, def, mode, now, keep, pickOf: (m) => m === def ? null : m === 'blank' ? [] : valueOf(m) }
+}
+
+/** v2.5.9: the Alternate title / Alternate Film / album of a new row – a recording beside no LNV row put in Original
+ *  (the song's new row) or Other version: no LNV value, nothing from the DSP – what it gets by itself (auto: the names of
+ *  the recordings merged into it), typed, or blank. taken: the value chosen ('' – blank; undefined – none). */
+export function newRowChoices(fl: string, auto: string, taken: string | undefined, source: string): Choices {
+  const none = { fields: {} } as CaseRecord
+  return fieldChoices(fl, { lnv: none, recs: [], trs: [], entries: [], rows: [] } as unknown as Group, taken === undefined ? undefined : taken ? [taken] : [], source, auto)
 }

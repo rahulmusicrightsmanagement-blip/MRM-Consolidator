@@ -1624,6 +1624,29 @@ def other_names(final, *names):
     return out
 
 
+def film_core(name):
+    """A film / album name as compared: what stands in brackets and after " - " aside – 'Ghulami (Original Motion
+    Picture Soundtrack)' is 'Ghulami'. The screen's editModel.filmCore."""
+    core = re.split(r"\s+-\s+", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(name or "")))[0].strip()
+    return core or str(name or "").strip()
+
+
+def same_film(a, b):
+    """Two film / album names are the same film (see film_core), written alike (same_name)."""
+    return same_name(film_core(a), film_core(b))
+
+
+def other_films(final, *names):
+    """v2.5.9: the film / album names that are not the one kept, each once: the Alternate Film / album (the LNV's
+    "Alternate Movie Name"). A name of several ("A | B") counts as each of them."""
+    out = []
+    for x in (y for n in names for y in re.split(r"\s*[;|]\s*", clean_text(n))):
+        x = clean_text(x)
+        if x and not same_film(x, final) and not any(same_film(x, y) for y in out):
+            out.append(x)
+    return out
+
+
 def alternative_names(result, titles, master_songs):
     """The Alternative Work Name of each linked LNV row ({row: [names]}): whichever work name is kept – the LNV's or the
     DSP's – the other source's goes there (for a typed title both do)."""

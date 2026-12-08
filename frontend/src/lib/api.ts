@@ -1,6 +1,7 @@
 import type {
   ChangeT, CleanChoice, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
 } from '../types'
+import { noteServerVersion } from './release'
 
 export class ApiError extends Error {
   checks?: { label: string; passed: boolean; detail: string }[]
@@ -30,6 +31,7 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   } catch {
     throw new ApiError('Cannot reach the server. Start it with ./start.sh')
   }
+  noteServerVersion(res.headers.get('X-MRM-Version'))
   const data = await res.json().catch(() => ({}))
   if (res.status === 401 && data.auth === 'required') window.dispatchEvent(new Event(SIGNED_OUT_EVENT))
   if (res.status === 403 && !data.error) throw new ApiError('This page was open too long – reload it and try again.')

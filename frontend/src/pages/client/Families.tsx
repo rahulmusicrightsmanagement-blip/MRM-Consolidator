@@ -15,8 +15,8 @@ import { PICKABLE, PICK_SHOWN, draftOf, itemsOf, matchOf, pickItem, pickKey, sho
 import { AddSong } from './AddSong'
 import { EditBox, EditLine, MusoContext, MusoField, TypeIn } from './EditParts'
 import type { MusoEditing } from './EditParts'
-import { autoAlternative, editItem, labelOf, rawOf, typedText } from './editModel'
-import { fieldChoices, ipiOf, keepText, variantsOf } from './fieldModel'
+import { ALT_FIELDS, ALT_FILM, autoAltFilm, autoAlternative, editItem, filmsOf, labelOf, otherFilms, rawOf, typedText } from './editModel'
+import { fieldChoices, ipiOf, keepText, newRowChoices, variantsOf } from './fieldModel'
 import { RemarkPick } from './MapTo'
 import { remarkItems, remarkKey, remarkOf } from './remarkModel'
 import { titleModel } from './titles'
@@ -95,9 +95,9 @@ export type Out = {
 const PLAIN = new Set(['Original', 'Re-release'])
 /** The sheet's own release (a correction never changes the main version): the complete date, else the year. */
 const yearOf = (r: CaseRecord) => rawOf(r, 'Release date').join('').split('-').reverse().join('-') || rawOf(r, 'Year').join('') || '9999'
-const FIELDS = ['Title', 'Alternate title', 'Film / album', 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date']
+const FIELDS = ['Title', 'Alternate title', 'Film / album', ALT_FILM, 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date']
 /** The fields a DSP recording has (an alternative work name is the LNV's only). */
-const MUSO_SHOWN = FIELDS.filter((f) => f !== 'Alternate title')
+const MUSO_SHOWN = FIELDS.filter((f) => !ALT_FIELDS.has(f))
 /** What makes two LNV rows one card: the alternative name, release date and link aside. */
 const SIG = ['Title', 'Film / album', 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year']
 
@@ -529,6 +529,8 @@ const CLASS_BTN: Record<MatchClass, string> = { exact: 'Original', version: 'Oth
 
 /** One column of a section's table: the main version, the exact match's one row (merged), an LNV row, a recording of
  *  the song (beside its LNV row, or beside none), a match turned down. */
+/** v2.5.9: an Original's alternates, worked out from every row and recording merged into it. */
+type Alts = { title?: string; film?: string }
 type Col =
   | { kind: 'merged'; key: string; g: Group; at: number }
   | { kind: 'lnv'; key: string; g: Group; at: number }
@@ -671,10 +673,15 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 
   // ---- values: where Muso and the LNV row differ, the one the LNV keeps – on every row of the card
   const pickOf = (k: string) => (k in p.picks ? p.picks[k] ?? undefined : d.picks[k])
-  /** A field's choices on a card – the alternative work name follows the title chosen. */
-  /** original: the Original's one row (it keeps every link). */
-  const choicesOf = (g: Group, fl: string, others: CaseRecord[] = [], alt?: string, original = false) => fieldChoices(fl, g, pickOf(pickKey(g.rows[0], fl)), source,
-    fl === 'Alternate title' ? alt ?? autoAlternative(titleFinal(g), g.lnv, g.trs, others) : undefined, others, original)
+  /** A field's choices on a card – the alternative work name follows the title chosen, the Alternate Film / album
+   *  (v2.5.9) the film / album kept. alt: the Original's, worked out from every row and recording merged into it.
+   *  original: the Original's one row (it keeps every link). */
+  const choicesOf = (g: Group, fl: string, others: CaseRecord[] = [], alt?: Alts, original = false): Choices => fieldChoices(fl, g, pickOf(pickKey(g.rows[0], fl)), source,
+    fl === 'Alternate title' ? alt?.title ?? autoAlternative(titleFinal(g), g.lnv, g.trs, others)
+      : fl === ALT_FILM ? alt?.film ?? autoAltFilm(choicesOf(g, 'Film / album').now[0] ?? '', g.lnv, filmsOf(g.lnv, uniq([...g.trs, ...g.recs]))) : undefined, others, original)
+  // v2.5.9: the Original's: its LNV row's own and the film / album names of the rows and recordings merged into it
+  const mergedAlts: Alts = { title: mergedAlt, film: keepG && merged ? autoAltFilm(choicesOf(merged, 'Film / album', mergedRows, undefined, true).now[0] ?? '', keepG.lnv,
+    [...f.exact.flatMap((g) => filmsOf(g.lnv, uniq([...g.trs, ...g.recs]))), ...solosIn('exact').map((x) => value(x.r.fields['Film / album']))]) : '' }
   const choosePick = (g: Group, fl: string, v: string[] | null) => set((q) => {
     let out: Pending = q
     g.rows.forEach((row) => { const k = pickKey(row, fl); out = { ...out, picks: put(out.picks, k, v ? (v.length === 1 ? v[0] : v) : null, d.picks[k] ?? null) } })
@@ -792,6 +799,25 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       label={`${fl} of “${value(x.r.fields.Title)}”`} pick={(v) => setSoloTag(x.r, fl, v)} />
   }
   const isTag = (fl: string): fl is SongTag => (SONG_TAGS as readonly string[]).includes(fl)
+
+  // ---- v2.5.9: a new row's Alternate title and Alternate Film / album – a recording beside no LNV row put in Other
+  // version, or in Original as the song's new row: what it gets by itself (the song's row: the titles and films of the
+  // recordings merged into it), else typed or left blank for it ("tag:m<recording id>:<field>"; '' – blank)
+  const altKeyOf = (r: CaseRecord, fl: string) => `tag:m${r.id}:${fl}`
+  const altOwn = (r: CaseRecord, fl: string): string | undefined => { const k = altKeyOf(r, fl); const v = k in (p.tags ?? {}) ? p.tags![k] : d.tags?.[k]; return v ?? undefined }
+  const setAlt = (r: CaseRecord, fl: string, v: string[] | null) =>
+    set((q) => ({ ...q, tags: put(q.tags ?? {}, altKeyOf(r, fl), v == null ? null : v.join(' | '), d.tags?.[altKeyOf(r, fl)] ?? null) }))
+  /** It gets a row of its own in the LNV. */
+  const hasNewRow = (x: Solo) => x.cls === 'version' || (x.cls === 'exact' && x.key === leadSolo?.key)
+  const soloAuto = (x: Solo, fl: string) => {
+    if (x.key !== leadSolo?.key) return ''
+    const rest = solosIn('exact').slice(1).map((y) => y.r)
+    return fl === 'Alternate title' ? rest.map((r) => value(r.fields.Title)).filter(Boolean).join(' | ')
+      : otherFilms(value(x.r.fields['Film / album']), ...rest.map((r) => value(r.fields['Film / album']))).join(' | ')
+  }
+  const soloAlt = (x: Solo, fl: string) => newRowChoices(fl, soloAuto(x, fl), altOwn(x.r, fl), source)
+  const soloAltPick = (x: Solo, fl: string) => (
+    <FieldChoice key={`${x.key}-${fl}-${altOwn(x.r, fl) ?? '-'}`} fl={fl} fc={soloAlt(x, fl)} source={source} pick={(v) => setAlt(x.r, fl, v)} />)
 
   // ---- the sections: a match put in Original, Other version or Deleted – checked; moved again (after a yes)
   const exactRows = (gs: Group[]) => gs.flatMap((g) => g.rows).sort((a, b) => a - b)
@@ -984,7 +1010,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 
   // an LNV row already an exact match above: said on its possible card – it is most likely another song
   const exactAt = new Map(f.exact.flatMap((g) => g.rows.map((row) => [row, value(g.recs[0].fields.Title)] as const)))
-  const mark = (fl: string, v: string[], from: CaseRecord) => from !== main && v.length > 0 && fl !== 'Link'
+  const mark = (fl: string, v: string[], from: CaseRecord) => from !== main && v.length > 0 && fl !== 'Link' && !ALT_FIELDS.has(fl)
     && (fl === 'ISRC' ? list(main.fields.ISRC).length > 0 && !v.some((x) => list(main.fields.ISRC).includes(x)) : differs(fl, shownOf(main, fl), v))
   /** v2.2: once the Original has its row, the matches left (To check, Other version) are compared with it – what the LNV
    *  keeps on that row – not with the main version. Original itself stays against the main version. */
@@ -992,13 +1018,13 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const markBy = (kind: Kind) => (fl: string, v: string[], from: CaseRecord) => {
     if (!baseOf(kind)) return mark(fl, v, from)
     const ref = baseRow!.cells[fl]?.v ?? []
-    return from !== keepG!.lnv && v.length > 0 && fl !== 'Link' && fl !== 'Alternate title'
+    return from !== keepG!.lnv && v.length > 0 && fl !== 'Link' && !ALT_FIELDS.has(fl)
       && (fl === 'ISRC' ? ref.length > 0 && !v.some((x) => ref.includes(x)) : differs(fl, ref, v))
   }
   /** The base's value in the first column: the Original row as the LNV gets it. */
   const baseCell = (fl: string) => {
     const v = baseRow!.cells[fl]?.v ?? []
-    return !v.length ? <span className="muted">—</span> : fl === 'Title' ? <b>{v.join(', ')}</b> : fl === 'Alternate title' ? <>{v.join(' | ')}</>
+    return !v.length ? <span className="muted">—</span> : fl === 'Title' ? <b>{v.join(', ')}</b> : ALT_FIELDS.has(fl) ? <>{v.join(' | ')}</>
       : fl === 'Link' ? <Links urls={v} /> : <Values fl={fl} v={v} />
   }
   /** A match's state, on its column or card. */
@@ -1035,7 +1061,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     }
     const pk = pickOf(pickKey(g.rows[0], fl))
     if (pk != null) return { v: Array.isArray(pk) ? pk : [pk], typed: true }
-    return { v: fl === 'Alternate title' || fl === 'Link' ? list(g.lnv.fields[fl]) : shownOf(g.lnv, fl), typed: false }
+    return { v: ALT_FIELDS.has(fl) || fl === 'Link' ? list(g.lnv.fields[fl]) : shownOf(g.lnv, fl), typed: false }
   }
   const lnvEdit = (g: Group, fl: string) => {
     const now = lnvNow(g, fl)
@@ -1059,7 +1085,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   /** A Muso recording's value where it is not what the LNV row keeps (Other version: one column for both) – to read. */
   const musoDiff = (g: Group, fl: string, kept: string[]) => {
     const r = g.recs[0]
-    if (!r || fl === 'Alternate title') return null
+    if (!r || ALT_FIELDS.has(fl)) return null
     const v = fl === 'Link' ? (r.link ? [r.link] : list(r.fields.Link)) : list(r.fields[fl])
     if (!v.length || (kept.length && (fl === 'ISRC' ? v.every((x) => kept.includes(x)) : fl === 'Link' ? v.every((x) => kept.includes(x)) : !differs(fl, kept, v)))) return null
     return <small className="fx-other muso-diff" title={`${source} has another value for this recording – to read; pick it in the dropdown to keep it`}>
@@ -1090,7 +1116,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     const mergedCell = (g: Group, fl: string) => {
       if (fl === 'Title') return (
         <td key="merged" className="fx-t fx-merged">{titlePick(g.trs.map((r) => r.id), () => mapCard(g), exactTitles, g, true)}</td>)
-      const fc = choicesOf(merged!, fl, mergedRows, mergedAlt, true)
+      const fc = choicesOf(merged!, fl, mergedRows, mergedAlts, true)
       return (
         <td key="merged" className={`fx-merged ${fl === 'ISRC' ? 'mono' : ''}`}>
           <FieldChoice key={`m-${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={fc} source={source} pick={(v) => choosePick(g, fl, v)} text={g.lnv.isrc_text} />
@@ -1104,16 +1130,18 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     // Original, the rows merged into its one row: what they bring – their title the Alternative work name
     const srcCell = (g: Group, fl: string) => (
       <td key={g.key} className={`fx-src ${mark(fl, shownOf(g.lnv, fl), g.lnv) ? 'fx-dm' : ''} ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>
-        {fl === 'Alternate title' ? (list(g.lnv.fields[fl]).length ? list(g.lnv.fields[fl]).join(' | ') : <span className="muted">—</span>) : <Listed r={g.lnv} fl={fl} source={source} />}
+        {ALT_FIELDS.has(fl) ? (list(g.lnv.fields[fl]).length ? list(g.lnv.fields[fl]).join(' | ') : <span className="muted">—</span>) : <Listed r={g.lnv} fl={fl} source={source} />}
         {fl === 'Title' && <small className="fx-alt-note">→ Alternative work name</small>}
       </td>
     )
-    const musoCell = (r: CaseRecord, key: string, fl: string) => (
+    // v2.5.9: a recording that gets a row of its own (Other version, or the song's new row in Original): its
+    // Alternate title and Alternate Film / album chosen right here
+    const musoCell = (r: CaseRecord, key: string, fl: string, x?: Solo) => (
       <td key={key} className={`fx-mc ${mark(fl, shownOf(r, fl), r) ? 'fx-dm' : ''} ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>
-        {fl === 'Alternate title' ? <span className="muted">—</span> : <Listed r={r} fl={fl} source={source} />}</td>
+        {ALT_FIELDS.has(fl) ? (x && hasNewRow(x) ? soloAltPick(x, fl) : <span className="muted">—</span>) : <Listed r={r} fl={fl} source={source} />}</td>
     )
     const cell = (c: Col, fl: string) => c.kind === 'merged' ? mergedCell(c.g, fl) : c.kind === 'lnv' ? (kind === 'todo' ? editCell(c.g, fl) : kind === 'exact' ? srcCell(c.g, fl) : lnvCell(c.g, fl))
-      : c.kind === 'muso' ? musoCell(c.r, c.key, fl) : <OutCell key={c.key} o={c.o} fl={fl} source={source} />
+      : c.kind === 'muso' ? musoCell(c.r, c.key, fl, c.solo) : <OutCell key={c.key} o={c.o} fl={fl} source={source} />
     const score = (lines: ScoreLine[], g?: Group) => <ScoreChip lines={lines} base={baseName(kind)}>{g ? checksOf(g) : null}</ScoreChip>
     // v2.5.6: Language, Type of Work, Work type – picked on each column (the Original's in its one row); a row merged into
     // the Original only shows its own
@@ -1187,7 +1215,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
             <tr key={fl}>
               <th className="fx-f">{labelOf(fl)}</th>
               {noMain ? null : based ? <td className={`fx-main fx-base ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>{baseCell(fl)}</td>
-                : <td className={`fx-main ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>{fl === 'Alternate title' ? <span className="muted">—</span> : <Listed r={main} fl={fl} source={source} />}
+                : <td className={`fx-main ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>{ALT_FIELDS.has(fl) ? <span className="muted">—</span> : <Listed r={main} fl={fl} source={source} />}
                 {fl === 'Title' && finalOf(mainLine) !== mainLine.muso && <small className="fx-other lnv">In the LNV: {finalOf(mainLine)}</small>}</td>}
               {cols.map((c) => cell(c, fl))}
             </tr>
@@ -1292,7 +1320,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
                   if (fl === 'Title') return (
                     <tr key={fl}><th>{fl}</th><td className={`fx-t ${mark(fl, [value(g.recs[0].fields.Title)], g.recs[0]) ? 'fx-dm' : ''}`}>{g.recs.length === 1 ? <MusoField r={g.recs[0]} f={fl}>{value(g.recs[0].fields.Title)}</MusoField> : variants(fl, g.recs).map((v, i) => <div key={i}>{v.join(', ')}</div>)}</td>
                       <td className={`fx-t ${mark(fl, [titleFinal(g)], g.lnv) ? 'fx-dm' : ''}`}>{titlePick(g.trs.map((r) => r.id), () => mapCard(g), [], g)}</td></tr>)
-                  if (fl === 'Alternate title' || fl === 'ISRC') return (   // written by themselves: the LNV's column says what it gets
+                  if (ALT_FIELDS.has(fl) || fl === 'ISRC') return (   // written by themselves: the LNV's column says what it gets
                     <tr key={fl}><th>{labelOf(fl)}</th>
                       <td className={fl === 'ISRC' ? 'mono' : ''}>{fl === 'ISRC' ? (g.recs.length === 1 ? <MusoField r={g.recs[0]} f={fl}><Values fl={fl} v={list(g.recs[0].fields[fl])} /></MusoField> : variants(fl, g.recs).map((v, i) => <div key={i}><Values fl={fl} v={v} /></div>)) : <span className="muted">—</span>}</td>
                       <td className={fl === 'ISRC' ? 'mono' : ''}><FieldChoice key={`${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={choicesOf(g, fl)} source={source} pick={(v) => choosePick(g, fl, v)} text={g.lnv.isrc_text} /></td></tr>)
@@ -1326,6 +1354,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
             <button type="button" className="pc-title" onClick={() => openRec(x.r)}>{value(x.r.fields.Title)}</button>
             <span className="muted">beside no LNV row</span>{soloState(x)}</div></header>
           <dl className="fam-main-fields">{MUSO_SHOWN.slice(1).map((fl) => <div key={fl}><dt>{labelOf(fl)}</dt><dd className={`${fl === 'ISRC' ? 'mono' : ''} ${mark(fl, shownOf(x.r, fl), x.r) ? 'fx-dm' : ''}`}><Listed r={x.r} fl={fl} source={source} /></dd></div>)}
+            {hasNewRow(x) && [...ALT_FIELDS].map((fl) => <div key={fl}><dt>{labelOf(fl)}</dt><dd>{soloAltPick(x, fl)}</dd></div>)}
             {SONG_TAGS.map((fl) => <div key={fl}><dt>{fl}</dt><dd className={`fx-tag ${tagDm(fl, soloTag(x, fl).v) ? 'fx-dm' : ''}`}>{soloTagPick(x, fl)}</dd></div>)}</dl>
           <div className="pc-solo-btns">{soloBtns(x)}{x.cls === 'version' && soloKindPick(x)}</div>
         </article>
@@ -1371,7 +1400,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     return { key: g.key, label, tone, note, kind: tone === 'keep' ? 'Original' : kindSaved(kindKeys(g)) ?? groupKind(g), cells: Object.fromEntries(PREVIEW_FIELDS.map((fl) => {
       if (isTag(fl)) return [fl, { v: list(groupTag(g, fl).v), node: groupTagPick(g, fl) }]
       if (fl === 'Title') return [fl, { v: [titleFinal(g)], edit: (v: string[]) => chooseRowTitle(g, linesOf(g.trs), 'custom', v.join(', '), one) }]
-      const fc = one ? choicesOf(merged!, fl, mergedRows, mergedAlt, true) : choicesOf(g, fl)
+      const fc = one ? choicesOf(merged!, fl, mergedRows, mergedAlts, true) : choicesOf(g, fl)
       // the Original's one row: the ISRCs of the rows and recordings merged into it join its ISRC cell (unless chosen)
       const v = one && fl === 'ISRC' && pickOf(pickKey(g.rows[0], fl)) == null && !g.lnv.isrc_text
         ? [...new Set([...fc.now, ...goneG.flatMap((x) => list(x.lnv.fields.ISRC)), ...solosIn('exact').flatMap((x) => list(x.r.fields.ISRC))])] : fc.now
@@ -1384,7 +1413,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       ? [fl, x ? { v: list(soloTag(x, fl).v), node: soloTagPick(x, fl) } : { v: [] }]
       : fl === 'Title'
       ? [fl, { v: [l ? finalOf(l) : value(r.fields.Title)], edit: l ? (v: string[]) => chooseTitle([l], 'custom', v.join(', ')) : undefined }]
-      : fl === 'Alternate title' ? [fl, { v: alt ? [alt] : [] }]
+      : ALT_FIELDS.has(fl) ? [fl, x && hasNewRow(x) ? { v: soloAlt(x, fl).now, edit: (v: string[]) => setAlt(x.r, fl, v), blank: true } : { v: fl === 'Alternate title' && alt ? [alt] : [] }]
         : [fl, { v: fl === 'Link' ? (r.link ? [r.link] : []) : shownOf(r, fl), edit: (v: string[]) => editing.save(r, fl, v) }])) }
   }
   const leadSolo = keepG ? undefined : solosIn('exact')[0]
@@ -1423,7 +1452,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       } else same.push('Title')
     }
     for (const fl of KEEP_FIELDS) {
-      const fc = choicesOf(merged, fl, mergedRows, mergedAlt, true)
+      const fc = choicesOf(merged, fl, mergedRows, mergedAlts, true)
       const raw = list(main.fields[fl])
       const mv = fl === 'Link' && !raw.length && main.link ? [main.link] : raw
       const lv = fc.lv
@@ -1921,7 +1950,7 @@ function LnvValue({ fl, r, now, typed, source, save, back }: {
     : <TypeIn fl={fl} initial={typing} now={now} blank done={(v) => { setTyping(null); if (v) save(v) }} />
   const raw = list(r.fields[fl])
   const shown = typed ? (!now.length ? <span className="muted">—</span> : fl === 'Link' ? <Links urls={now} /> : fl === 'Title' ? <b>{now.join(', ')}</b> : <Values fl={fl} v={now} />)
-    : fl === 'Alternate title' ? (raw.length ? <>{raw.join(' | ')}</> : <span className="muted">—</span>)
+    : ALT_FIELDS.has(fl) ? (raw.length ? <>{raw.join(' | ')}</> : <span className="muted">—</span>)
       : fl === 'Link' ? (raw.length ? <Links urls={raw} /> : <span className="muted">—</span>)
         : fl === 'Title' ? (raw.length ? <b>{raw.join(', ')}</b> : <span className="muted">—</span>) : <Listed r={r} fl={fl} source={source} />
   return (
@@ -1995,7 +2024,7 @@ type PreviewRow = { key: string; label: string; tone: 'keep' | 'version' | 'new'
   kind: string
   /** node (v2.5.6): the cell's own picker (Language, Type of Work, Work type) instead of typing */
   cells: Record<string, { v: string[]; edit?: (v: string[]) => void; blank?: boolean; node?: ReactNode }> }
-const PREVIEW_FIELDS = ['Title', 'Alternate title', 'Film / album', 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date', 'Link', ...SONG_TAGS]
+const PREVIEW_FIELDS = ['Title', 'Alternate title', 'Film / album', ALT_FILM, 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date', 'Link', ...SONG_TAGS]
 
 /** How a song looks in the downloaded LNV once checked: its Original row, a row for each other version, what is left
  *  out – each value changed in place (it is saved like any other choice) – and "Save to LNV", which marks the song
@@ -2072,7 +2101,7 @@ const Values = ({ fl, v }: { fl: string; v: string[] }) => v.length ? <>{typedTe
 
 /** A field of a match that was turned down: what each side has, only to read. */
 function OutCell({ o, fl, source }: { o: Out; fl: string; source: string }) {
-  const lv = list(o.lnv.fields[fl]), mv = fl === 'Alternate title' ? [] : list(o.recs[0]?.fields[fl])
+  const lv = list(o.lnv.fields[fl]), mv = ALT_FIELDS.has(fl) ? [] : list(o.recs[0]?.fields[fl])
   return (
     <td className={`fx-out ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>
       {fl === 'Link' ? (lv.length ? <Links urls={lv} /> : <span className="muted">—</span>) : <Values fl={fl} v={lv} />}
@@ -2227,7 +2256,7 @@ function TitlePick({ line, mode, final, isMain, mainTitle, source, choose, map, 
 /** A small chip: "Keeps LNV" · "Keeps Muso" · "Keeps IPI List" · "Keeps Customised". */
 function KeepChip({ keep, source }: { keep: Keep; source: string }) {
   return <span className={`keep-chip ${keep}`} title={`The LNV keeps ${keep === 'custom' ? 'the value typed by you' : keep === 'blank' ? 'nothing – blank'
-    : keep === 'ipi' ? 'the member’s name in the IPI / CAE list' : keep === 'all' ? 'every ISRC of the song' : keep === 'auto' ? 'the work name that is not kept' : `${keepText(keep, source)}'s value`}`}>
+    : keep === 'ipi' ? 'the member’s name in the IPI / CAE list' : keep === 'all' ? 'every ISRC of the song' : keep === 'auto' ? 'the name that is not kept' : `${keepText(keep, source)}'s value`}`}>
     <i aria-hidden />Keeps {keepText(keep, source)}</span>
 }
 
@@ -2264,7 +2293,7 @@ function FieldChoice({ fl, fc, source, pick, text }: { fl: string; fc: Choices; 
   const options: DropOption[] = [
     ...(all.length ? [{ value: 'all', label: <KeepOption keep="all" tag="All" text={fl === 'Link' ? 'Every link of the song – its rows’ and Muso’s, each once' : 'Every ISRC of the song, each once'} />,
       hint: fl === 'Link' ? `${all.length} links` : typedText(fl, all) }] : []),
-    ...(auto.length ? [{ value: 'auto', label: <KeepOption keep="auto" tag="Auto" text="The work name that is not kept" />, hint: auto.join('; ') }] : []),
+    ...(auto.length ? [{ value: 'auto', label: <KeepOption keep="auto" tag="Auto" text={fl === ALT_FILM ? 'The film / album name that is not kept' : 'The work name that is not kept'} />, hint: auto.join('; ') }] : []),
     ...(lv.length ? [{ value: 'lnv', label: <KeepOption keep="lnv" tag="LNV" text={def === 'lnv' ? "Keep the LNV's value" : "Keep the LNV's value as written"} />, hint: typedText(fl, lv) }] : []),
     ...opts.map((v, i) => ({ value: `m${i}`, label: <KeepOption keep="muso" tag={source}
       text={!lv.length && `m${i}` === def ? `Keep ${source}'s – fills the blank` : !lv.length && i === 0 && def.startsWith('i') ? `Keep ${source}'s – fills the blank as written` : `Keep ${source}'s value`} />, hint: typedText(fl, v) })),
@@ -2282,7 +2311,7 @@ function FieldChoice({ fl, fc, source, pick, text }: { fl: string; fc: Choices; 
   const ip = mode.startsWith('i') ? ipis[Number(mode.slice(1))] : null
   const note = fl === 'ISRC' && text ? `The LNV's cell holds “${text}” – left as it is unless you choose` : fl === 'ISRC' && mode === 'all' ? `${all.length} ISRC${all.length > 1 ? 's' : ''}, the LNV's and ${source}'s, each once`
     : fl === 'Link' && mode === 'all' ? `${all.length} links – the Original keeps every link: Spotify, YouTube, the others in Website1 / Website2`
-    : fl === 'Alternate title' ? (mode === 'auto' ? 'filled by itself: the work name that is not kept' : null) : fills ? `blank in the LNV – ${source}'s fills it` : null
+    : ALT_FIELDS.has(fl) ? (mode === 'auto' ? `filled by itself: the ${fl === ALT_FILM ? 'film / album' : 'work'} name that is not kept` : null) : fills ? `blank in the LNV – ${source}'s fills it` : null
   return (
     <div className={`fc ${mode === 'custom' ? 'typed' : ''}`}>
       <Dropdown className="fc-dd" tone={keep === 'blank' ? '' : keep === 'all' ? 'ipi' : keep === 'auto' ? 'ipi' : keep} value={mode} options={options} label={`What the LNV keeps for ${name}`} menuWidth={310}

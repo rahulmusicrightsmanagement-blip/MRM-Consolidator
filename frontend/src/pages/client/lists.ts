@@ -5,7 +5,7 @@ import { value } from './CaseParts'
 import { STATUS, gChecked, groupsIn, openOf, progressOf, variants } from './Families'
 import { CLASS_NAME } from './matchModel'
 import type { Family, Group, Pending, Solo } from './Families'
-import { autoAlternative, labelOf, typedText } from './editModel'
+import { ALT_FIELDS, ALT_FILM, autoAltFilm, autoAlternative, filmsOf, labelOf, typedText } from './editModel'
 import { fieldChoices } from './fieldModel'
 import { PICK_SHOWN, pickKey } from './reviewModel'
 import { remarkKey } from './remarkModel'
@@ -58,9 +58,11 @@ const MATCH_HEAD = (src: string) => ['Song name', 'Song status', 'Match', 'Statu
 export const CHECKED = 'Checked', LEFT = 'Left to check', NOT = 'Not a match'
 /** What the LNV keeps in a field: the choice waiting or saved, else the default. */
 function keptValue(d: Step1, p: Pending, fl: string, f: Family, g: Group): string {
-  const k = pickKey(g.rows[0], fl)
-  return typedText(fl, fieldChoices(fl, g, k in p.picks ? p.picks[k] ?? undefined : d.picks[k], d.source,
-    fl === 'Alternate title' ? autoAlternative(titleOf(d, p, f, g), g.lnv, g.trs) : undefined).now)
+  const taken = (field: string) => { const k = pickKey(g.rows[0], field); return k in p.picks ? p.picks[k] ?? undefined : d.picks[k] }
+  const film = () => fieldChoices('Film / album', g, taken('Film / album'), d.source).now[0] ?? ''
+  return typedText(fl, fieldChoices(fl, g, taken(fl), d.source,
+    fl === 'Alternate title' ? autoAlternative(titleOf(d, p, f, g), g.lnv, g.trs)
+      : fl === ALT_FILM ? autoAltFilm(film(), g.lnv, filmsOf(g.lnv, [...g.trs, ...g.recs.filter((r) => !g.trs.some((t) => t.id === r.id))])) : undefined).now)
 }
 const joined = (fl: string, vs: string[][]) => vs.map((v) => typedText(fl, v)).join(' / ')
 const songStatus = (x: Lists, f: Family) => STATUS[progressOf(x.p, f, x.d.completed).status]
@@ -68,15 +70,20 @@ const TO_CHECK = 'To check'
 function matchRow(x: Lists, f: Family, g: Group): (string | number)[] {
   return [f.title, songStatus(x, f), g.cls ? CLASS_NAME[g.cls] : TO_CHECK, gChecked(x.p, g) ? CHECKED : LEFT, g.rows.length === 1 ? g.rows[0] : g.rows.join(', '),
     value(f.main.fields.Title), joined('Title', variants('Title', g.recs)), value(g.lnv.fields.Title), titleOf(x.d, x.p, f, g),
-    ...PICK_SHOWN.flatMap((fl) => [fl === 'Alternate title' ? '' : joined(fl, variants(fl, g.recs)), typedText(fl, list(g.lnv.fields[fl])), keptValue(x.d, x.p, fl, f, g)]),
+    ...PICK_SHOWN.flatMap((fl) => [ALT_FIELDS.has(fl) ? '' : joined(fl, variants(fl, g.recs)), typedText(fl, list(g.lnv.fields[fl])), keptValue(x.d, x.p, fl, f, g)]),
     remarksOf(x.d, g.recs)]
+}
+/** v2.5.9: the Alternate title / Alternate Film / album chosen for a recording's new row ('' – none). */
+const newRowAlt = (x: Lists, r: CaseRecord, fl: string) => {
+  const k = `tag:m${r.id}:${fl}`
+  return (k in (x.p.tags ?? {}) ? x.p.tags![k] : x.d.tags?.[k]) ?? ''
 }
 /** A version beside no LNV row: it gets a row of its own (or, in Original, goes into the Original row). */
 function soloRow(x: Lists, f: Family, s: Solo): (string | number)[] {
   const r = s.r, t = titleModel(f, x.d, x.p), l = r.id != null ? t.lines.get(r.id) : undefined
   return [f.title, songStatus(x, f), s.cls ? CLASS_NAME[s.cls] : TO_CHECK, s.chosen ? CHECKED : LEFT, s.cls === 'exact' ? 'into the Original row' : s.cls === 'deleted' ? 'no row' : 'new row',
     value(f.main.fields.Title), value(r.fields.Title), '', l ? t.finalOf(l) : value(r.fields.Title),
-    ...PICK_SHOWN.flatMap((fl) => [fl === 'Alternate title' ? '' : typedText(fl, list(r.fields[fl])), '', fl === 'Alternate title' ? '' : typedText(fl, list(r.fields[fl]))]),
+    ...PICK_SHOWN.flatMap((fl) => [ALT_FIELDS.has(fl) ? '' : typedText(fl, list(r.fields[fl])), '', ALT_FIELDS.has(fl) ? newRowAlt(x, r, fl) : typedText(fl, list(r.fields[fl]))]),
     remarksOf(x.d, [r])]
 }
 /** A match turned down, as its song shows it. */

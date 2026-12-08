@@ -381,6 +381,19 @@ def default_class(isrcs, main_isrcs, version):
     return "exact" if set(isrcs or ()) & set(main_isrcs or ()) else "version" if version else None
 
 
+def _film(rec):
+    """A record's film / album name ('' – none)."""
+    v = ((rec or {}).get("fields") or {}).get("Film / album")
+    return clean_text(v[0] if isinstance(v, list) and v else v if isinstance(v, str) else "")
+
+
+def _films_of(hit):
+    """v2.5.9: the film / album names an LNV row in a section holds: its own, its Alternate Film / album, its
+    recordings'."""
+    f = hit["lnv"]["fields"]
+    return [_film(hit["lnv"]), *re.split(r"\s*[;|]\s*", clean_text(f.get("Alternate Film / album") or "")), *hit.get("films", [])]
+
+
 def export_plan(cases, decisions, fam):
     """Where step 2's sections put each song name's LNV rows in the downloaded LNV (v2.0.0). Only what the reviewer
     put in a section counts – nothing goes into Original by itself:
@@ -415,7 +428,7 @@ def export_plan(cases, decisions, fam):
         if k in mains:
             by_fam.setdefault(k, []).append(c)
     out = {"keep": {}, "rank": {}, "rows": {}, "solo": {}, "isrc_rank": {}, "checked": {}, "isrc_checked": {}, "isrc_family": {}, "solo_rows": [],
-           "delete": [], "gone": set()}
+           "delete": [], "gone": set(), "films": {}}
     for k, cs in by_fam.items():
         main = mains[k]
         hits = OrderedDict()   # row -> {"lnv", "titles", "version"}
@@ -432,17 +445,21 @@ def export_plan(cases, decisions, fam):
                     via = (recs[row].get("check") or {}).get("via")
                     rec = next((r for r in c["muso"] if via is not None and via in (r.get("sheet_rows") or [])), None)
                     hits[row] = {"lnv": recs[row], "titles": [orig["fields"].get("Title")] if orig else [], "version": False,
-                                 "links": [x for x in ((orig or {}).get("link"), (rec or {}).get("link")) if x]}
+                                 "links": [x for x in ((orig or {}).get("link"), (rec or {}).get("link")) if x],
+                                 # v2.5.9: the films / albums of the recordings on the row (the Alternate Film / album)
+                                 "films": [_film(x) for x in (orig, rec) if x]}
             for v in c.get("in_lnv") or []:
                 if v["answer"] != "none" and not v.get("taken") and v["row"] not in hits:
                     hits[v["row"]] = {"lnv": v["lnv"], "titles": [v["muso"]["fields"].get("Title")], "version": True,
-                                      "links": [v["muso"]["link"]] if v["muso"].get("link") else []}
+                                      "links": [v["muso"]["link"]] if v["muso"].get("link") else [], "films": [_film(v["muso"])]}
         cls = {row: classes.get(f"class:{row}") for row in hits}
         exact = sorted((r for r, x in cls.items() if x == "exact"), key=lambda r: first(f"class:{r}", r))
         for row, x in cls.items():
             if x == "deleted":
                 out["delete"].append(row)
                 continue
+            if x == "version":   # v2.5.9: its Alternate Film / album – the film / album names it does not keep
+                out["films"][row] = _films_of(hits[row])
             out["rows"][row] = k
             out["rank"][row] = {"exact": 0, "version": 1}.get(x, 2)
             if x:   # checked: put in its section by the reviewer
@@ -484,6 +501,8 @@ def export_plan(cases, decisions, fam):
                     out["isrc_checked"][i] = checked_as(x, kinds.get(f"class:m{r['id']}"))
                     out["isrc_family"][i] = k   # v2.3.0: whose new row it is (the Completed songs download)
         if lead and not exact:   # Original holds recordings only: the first is the row, the others its work names
+            # v2.5.9: and the films / albums of theirs it does not have its Alternate Film / album
+            lead["alt_movies"] = dataclean.other_films(_film(next((r for r in solos if r["id"] == lead["id"]), None)), *(_film(r) for r in merged))
             for r in merged:
                 t = clean_text(r["fields"].get("Title") or "")
                 if t and t not in lead["alt"]:
@@ -508,6 +527,8 @@ def export_plan(cases, decisions, fam):
         # v2.4.0: the Original keeps every link – its own rows' (read from the file) and its recordings'
         links = list(OrderedDict.fromkeys([u for row in [keep, *gone] for u in hits[row].get("links") or []] + [r["link"] for r in merged if r.get("link")]))
         out["keep"][keep] = {"drop": gone, "names": [x for x in names if clean_text(x)], "isrcs": isrcs, "family": k, "links": links}
+        # v2.5.9: the Original's Alternate Film / album – of its rows, the rows merged into it and their recordings
+        out["films"][keep] = [n for row in [keep, *gone] for n in _films_of(hits[row])] + [_film(r) for r in merged]
         if gone or merged:
             out["checked"][keep] = "Original – one row"
     return out
@@ -878,9 +899,10 @@ def build(dsp, analysis, decisions, clean, master):
         back = lambda r: _candidate(rec, known[r]) if r in known else rec(r)
         d = decisions.get(f"link:{song}") if song else None
         if d and d.get("choice") == "none" and c["answer"].get("choice") in ("add", "deleted", "not_ours"):
-            rows = [r for r in dict.fromkeys(int(x) for x in (d.get("data") or {}).get("rows") or []) if r in songs_by_row]
-            if rows:
-                c["was"] = [back(r) for r in rows[:12]]
+            # (its own name: "rows" is the DSP sheet's rows – the recordings read them after this, v2.5.10)
+            was_rows = [r for r in dict.fromkeys(int(x) for x in (d.get("data") or {}).get("rows") or []) if r in songs_by_row]
+            if was_rows:
+                c["was"] = [back(r) for r in was_rows[:12]]
         # the LNV rows the reviewer said a song is not: one more is added to them – and they stay on screen, answered,
         # while the song's other matches are checked
         d = decisions.get(f"off:{song}") if song else None

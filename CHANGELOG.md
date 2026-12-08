@@ -1,5 +1,14 @@
 # MRM changelog
 
+## 2.5.10 – 2026-12-08 (patch)
+- Review songs (step 2) no longer fails with error 500 for a client with a song sent to a new row from its LNV rows and a recording mapped to another song (Mithoon)
+
+## 2.5.9 – 2026-12-08 (patch)
+- Review songs: Alternative work name editable on new rows in Original / Other version; new Alternate Film / album row (auto-filled with the film/album not kept, editable) – downloads get an Alternate Movie Name column after Movie Name
+
+## 2.5.8 – 2026-12-05 (patch)
+- Main site stuck on an old version: open pages offer a Reload when the server runs a newer version, the page itself is never cached, the Docker start waits for a busy database instead of stopping, and scripts/deploy.sh says when a build failed or the server's copy is not on main
+
 ## 2.5.7 – 2026-12-05 (patch)
 - Release of 2.5.6 to the main site: Language, Type of Work and Work type rows in Review songs, their shared lists and the stage 1 LNV columns
 - Server stuck on an old version after git pull: every `docker compose up` now rebuilds the image; scripts/deploy.sh pulls, rebuilds and checks the version running (error + logs when it is not the one pulled); the logs' first line names the version

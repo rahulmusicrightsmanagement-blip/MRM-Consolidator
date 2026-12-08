@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronsUpDown, GitCompareArrows, IdCard, KeyRound, LayoutGrid, LogOut, Menu, Moon, Plus, Search, Settings, Sun, SunMoon, Users, X } from 'lucide-react'
+import { ChevronsUpDown, GitCompareArrows, IdCard, KeyRound, LayoutGrid, LogOut, Menu, Moon, Plus, RefreshCw, Search, Settings, Sun, SunMoon, Users, X } from 'lucide-react'
 import { CommandPalette } from './CommandPalette'
 import { Kbd, LockToggle, ResizeHandle } from './ui'
 import { WhatsNew } from './WhatsNew'
 import { useAuth } from '../lib/auth'
 import { SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../lib/peek'
+import { reloadFor, SERVER_VERSION_EVENT, serverVersion } from '../lib/release'
 import versionFile from '../../../VERSION?raw'
 
 const VERSION = versionFile.trim()
@@ -46,6 +47,13 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
   const [theme, setTheme] = useState<Theme>(readTheme)
   const [palette, setPalette] = useState(false)
   const [news, setNews] = useState(false)   // the version was clicked: what changed
+  // v2.5.8: the server was updated while this page was open – offer a reload (else it stays on the old version)
+  const [live, setLive] = useState(() => reloadFor(VERSION, serverVersion()))
+  useEffect(() => {
+    const on = (e: Event) => setLive(reloadFor(VERSION, (e as CustomEvent<string>).detail))
+    window.addEventListener(SERVER_VERSION_EVENT, on)
+    return () => window.removeEventListener(SERVER_VERSION_EVENT, on)
+  }, [])
   const [open, setOpen] = useState(false)   // the sidebar on small screens
   const [locked, setLocked] = useFlag('mrm-side-lock', false)
   const [sideW, setSideW] = useWidth(SIDE_W.key, SIDE_W.min, SIDE_W.max)
@@ -107,6 +115,12 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
       <div className="side-scrim" onClick={() => setOpen(false)} aria-hidden />
 
       <div className="main2">
+        {live && <div className="new-ver" role="status">
+          <RefreshCw size={15} aria-hidden />
+          <span className="grow">MRM-Consolidator <b>v{live}</b> is live – this page is still v{VERSION}. Reload to use the new version.</span>
+          <button type="button" className="btn sm primary" onClick={() => window.location.reload()}>Reload</button>
+          <button type="button" className="icon-btn" onClick={() => setLive(null)} aria-label="Later" title="Later"><X size={15} /></button>
+        </div>}
         <header className="topbar2">
           <button type="button" className="icon-btn side-open" onClick={() => setOpen(true)} aria-label="Open menu"><Menu size={18} /></button>
           <nav className="crumbs2" aria-label="Breadcrumb">

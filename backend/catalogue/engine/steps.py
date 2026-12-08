@@ -61,7 +61,7 @@ def lnv_record(song):
     sing, pub = _named(song.get("singers", []), 6), _named(song.get("publishers", []), 3)
     cae = {f: ids for f, (_, ids) in (("Lyricist", lyr), ("Composer", com), ("Singer", sing), ("Publisher", pub)) if any(ids)}
     return {"src": "LNV", "ref": f"Row {song['row']}", "row": song["row"], "link": lnv_link(song), "links": master.lnv_links(song), "fields": {
-        "Title": song["title"], "Film / album": song.get("movie", ""), "Lyricist": lyr[0],
+        "Title": song["title"], "Film / album": song.get("movie", ""), "Alternate Film / album": song.get("alt_movie", ""), "Lyricist": lyr[0],
         "Composer": com[0], "Singer": sing[0],
         "ISRC": song.get("isrcs", []), "ISWC": song.get("iswcs", []), "IPRS code": codes,
         "Year": song.get("release_year", ""), "Release date": song.get("release_date", ""),
