@@ -9,6 +9,12 @@ import { list } from './Block'
 export const MUSO_FIELDS = ['Title', 'Film / album', 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date', 'Link']
 const NAMES = new Set(['Lyricist', 'Composer', 'Singer', 'Publisher'])
 
+/** v2.5.9: the other film / album name of an LNV row – the LNV Final Format's "Alternate Movie Name". */
+export const ALT_FILM = 'Alternate Film / album'
+/** The fields filled by themselves with the names that are not kept (the work's, the film's): the DSP has none of its
+ *  own, the reviewer may change, type or blank them – on a new row too. */
+export const ALT_FIELDS: ReadonlySet<string> = new Set(['Alternate title', ALT_FILM])
+
 /** What a field is called on screen. */
 export const LABEL: Record<string, string> = { 'Alternate title': 'Alternative work name', Year: 'Release year' }
 export const labelOf = (f: string) => LABEL[f] ?? f
@@ -98,5 +104,30 @@ export function autoAlternative(final: string, lnv: CaseRecord, recs: CaseRecord
   const has = old.split(/[;|]/)
   const theirs = others.flatMap((r) => [list(r.fields.Title)[0] ?? '', ...list(r.fields['Alternate title']).join('|').split(/[;|]/)])
   const fresh = otherNames(final, list(lnv.fields.Title)[0] ?? '', ...theirs, ...recs.map((r) => list(r.fields.Title)[0] ?? '')).filter((x) => !has.some((y) => sameName(x, y.trim())))
+  return [old, ...fresh].filter(Boolean).join(' | ')
+}
+
+/** A film / album name as compared: what stands in brackets and after " - " aside – 'Ghulami (Original Motion Picture
+ *  Soundtrack)' is 'Ghulami'. The server's dataclean.film_core. */
+export const filmCore = (t: string) => t.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/\s+-\s+/)[0].trim() || t.trim()
+/** Two film / album names are the same film (filmCore), written alike (sameName). */
+export const sameFilm = (a: string, b: string) => sameName(filmCore(a), filmCore(b))
+/** v2.5.9: the film / album names that are not the one kept, each once ("A | B" counts as each of them). */
+export function otherFilms(final: string, ...names: string[]) {
+  const out: string[] = []
+  for (const x of names.flatMap((n) => n.split(/[;|]/)).map((y) => y.trim())) if (x && !sameFilm(x, final) && !out.some((y) => sameFilm(x, y))) out.push(x)
+  return out
+}
+/** v2.5.9: the film / album names an LNV row holds, in the server's order (review._films_of): its own, its Alternate
+ *  Film / album, its recordings'. */
+export const filmsOf = (lnv: CaseRecord, recs: CaseRecord[]) =>
+  [list(lnv.fields['Film / album'])[0] ?? '', ...list(lnv.fields[ALT_FILM]), ...recs.map((r) => list(r.fields['Film / album'])[0] ?? '')]
+/** v2.5.9: the Alternate Film / album an LNV row gets by itself: the names it has, then the film / album names (filmsOf –
+ *  of the Original's every row and recording) that are not the one it keeps – with a pipe between them. The server's
+ *  export._alternative_movies. */
+export function autoAltFilm(final: string, lnv: CaseRecord, names: string[]): string {
+  const old = list(lnv.fields[ALT_FILM]).join(' | ')
+  const has = old.split(/[;|]/).map((y) => y.trim()).filter(Boolean)
+  const fresh = otherFilms(final, ...names).filter((x) => !has.some((y) => sameFilm(x, y)))
   return [old, ...fresh].filter(Boolean).join(' | ')
 }

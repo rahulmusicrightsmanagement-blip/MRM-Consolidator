@@ -2,6 +2,15 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.10': [
+    'Review songs: no more “error 500” when a song went to a new row and a recording was mapped.',
+  ],
+  '2.5.9': [
+    'Review songs: rows with no LNV row (Other version, the song’s row) – Alternative work name editable.',
+    'New row under Film / album: Alternate Film / album – fills itself with the film / album not kept.',
+    'Change it, type your own or leave it blank – also in the song’s preview in the LNV.',
+    'Every LNV download has a new column, Alternate Movie Name, right after Movie Name.',
+  ],
   '2.5.8': [
     'A page left open during an update shows “vX is live – Reload”: one click to the latest version.',
     'After an update the next visit always loads the latest version (no old copy kept).',

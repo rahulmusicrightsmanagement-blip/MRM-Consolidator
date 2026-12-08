@@ -110,7 +110,7 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
     const r = el.getBoundingClientRect()
     setTip({ key, left: Math.max(8, Math.min(r.left - box.left, box.width - TIP_W - 8)), top: r.bottom - box.top + 6 })
   }
-  const wide = (c: string) => ['Work*', 'Alternate Work', 'Movie Name *', 'Orginal Title', 'Singer', 'Composer', 'Lyricist', 'Publisher', 'Remark'].includes(c)
+  const wide = (c: string) => ['Work*', 'Alternate Work', 'Movie Name *', 'Alternate Movie Name', 'Orginal Title', 'Singer', 'Composer', 'Lyricist', 'Publisher', 'Remark'].includes(c)
   return createPortal(
     <div className="modal-backdrop" onClick={close}>
       <div className="modal lp lpa" role="dialog" aria-modal="true" aria-label="The stage 1 LNV before downloading it" onClick={(e) => e.stopPropagation()}>

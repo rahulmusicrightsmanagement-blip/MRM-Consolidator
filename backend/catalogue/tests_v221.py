@@ -96,7 +96,9 @@ class FinalFormatTests(Base):
             head = [c.value for c in wb.worksheets[0][1]]
             self.assertEqual(head, LNV_FORMAT, q)
             self.assertEqual(wb.sheetnames[-2:], ["MRM details", "MRM changes"])
-        self.assertEqual((head.index("Orginal Title"), head.index("Track version")), (head.index("Movie Name *") + 1, head.index("Movie Name *") + 2))
+        # v2.5.9: the Alternate Movie Name right after Movie Name, then Orginal Title and Track version
+        m = head.index("Movie Name *")
+        self.assertEqual((head.index("Alternate Movie Name"), head.index("Orginal Title"), head.index("Track version")), (m + 1, m + 2, m + 3))
         # the people's slots keep their columns: the composer's CAE right after the composer
         self.assertEqual(head[head.index("Composer Name 1") + 1], "Artist CAE 26")
 

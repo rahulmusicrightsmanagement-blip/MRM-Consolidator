@@ -11,7 +11,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import review, typed
-from .dataclean import VERSION_RE, person_key, phonetic, release_date, same_name, same_people, title_key
+from .dataclean import VERSION_RE, other_films, person_key, phonetic, release_date, same_film, same_name, same_people, title_key
 from .iprs import SHARE_KEYS
 from .master import LINK_FIELDS, lnv_link, lnv_links, read_layout
 from .xlsx_patch import PatchSheet, compact
@@ -340,6 +340,8 @@ def lnv_update(master_path, fills, adds, repeats, source):
 
 PICK_FIELDS = {"Title": "title", "Film / album": "movie", "Year": "release_year", "ISRC": "isrc", "Label": "label",
                "Release date": "release_date", "Alternate title": "alt_title", "Link": "website",
+               # v2.5.9: the other film / album name – the LNV Final Format's "Alternate Movie Name"
+               "Alternate Film / album": "alt_movie",
                # v2.5.6: the song's language, Type of Work and Work type, picked in step 2 (the Original's, each other version's)
                "Language": "language", "Type of Work": "type_of_work", "Work type": "work_type"}
 # v2.5.6: the LNV columns of step 2's song details: a new row names its Original's unless one was picked for it ("tags")
@@ -349,6 +351,7 @@ PICK_SLOTS = {"Lyricist": "authors", "Composer": "composers", "Singer": "singers
 
 # columns of the LNV a few sheets do not have: added after the last one when there is something to write
 EXTRA_COLUMNS = {"release_date": "Date Of Release(DD-MM-YYYY)", "alt_title": "Alternate Work", "website": "Website1",
+                 "alt_movie": "Alternate Movie Name",
                  # v2.5.6: the LNV Final Format's names – a sheet without them gets them when a value is picked
                  "language": "Language *", "type_of_work": "Type of Work *", "work_type": "Work Type *"}
 
@@ -402,6 +405,30 @@ def _alternative_names(ws, layout, dsp):
         _put(ws, row, _column(ws, layout, "alt_title"), " | ".join(([old] if old else []) + new), FILLED_FILL)
         changes.append([row, clean_text(ws.cell(row, fields["title"] + 1).value), "Alternative work name",
                         f"{'; '.join(new)} – the work name of the source that was not kept"])
+    return changes
+
+
+def _alternative_movies(ws, layout, dsp):
+    """v2.5.9: the Alternate Film / album of each LNV row put in Original or Other version: the film / album names of
+    the row and its recordings (the Original: of the rows and recordings merged into it too) that are not the one the
+    row keeps – after the values chosen and filled are written – join the names the column has (yellow). Not where the
+    reviewer chose the value."""
+    kept = {(int(r), f) for r, f in dsp.get("kept", [])}
+    fields, changes = layout["fields"], []
+    if "movie" not in fields:
+        return changes
+    for row, names in sorted((dsp.get("films") or {}).items(), key=lambda t: int(t[0])):
+        row = int(row)
+        if (row, "Alternate Film / album") in kept:
+            continue
+        final = clean_text(ws.cell(row, fields["movie"] + 1).value)
+        old = clean_text(ws.cell(row, fields["alt_movie"] + 1).value) if "alt_movie" in fields else ""
+        new = [x for x in other_films(final, *names) if not any(same_film(x, y) for y in re.split(r"[;|]", old) if y.strip())]
+        if not new:
+            continue
+        _put(ws, row, _column(ws, layout, "alt_movie"), " | ".join(([old] if old else []) + new), FILLED_FILL)
+        changes.append([row, clean_text(ws.cell(row, fields["title"] + 1).value) if "title" in fields else "", "Alternate Film / album",
+                        f"{'; '.join(new)} – the film / album name that was not kept"])
     return changes
 
 
@@ -612,6 +639,8 @@ def _dsp_changes(ws, layout, dsp):
                 continue
             _put(ws, row, col, value, FILLED_FILL)
         changes.append([row, title_of(row), f"{field} filled", f"{value} – from {dsp['source']}"])
+    # v2.5.9: once the row's film / album is written (chosen or filled), the names not kept are its Alternate Film / album
+    changes += _alternative_movies(ws, layout, dsp)
     for r in dsp.get("repeats", []):
         if "title" in fields:
             ws.cell(r["row"], fields["title"] + 1).fill = REPEAT_FILL
@@ -636,6 +665,7 @@ def _write_dsp_song(ws, layout, row, song, sn, extra=None, dsp=None):
     values = {"sn": sn, "title": song["title"], "isrc": pipe_isrcs(song.get("isrcs") or []), "movie": song.get("album", ""),
               "release_year": year, "release_date": release_date(song.get("dates") or [], year),
               "duration": song.get("duration", ""), "label": song.get("label", ""), "alt_title": " | ".join(song.get("alt") or []),
+              "alt_movie": " | ".join(song.get("alt_movies") or []),
               "website": song.get("link", "") if is_link(song.get("link")) else "", **(extra or {})}
     for field, value in values.items():
         _put(ws, row, _column(ws, layout, field) if value else fields.get(field), value, ADDED_FILL)
@@ -1546,7 +1576,7 @@ def clean_workbook(client, dsp_name, result):
 # ---------------------------------------------------------------- v2.3.0: the stage 1 LNV to look at before downloading it
 
 # the columns the preview shows (the LNV Final Format's names) – the people's slots joined into one column each
-PREVIEW_COLUMNS = ("SN", "Work*", "ISRC", "Alternate Work", "Movie Name *", "Orginal Title", "Track version", "Label *",
+PREVIEW_COLUMNS = ("SN", "Work*", "ISRC", "Alternate Work", "Movie Name *", "Alternate Movie Name", "Orginal Title", "Track version", "Label *",
                    "Release Year(YYYY) *", "Date Of Release(DD-MM-YYYY)", "Language *",
                    # v2.5.6: step 2's Work type (Vocals · Instrumental) and Type of Work (Film Song …), in the format's order
                    "Work Type *", "Type of Work *")

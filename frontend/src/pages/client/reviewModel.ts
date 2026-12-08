@@ -13,7 +13,7 @@ export type Draft = { in: number[]; rows: number[]; choice: Choice; reject: stri
 
 /** Fields where the reviewer may take Muso's value over the LNV's, or type one of their own. A publisher picked or
  *  typed replaces the LNV's publisher names (a slot keeps its IPI only while it holds the same company). */
-export const PICKABLE = ['Title', 'Alternate title', 'Film / album', 'Year', 'Release date', 'ISRC', 'Lyricist', 'Composer', 'Singer', 'Publisher', 'Link',
+export const PICKABLE = ['Title', 'Alternate title', 'Film / album', 'Alternate Film / album', 'Year', 'Release date', 'ISRC', 'Lyricist', 'Composer', 'Singer', 'Publisher', 'Link',
   // v2.5.6: the song's details, picked from step 2's lists (an LNV row's own unless one is picked)
   'Language', 'Type of Work', 'Work type']
 export const pickKey = (row: number, f: string) => `pick:${row}:${f}`

@@ -27,7 +27,7 @@ from .engine import dataclean, export, ipi, review, songmerge, steps, typed
 from .engine.fill import fill_iprs_columns
 from .engine.verify import verify as verify_run
 from .engine.iprs import IPRSFormatError, parse_iprs
-from .engine.normalize import is_link, isrc_list, norm_date, norm_ipi, printable, show_date
+from .engine.normalize import clean_text, is_link, isrc_list, norm_date, norm_ipi, printable, show_date
 from .engine.pair import build_pair
 from .engine.master import MasterFormatError, parse_master
 from .engine.xlsx import read_rows
@@ -722,7 +722,7 @@ CLEAN_CHOICES = {"dup": {"duplicate", "different"}, "isrc": {"owner", "neither"}
                  # a song name marked completed after its preview in the LNV: "complete:<song name key>"
                  "complete": {"yes"},
                  # v2.5.6: the language, Type of Work, Work type of a recording beside no LNV row – its new row's:
-                 # "tag:m<recording id>:<field>"
+                 # "tag:m<recording id>:<field>" (v2.5.9: its Alternate title and Alternate Film / album too)
                  "tag": {"set"}}
 # the LNV fields a value can be chosen for
 PICK_FIELDS = set(export.PICK_FIELDS) | set(export.PICK_SLOTS)
@@ -759,7 +759,7 @@ def _checked(key, choice, data):
         raise BadDecision(f"{key!r} names no LNV row or recording")
     if kind == "tag":
         rid, _, field = rest.partition(":")
-        if not (rid[:1] == "m" and rid[1:].isdigit()) or field not in export.SONG_TAGS:
+        if not (rid[:1] == "m" and rid[1:].isdigit()) or (field not in export.SONG_TAGS and field not in NEW_ROW_ALTS):
             raise BadDecision(f"{key!r} names no recording or no detail of it")
     if kind == "complete" and len(rest) > 280:
         raise BadDecision(f"{key[:40]!r}… names no song")
@@ -814,7 +814,7 @@ def _checked(key, choice, data):
             data["value"] = dataclean.edit_value(rest.partition(":")[2], data["value"])
         except ValueError as e:
             raise BadDecision(str(e))
-    if (kind == "tag" or (kind == "pick" and rest.partition(":")[2] in export.SONG_TAGS)) and data.get("value"):
+    if kind in ("tag", "pick") and rest.rpartition(":")[2] in export.SONG_TAGS and data.get("value"):
         v = data["value"][0] if isinstance(data["value"], list) else data["value"]
         if len(str(v)) > 60:
             raise BadDecision(f"A {rest.rpartition(':')[2].lower()} is at most 60 letters")
@@ -1304,6 +1304,8 @@ def _dsp_part(decisions, master, dsp, clean):
         # Original held recordings only: this one is the row, the others' titles its work names, their ISRCs its own
         if x.get("alt"):
             row["alt"] = list(OrderedDict.fromkeys([*(row.get("alt") or []), *x["alt"]]))
+        if x.get("alt_movies"):   # v2.5.9: their films / albums it does not have
+            row["alt_movies"] = list(OrderedDict.fromkeys([*(row.get("alt_movies") or []), *x["alt_movies"]]))
         if x.get("isrcs"):
             row["isrcs"] = list(OrderedDict.fromkeys([*(row.get("isrcs") or []), *x["isrcs"]]))
     # v2.2.1: the main version with a row of its own: its ISRCs leave the linked rows that only got them from it
@@ -1320,11 +1322,15 @@ def _dsp_part(decisions, master, dsp, clean):
     part["picks"] += [t for t in titled if t["row"] not in own_titles]
     # the work name of the source that was not kept: the Alternative Work Name
     part["alternatives"] = dataclean.alternative_names(clean, titles, parsed["songs"])
+    # v2.5.9: the film / album names of each row in Original / Other version: the ones it does not keep are its
+    # Alternate Film / album
+    part["films"] = plan.get("films") or {}
     # why a song was mapped: the Remark column, on the row the song has or gets
     part["remarks"], part["versions"], part["adds"] = dataclean.place_remarks(
         clean, part["versions"], part["adds"], {k: v["name"] for k, v in remarks.of(decisions).items()})
     part["versions"], part["adds"] = dataclean.isrcs_once(part["versions"], part["adds"], part["isrcs"], clean.get("isrc_rows") or {})
     _song_tags(part, decisions, plan, by_row)
+    _new_row_alts(part, decisions)
     # Deleted in step 2: the LNV row leaves the file
     part["delete"] = sorted(set(plan["delete"]))
     # the Original's one row: its other rows go, their titles join its Alternative Work Name, their ISRCs its ISRC cell
@@ -1340,6 +1346,32 @@ def _dsp_part(decisions, master, dsp, clean):
         if m["drop"] or m["isrcs"]:
             part["isrcs"] = {**part["isrcs"], keep: list(OrderedDict.fromkeys([*(part["isrcs"].get(keep) or []), *m["isrcs"]]))}
     return part, arrange
+
+
+# v2.5.9: what a recording beside no LNV row gets on its new row besides its song details: its Alternate title and
+# Alternate Film / album, chosen in step 2 ("tag:m<recording id>:<field>") – the screen's NEW_ROW_ALTS
+NEW_ROW_ALTS = {"Alternate title": "alt", "Alternate Film / album": "alt_movies"}
+
+
+def _new_row_alts(part, decisions):
+    """v2.5.9: the Alternate title and Alternate Film / album typed (or left blank: "") for a recording beside no LNV
+    row, written on the new row it gets – over the ones it gets by itself (the Original's merged recordings)."""
+    own = {}   # recording id -> {"alt": [...], "alt_movies": [...]}
+    for k, v in review.tags_of(decisions).items():
+        rid, _, field = k[5:].partition(":")
+        if rid.isdigit() and field in NEW_ROW_ALTS:
+            own.setdefault(int(rid), {})[NEW_ROW_ALTS[field]] = [clean_text(v)] if clean_text(v) else []
+    if not own:
+        return
+    rows = [(v, v.get("sheet") or ()) for v in part["versions"].get("rows", [])]
+    for m in part["adds"]:   # a song added as new: the row of its original (or the song itself)
+        target = m.get("original") if "original" in m else m
+        if target:
+            rows.append((target, target.get("sheet") or ()))
+    for row, ids in rows:
+        mine = next((own[i] for i in ids if i in own), None)
+        if mine:
+            row.update(mine)
 
 
 def _song_tags(part, decisions, plan, by_row):
