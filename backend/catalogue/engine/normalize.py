@@ -195,6 +195,30 @@ def show_date(value):
     return f"{iso[8:]}-{iso[5:7]}-{iso[:4]}" if iso else clean_text(value)
 
 
+def _seconds(value):
+    """v2.5.11: a song's length in seconds from '4:21', '04:21', '00:04:21', '1:02:03' (None when it is no length). An
+    LNV that wrote minutes:seconds as hours ('04:06:00' – a 4 h song) is read as 4:06."""
+    text = clean_text(value)
+    if m := re.fullmatch(r"(\d{1,3}):([0-5]\d)", text):
+        return int(m[1]) * 60 + int(m[2])
+    if m := re.fullmatch(r"(\d{1,2}):([0-5]\d):([0-5]\d)(?:\.\d+)?", text):
+        h, mi, s = int(m[1]), int(m[2]), int(m[3])
+        return h * 60 + mi if h and not s else h * 3600 + mi * 60 + s
+    return None
+
+
+def duration_mmss(value):
+    """v2.5.11: a length as step 2 shows and takes it – minutes:seconds ('06:05'); '' when it is none."""
+    s = _seconds(value)
+    return f"{s // 60:02d}:{s % 60:02d}" if s is not None else ""
+
+
+def duration_hms(value):
+    """v2.5.11: a length as the LNV writes it (Duration(HH:MM:SS)): '6:05' -> '00:06:05'; '' when it is none."""
+    s = _seconds(value)
+    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}" if s is not None else ""
+
+
 def is_link(value):
     """A web link that is safe to open: http(s) with a host, no spaces or control characters (never javascript:)."""
     text = str(value or "")

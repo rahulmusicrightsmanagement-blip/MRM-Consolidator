@@ -1,5 +1,5 @@
 import type {
-  ChangeT, CleanChoice, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
+  ChangeT, CleanChoice, CompletedCount, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
 } from '../types'
 import { noteServerVersion } from './release'
 
@@ -147,6 +147,8 @@ export const api = {
     request<LnvPreviewT>(`${api.stage1Url(clientId, order, rows)}&preview=1`),
   /** Mark Muso vs LNV completed (its result is kept as the stage 2 LNV), or open it again. */
   completeStage1: (clientId: number, done: boolean) => request<ClientDetail>(`/api/clients/${clientId}/stage1/`, send({ done })),
+  /** v2.5.11: step 2's completed songs and their checked matches, for the client list */
+  progress: (clientId: number, completed: CompletedCount) => request<{ completed: CompletedCount }>(`/api/clients/${clientId}/progress/`, send({ completed })),
   stage2Url: (clientId: number) => `/api/clients/${clientId}/stage2/`,
   /** A corrected stage 2 LNV, in place of the one step 2 made. */
   uploadStage2: (clientId: number, file: File) => {

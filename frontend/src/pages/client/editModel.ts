@@ -6,7 +6,7 @@ import { list } from './Block'
  *  the DSP data. No React here: unit-tested in Node. */
 
 /** Fields of a DSP recording that can be corrected. */
-export const MUSO_FIELDS = ['Title', 'Film / album', 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date', 'Link']
+export const MUSO_FIELDS = ['Title', 'Film / album', 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date', 'Link', 'Duration']
 const NAMES = new Set(['Lyricist', 'Composer', 'Singer', 'Publisher'])
 
 /** v2.5.9: the other film / album name of an LNV row – the LNV Final Format's "Alternate Movie Name". */
@@ -54,6 +54,16 @@ export function dateOf(text: string): string {
   if (m) return day(+m[3], MONTHS.indexOf(m[1].toLowerCase()) + 1, +m[2])
   return ''
 }
+/** v2.5.11: a song's length as step 2 shows and takes it – minutes:seconds ('4:21' -> '04:21', '00:04:21' -> '04:21');
+ *  '' when it is none. An LNV that wrote minutes:seconds as hours ('04:06:00') reads as 04:06 – as the server does. */
+export function durationOf(text: string): string {
+  const t = text.trim()
+  let secs: number | null = null
+  let m = t.match(/^(\d{1,3}):([0-5]\d)$/)
+  if (m) secs = +m[1] * 60 + +m[2]
+  else if ((m = t.match(/^(\d{1,2}):([0-5]\d):([0-5]\d)(?:\.\d+)?$/))) secs = +m[1] && !+m[3] ? +m[1] * 60 + +m[2] : +m[1] * 3600 + +m[2] * 60 + +m[3]
+  return secs == null ? '' : `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`
+}
 export const isLink = (t: string) => t.length <= 2000 && /^https?:\/\/[^\s/?#\\<>"'`]+\.[^\s/?#\\<>"'`]+(?:[/?#][^\s<>"`]*)?$/i.test(t)
 
 /** A typed value as it is kept – names and ISRCs a list – or why it cannot be. */
@@ -68,6 +78,7 @@ export function typedValue(f: string, text: string): { v: string[]; error?: stri
   if (f === 'Release date') { const x = dateOf(t); return x ? { v: [x] } : { v: [], error: 'Type the date as DD-MM-YYYY, e.g. 08-05-2013' } }
   if (f === 'Year') return /^(18|19|20)\d{2}$/.test(t) ? { v: [t] } : { v: [], error: 'A year has 4 digits, e.g. 2013' }
   if (f === 'Link') return isLink(t) ? { v: [t] } : { v: [], error: 'A link starts with http:// or https://' }
+  if (f === 'Duration') { const x = durationOf(t); return x ? { v: [x] } : { v: [], error: 'Type the duration as mm:ss, e.g. 04:21' } }
   return { v: [t] }
 }
 /** A value as the box to type it shows it. */

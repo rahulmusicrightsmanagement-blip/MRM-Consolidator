@@ -2,6 +2,25 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.13': [
+    'Last match sent to a new row or mapped away: the song stays in Songs – All checked, to save.',
+    'Mapped to another song: checked there as Other version, marked “Mapped from …”.',
+    '“A row of its own” for a version: checked in Other version – it no longer comes back to check.',
+    'The song’s preview shows its new rows and what was mapped away; Save works for these songs.',
+    'Stage 1 preview and downloads now include rows sent to a new row and mapped versions.',
+  ],
+  '2.5.12': [
+    'Which songs: “Not started” and “Partly checked” – no dash in front any more.',
+  ],
+  '2.5.11': [
+    'Order → Left to check 1 / 2: only the songs with 1 or 2 matches left. Least / Most left to check.',
+    'Completed and Completed today show songs and versions: “5 songs · 20 versions”.',
+    'Clients list: each client shows its completed songs and the versions checked in them.',
+    'A filter picked while a checked song waits for its save preview now applies at once.',
+    'Review songs: Duration row after Language (mm:ss) – Muso’s, editable; the LNV row’s too.',
+    'Downloads: new rows from Muso get their Publisher (Muso’s, else the Original’s).',
+    'Sidebar: Stage 1 and Stage 2 fold open and shut – shut at first, with the count left.',
+  ],
   '2.5.10': [
     'Review songs: no more “error 500” when a song went to a new row and a recording was mapped.',
   ],

@@ -15,6 +15,13 @@ export const savedClass = (x: string | null | undefined): MatchClass | null => x
 /** The decision a section is saved under: an LNV row, or a recording beside no LNV row. */
 export const rowClassKey = (row: number) => `class:${row}`
 export const recClassKey = (id: number) => `class:m${id}`
+/** v2.5.13: a recording mapped onto another song is checked there as an Other version – in the section of its own LNV
+ *  row (a version the LNV has) and in its own (beside no LNV row: the song it joins decides which one it is). */
+export const mappedClassKeys = (r: Pick<CaseRecord, 'id' | 'lnv_row'>) => [...(r.lnv_row != null ? [rowClassKey(r.lnv_row)] : []), ...(r.id != null ? [recClassKey(r.id)] : [])]
+export function mapClassItems(recs: CaseRecord[], at = Date.now()): { key: string; choice: 'version'; data: { at: number; type: string } }[] {
+  return recs.flatMap((r, i) => mappedClassKeys(r).map((key) => ({ key, choice: 'version' as const,
+    data: { at: at + i, type: versionKindOf(list(r.fields.Title), r.version) } })))
+}
 
 /** v2.2: what kind of version a match in Other version is (review.VERSION_KINDS) – picked from its title, changed by the
  *  reviewer. It goes into "Checked as" in the downloaded LNV: "Other version · Lofi". */

@@ -19,7 +19,7 @@ from functools import lru_cache
 from rapidfuzz import fuzz
 
 from .master import lnv_link
-from .normalize import alternate_titles, clean_text, is_link, isrc_list, norm_date, pipe_isrcs, show_date
+from .normalize import alternate_titles, clean_text, duration_hms, duration_mmss, is_link, isrc_list, norm_date, pipe_isrcs, show_date
 from .xlsx import Book, TooBig
 
 # ---------------------------------------------------------------- song keys (from MRM-Extractor's Merge songs)
@@ -562,7 +562,9 @@ def _part(rows, idxs, kind):
             "isrcs": isrcs, "raw_isrcs": isrcs,   # raw: as the sheet has them (the reviewer may correct the others)
             "year": years[0] if years else "", "dates": sorted({d for i in idxs if (d := norm_date(rows[i]["date"]))}),
             "link": next((rows[i]["link"] for i in idxs if is_link(rows[i].get("link"))), ""),
-            "duration": p["duration"], "label": p["label"], "singers": p["singers"][:6], "lnv_row": None}
+            "duration": p["duration"], "label": p["label"], "singers": p["singers"][:6], "lnv_row": None,
+            # v2.5.11: the publishers its own rows credit – a new LNV row of it writes them
+            "publishers": list(OrderedDict.fromkeys(x for i in idxs for x in rows[i].get("publishers", [])))}
 
 
 def release_date(dates, year=""):
@@ -576,7 +578,9 @@ def release_date(dates, year=""):
 
 # A DSP recording's fields the reviewer can correct ("muso:<recording id>:<field>"), and where a row keeps them
 EDIT_FIELDS = {"Title": "title", "Film / album": "album", "Lyricist": "lyricists", "Composer": "composers", "Singer": "singers",
-               "Publisher": "publishers", "ISRC": "isrcs", "Year": "year", "Release date": "date", "Link": "link"}
+               "Publisher": "publishers", "ISRC": "isrcs", "Year": "year", "Release date": "date", "Link": "link",
+               # v2.5.11: the recording's length, minutes:seconds
+               "Duration": "duration"}
 EDIT_NAMES = {"Lyricist", "Composer", "Singer", "Publisher"}
 
 
@@ -600,6 +604,10 @@ def edit_value(field, value):
         raise ValueError("A year has 4 digits, e.g. 2013")
     if field == "Link" and text and not is_link(text):
         raise ValueError("A link starts with http:// or https://")
+    if field == "Duration" and text:
+        if not duration_mmss(text):
+            raise ValueError("A duration is mm:ss, e.g. 04:21")
+        return duration_mmss(text)
     return show_date(text) if field == "Release date" else text
 
 
@@ -631,7 +639,7 @@ def _apply_edits(songs, rows, edits):
         s.update(raw_title=s["title"], title=p["title"], base=clean_title(p["title"]) or p["title"], album=p["album"],
                  isrcs=list(OrderedDict.fromkeys(t for i in idxs for t in rows[i]["isrcs"])), lyricists=names("lyricists"),
                  composers=names("composers"), singers=p["singers"], year=years[0] if years else "", link=p["link"],
-                 publishers=list(OrderedDict.fromkeys(x for i in idxs for x in rows[i].get("publishers", []))))
+                 duration=p["duration"], publishers=list(OrderedDict.fromkeys(x for i in idxs for x in rows[i].get("publishers", []))))
         for part in [s["original"], *s["parts"]]:
             if not part or not edits.keys() & set(part["rows"]):
                 continue
@@ -1927,8 +1935,7 @@ def _names(lnv, songs, people, name_pairs=None):
 
 def _duration(v):
     """'4:21' -> '00:04:21' as the LNV writes durations."""
-    m = re.fullmatch(r"(\d+):(\d{2})", v or "")
-    return f"00:{int(m.group(1)):02d}:{m.group(2)}" if m else ""
+    return duration_hms(v)
 
 
 def _isrc_plan(lnv, songs, lnv_links):
