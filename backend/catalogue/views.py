@@ -369,7 +369,9 @@ def _journey(client):
     else:
         step = 4
     f = iprs.active_files()["iprs"] if iprs else None
-    return {"step": step, "label": JOURNEY[step - 1], "steps": JOURNEY, "files": files, "needs": needs,
+    # v2.5.11: the songs completed in step 2 and the matches (versions) checked in them, as the step page counted them
+    completed = ((dsp.summary or {}).get("flow") or {}).get("completed") if dsp else None
+    return {"step": step, "label": JOURNEY[step - 1], "steps": JOURNEY, "files": files, "needs": needs, "completed": completed,
             "source": dsp.source if dsp else "Muso", "stage1": _stage1_json(client), "lnv2": _master_json(lnv2),
             "iprs": {"run": iprs.id, "name": f.original_name, "uploaded_at": f.uploaded_at.isoformat(),
                      "works": (iprs.summary or {}).get("works")} if iprs else None}
@@ -676,6 +678,27 @@ def client_stage1(request, client_id):
         client.stage1_done_at, client.stage1_done_by = None, ""
     client.save(update_fields=["stage1_done_at", "stage1_done_by"])
     return client_detail(_as_get(request), client_id)
+
+
+@require_http_methods(["POST"])
+def client_progress(request, client_id):
+    """v2.5.11: {"completed": {"songs": n, "versions": n}} – step 2's completed songs and the matches (versions) checked
+    in them, as the step page counts them (its song names are worked out there): the client list shows them without
+    building the step."""
+    client = get_object_or_404(Client, pk=client_id)
+    dsp = _dsp(client)
+    if not dsp:
+        return JsonResponse({"error": "Upload the Muso export first"}, status=409)
+    got = _body(request).get("completed")
+    ok = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10_000_000
+    if not isinstance(got, dict) or not ok(got.get("songs")) or not ok(got.get("versions")):
+        return JsonResponse({"error": "completed must be {songs, versions}: two numbers"}, status=400)
+    completed = {"songs": got["songs"], "versions": got["versions"]}
+    flow = (dsp.summary or {}).get("flow") or {}
+    if flow.get("completed") != completed:
+        dsp.summary = {**(dsp.summary or {}), "flow": {**flow, "completed": completed}}
+        DspFile.objects.filter(pk=dsp.pk).update(summary=dsp.summary)
+    return JsonResponse({"completed": completed})
 
 
 @require_http_methods(["GET", "POST"])
@@ -1201,7 +1224,9 @@ def client_steps(request, client_id):
                 key__startswith="complete:", choice="yes").values_list("key", "updated_at")}
             # the names as the IPI / CAE list has them, for the review screens
             ipi.annotate_step(built["1"], index)
-        flow = {"needs": built["1"]["counts"]["needs"], "songs": built["1"]["counts"]["songs"]}
+        # (v2.5.11: with the completed songs and their matches the step page counted)
+        flow = {**((dsp.summary or {}).get("flow") or {}), "needs": built["1"]["counts"]["needs"], "songs": built["1"]["counts"]["songs"]}
+        built["1"]["completed_count"] = flow.get("completed")
         if (dsp.summary or {}).get("flow") != flow:   # the client list shows where the client is without computing
             dsp.summary = {**(dsp.summary or {}), "flow": flow}
             DspFile.objects.filter(pk=dsp.pk).update(summary=dsp.summary)
@@ -1242,7 +1267,8 @@ def _dsp_part(decisions, master, dsp, clean):
     blank = {tuple(k.split(":", 2)[1:]) for k, d in decisions.items()
              if k.startswith("pick:") and (d.get("choice") == "blank" or d.get("choice") == "lnv" and not (d.get("data") or {}).get("value"))}
     part = {
-        "fills": [f for f in clean["fills"] if choice(f) == "accept" and (str(f["row"]), review.FILL_FIELDS.get(f["field"], f["field"])) not in blank],
+        "fills": [f for f in clean["fills"] if choice(f) == "accept" and (str(f["row"]), review.FILL_FIELDS.get(f["field"], f["field"])) not in blank
+                  and (str(f["row"]), f["field"]) not in blank],   # v2.5.11: a Duration left blank (step 2's own name)
         "adds": [m for m in clean["missing"] if choice(m) == "add"],
         "repeats": [{"row": r["row"], "keep": d["data"]["keep"]} for c in clean["duplicates"] for d in [c.get("decision") or {}]
                     if d.get("choice") == "duplicate" and not d.get("auto") and (d.get("data") or {}).get("keep")
@@ -1273,6 +1299,9 @@ def _dsp_part(decisions, master, dsp, clean):
     arrange = {**arrange, "rows": {**plan["rows"], **(arrange.get("rows") or {})}, "rank": plan["rank"], "isrc_rank": plan["isrc_rank"],
                "keep": {r: m["family"] for r, m in plan["keep"].items()}, "checked": plan["checked"], "isrc_checked": plan["isrc_checked"],
                "isrc_family": plan["isrc_family"]}
+    # v2.5.13: a recording mapped onto another song sits under that song's name (its Orginal Title), whatever its title
+    mapped = {i for rid in songmerge.moves(decisions) if (found := dataclean.part_of(clean, rid, original=True)) for i in found[1].get("isrcs") or ()}
+    arrange["isrcs"] = {**{i: plan["isrc_family"][i] for i in mapped if i in plan["isrc_family"]}, **(arrange.get("isrcs") or {})}
     part["typed"] = _typed_part(step["typed"], parsed, arrange)
     part["versions"] = dataclean.lnv_versions(clean, parsed["songs"], songmerge.moves(decisions))
     # a recording put in Original gets no row of its own (the Original row has it), nor does a deleted one

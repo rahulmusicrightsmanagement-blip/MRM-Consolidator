@@ -11,11 +11,11 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import review, typed
-from .dataclean import VERSION_RE, other_films, person_key, phonetic, release_date, same_film, same_name, same_people, title_key
+from .dataclean import VERSION_RE, other_films, person_key, phonetic, publisher_key, release_date, same_film, same_name, same_people, title_key
 from .iprs import SHARE_KEYS
 from .master import LINK_FIELDS, lnv_link, lnv_links, read_layout
 from .xlsx_patch import PatchSheet, compact
-from .normalize import clean_text, is_link, isrc_list, isrc_rest, name_case, name_header, norm_ipi, norm_isrc, norm_title, pipe_isrcs, printable, same_party, show_date
+from .normalize import clean_text, duration_hms, is_link, isrc_list, isrc_rest, name_case, name_header, norm_ipi, norm_isrc, norm_title, pipe_isrcs, printable, same_party, show_date
 
 HEADER_FILL = PatternFill("solid", fgColor="1F4E46")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
@@ -343,7 +343,9 @@ PICK_FIELDS = {"Title": "title", "Film / album": "movie", "Year": "release_year"
                # v2.5.9: the other film / album name – the LNV Final Format's "Alternate Movie Name"
                "Alternate Film / album": "alt_movie",
                # v2.5.6: the song's language, Type of Work and Work type, picked in step 2 (the Original's, each other version's)
-               "Language": "language", "Type of Work": "type_of_work", "Work type": "work_type"}
+               "Language": "language", "Type of Work": "type_of_work", "Work type": "work_type",
+               # v2.5.11: the song's length – typed mm:ss in step 2, written HH:MM:SS
+               "Duration": "duration"}
 # v2.5.6: the LNV columns of step 2's song details: a new row names its Original's unless one was picked for it ("tags")
 SONG_TAGS = {"Language": "language", "Type of Work": "type_of_work", "Work type": "work_type"}
 PICK_SLOTS = {"Lyricist": "authors", "Composer": "composers", "Singer": "singers", "Publisher": "publishers"}
@@ -353,7 +355,8 @@ PICK_SLOTS = {"Lyricist": "authors", "Composer": "composers", "Singer": "singers
 EXTRA_COLUMNS = {"release_date": "Date Of Release(DD-MM-YYYY)", "alt_title": "Alternate Work", "website": "Website1",
                  "alt_movie": "Alternate Movie Name",
                  # v2.5.6: the LNV Final Format's names – a sheet without them gets them when a value is picked
-                 "language": "Language *", "type_of_work": "Type of Work *", "work_type": "Work Type *"}
+                 "language": "Language *", "type_of_work": "Type of Work *", "work_type": "Work Type *",
+                 "duration": "Duration(HH:MM:SS)"}
 
 
 def _last_column(ws):
@@ -604,6 +607,7 @@ def _picks(ws, layout, dsp):
             title = title_of(row)
             old = clean_text(ws.cell(row, col + 1).value)
             new = str(values[0])[:4] if field == "Year" else show_date(values[0]) if field == "Release date" \
+                else (duration_hms(values[0]) or str(values[0])) if field == "Duration" \
                 else (pipe_isrcs(isrc_list(values)) or " | ".join(str(v) for v in values)) if field == "ISRC" else values[0]
             cell = ws.cell(row, col + 1)
             cell.value, cell.fill = new, FILLED_FILL
@@ -664,7 +668,8 @@ def _write_dsp_song(ws, layout, row, song, sn, extra=None, dsp=None):
     year = (song.get("year") or "")[:4]
     values = {"sn": sn, "title": song["title"], "isrc": pipe_isrcs(song.get("isrcs") or []), "movie": song.get("album", ""),
               "release_year": year, "release_date": release_date(song.get("dates") or [], year),
-              "duration": song.get("duration", ""), "label": song.get("label", ""), "alt_title": " | ".join(song.get("alt") or []),
+              "duration": duration_hms(song.get("duration")) or song.get("duration", ""), "label": song.get("label", ""),
+              "alt_title": " | ".join(song.get("alt") or []),
               "alt_movie": " | ".join(song.get("alt_movies") or []),
               "website": song.get("link", "") if is_link(song.get("link")) else "", **(extra or {})}
     for field, value in values.items():
@@ -672,6 +677,37 @@ def _write_dsp_song(ws, layout, row, song, sn, extra=None, dsp=None):
     for group, key in (("authors", "lyricists"), ("composers", "composers"), ("singers", "singers")):
         names, ipis = _listed(dsp, song.get(key, []))
         _put_names(ws, layout, row, group, names, ADDED_FILL, ipis)
+    # v2.5.11: the publishers its recordings credit (a society or an administrator is no publisher) – they were left out
+    pubs = [p for p in song.get("publishers") or [] if publisher_key(p)]
+    if pubs:
+        names, ipis = _listed(dsp, pubs)
+        _put_names(ws, layout, row, "publishers", names, ADDED_FILL, ipis)
+        for slot in layout["slots"].get("publishers", [])[:len(names)]:
+            _put(ws, row, slot["role"], "E", ADDED_FILL)
+
+
+def _has_publisher(ws, layout, row):
+    return any(clean_text(ws.cell(row, sl["name"] + 1).value) for sl in layout["slots"].get("publishers", []))
+
+
+def _original_publishers(ws, layout, row, original, uploaded):
+    """v2.5.11: a new row of a version (or of a new recording of an LNV work) whose recording credits no publisher takes
+    its Original's: that LNV row's publisher slots – name, CAE, role, shares – as they are written by now. Returns the
+    names copied."""
+    src = (original or {}).get("row")
+    if not isinstance(src, int) or not 2 <= src <= uploaded or _has_publisher(ws, layout, row):
+        return []
+    names = []
+    for sl in layout["slots"].get("publishers", []):
+        name = clean_text(ws.cell(src, sl["name"] + 1).value)
+        if not name:
+            continue
+        names.append(name)
+        for k in SLOT_COLS:
+            v = ws.cell(src, sl[k] + 1).value
+            if v not in (None, ""):
+                _put(ws, row, sl[k], v, ADDED_FILL)
+    return names
 
 
 ORIGINAL_COLUMNS = {"original_work": "Original Work", "original_movie": "Original Movie / Album"}
@@ -999,6 +1035,8 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         changes.append([last, song["title"], "Added recording" if g else "Added song",
                         (f"A new recording of '{g['title']}' (row {g['row']}); " if g else "Not in the LNV; ") + f"from {dsp['source']}"
                         + (f" (ISRC {song['isrcs'][0]})" if song.get("isrcs") else "")])
+        if g and (pubs := _original_publishers(ws, layout, last, g, uploaded)):
+            changes.append([last, song["title"], "Publisher filled", f"{', '.join(pubs)} – its Original's (row {g['row']}); {dsp['source']} credits none"])
 
     fields = layout["fields"]
     for v in versions.get("named", []):
@@ -1007,6 +1045,9 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             _put(ws, v["row"], fields["original_work"], o["title"], FILLED_FILL)
             _put(ws, v["row"], fields["original_movie"], o["album"], FILLED_FILL)
             changes.append([v["row"], clean_text(ws.cell(v["row"], fields["title"] + 1).value), "Original named", _version_of(v)])
+    # v2.5.13: the recordings of the songs the reviewer sent to a new row – their versions' rows are checked too
+    mine = {x for song in (dsp or {}).get("adds", []) if (song.get("decision") or {}).get("choice") == "add" and not (song.get("decision") or {}).get("auto")
+            for q in [song, song.get("original") or {}, *(song.get("parts") or [])] for x in q.get("sheet") or ()}
     for v in versions.get("rows", []):
         o = v["original"]
         twin = next((w for w in added_works if _same_new_version(v, w)), None)
@@ -1017,6 +1058,9 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         last += 1
         sn += 1
         remark(last, v.get("remark"))
+        # v2.5.13: a version of a song the reviewer sent to a new row: checked with it
+        if set(v.get("sheet") or ()) & mine:
+            answered[last] = "New row"
         if o.get("add"):
             o = {**o, "row": added.get(o["add"])}
         track[last] = "Original" if v.get("lead") else review.version_kind([v["title"]], v.get("type"))
@@ -1031,6 +1075,8 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
                                                   "original_work": o["title"], "original_movie": o["album"]}, dsp=dsp)
         changes.append([last, v["title"], "Added version", f"{_version_of({**v, 'original': o})}; not in the LNV; from {dsp['source']}"
                         + (f" (ISRC {v['isrcs'][0]})" if v.get("isrcs") else "")])
+        if pubs := _original_publishers(ws, layout, last, o, uploaded):
+            changes.append([last, v["title"], "Publisher filled", f"{', '.join(pubs)} – its Original's (row {o['row']}); {dsp['source']} credits none"])
 
     header = [c.value for c in ws[1]]
     for t in (dsp or {}).get("typed", []):
@@ -1387,7 +1433,9 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
         for x in xs:
             ws.cell(x["row"], fmt["Orginal Title"] + 1).value = m["title"]
             done = done_of(x)
-            kind = review.track_version(done, x["title"]) if done and done != "Typed by you" else track.get(x["row"])
+            # (v2.5.13: a new row the reviewer asked for is the song, or – a version's row naming its original – that kind)
+            kind = track.get(x["row"]) if done == "Typed by you" or done == "New row" and track.get(x["row"]) \
+                else review.track_version(done, x["title"]) if done else track.get(x["row"])
             if kind:
                 ws.cell(x["row"], fmt["Track version"] + 1).value = kind
 
@@ -1578,6 +1626,7 @@ def clean_workbook(client, dsp_name, result):
 # the columns the preview shows (the LNV Final Format's names) – the people's slots joined into one column each
 PREVIEW_COLUMNS = ("SN", "Work*", "ISRC", "Alternate Work", "Movie Name *", "Alternate Movie Name", "Orginal Title", "Track version", "Label *",
                    "Release Year(YYYY) *", "Date Of Release(DD-MM-YYYY)", "Language *",
+                   "Duration(HH:MM:SS)",   # v2.5.11: step 2's Duration row
                    # v2.5.6: step 2's Work type (Vocals · Instrumental) and Type of Work (Film Song …), in the format's order
                    "Work Type *", "Type of Work *")
 PREVIEW_PEOPLE = (("Singer", "singers"), ("Composer", "composers"), ("Lyricist", "authors"), ("Publisher", "publishers"))

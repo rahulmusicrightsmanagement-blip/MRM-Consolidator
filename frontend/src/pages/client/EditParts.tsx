@@ -148,7 +148,7 @@ function NameHits({ anchor, typed, exact, similar, at, take }: {
 
 const PLACEHOLDER: Record<string, string> = {
   Lyricist: 'Names, comma between them', Composer: 'Names, comma between them', Singer: 'Names, comma between them', Publisher: 'Names, comma between them',
-  Year: 'e.g. 2015', 'Release date': 'DD-MM-YYYY', ISRC: 'ISRC1 | ISRC2', Link: 'https://…',
+  Year: 'e.g. 2015', 'Release date': 'DD-MM-YYYY', ISRC: 'ISRC1 | ISRC2', Link: 'https://…', Duration: 'mm:ss, e.g. 04:21',
 }
 
 /** A field's value typed: names split at their commas, several ISRCs at their pipes. done(null) when nothing changed. */

@@ -202,6 +202,9 @@ export default function Tracker() {
                   <div><span className={`stage-name p${at(c)}`}>{STAGES[at(c)]}</span>
                     <span className="stage-steps" aria-hidden>{[0, 1, 2, 3].map((i) => <i key={i} className={i <= at(c) ? 'on' : ''} />)}</span>
                     <span className="journey-note">{journeyNote(c.journey)}</span>
+                    {/* v2.5.11: the songs completed in Muso vs LNV and the versions checked in them */}
+                    {c.journey.completed && <span className="journey-done" title={`Muso vs LNV: ${c.journey.completed.songs.toLocaleString('en-IN')} song${c.journey.completed.songs === 1 ? '' : 's'} completed – ${c.journey.completed.versions.toLocaleString('en-IN')} version${c.journey.completed.versions === 1 ? '' : 's'} checked in them`}>
+                      <CheckCircle2 size={12} />Completed: <b>{c.journey.completed.songs.toLocaleString('en-IN')} song{c.journey.completed.songs === 1 ? '' : 's'}</b> · <b>{c.journey.completed.versions.toLocaleString('en-IN')} version{c.journey.completed.versions === 1 ? '' : 's'}</b></span>}
                     {c.last_song && <span className="journey-last" title={`Last updated song: ${c.last_song.title} – ${whenText(c.last_song.at, true)}${c.last_song.by ? ` by ${c.last_song.by}` : ''}`}><Clock size={12} />Last: <b>{c.last_song.title || 'a song'}</b> · {whenText(c.last_song.at)}</span>}</div>
                 </div>
               ) },

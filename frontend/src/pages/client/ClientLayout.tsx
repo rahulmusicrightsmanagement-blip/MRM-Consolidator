@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Check, ListChecks, Library, Trash2, Wrench } from 'lucide-react'
+import { Check, ChevronRight, ListChecks, Library, Trash2, Wrench } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { AppShell } from '../../components/AppShell'
 import { Button, ConfirmDialog, Empty, Mono } from '../../components/ui'
 import { api } from '../../lib/api'
 import { ClientProvider, fmtDate, today, useClient } from '../../lib/client'
 import { useToast } from '../../lib/toast'
+import { useFlag } from '../../lib/peek'
 import { STAGES, hue, initials, journeyNote } from '../Tracker'
 import type { ClientMetrics } from '../../types'
 
@@ -60,7 +61,8 @@ function ClientFrame() {
 }
 
 /** The open client in the sidebar: its two stages, each with its own steps (done, current, to come), and its other
- *  pages. Stage 1, Muso vs LNV: the files, then the check – marked completed. Stage 2, LNV vs IPRS: the stage 2 LNV
+ *  pages. v2.5.11: each stage folds open and shut with its name (shut at first, remembered in this browser) – shut, it
+ *  still shows how many need you, or a tick once all its steps are done. Stage 1, Muso vs LNV: the files, then the check – marked completed. Stage 2, LNV vs IPRS: the stage 2 LNV
  *  (extracted from stage 1, or uploaded), the check against the IPRS report, the final LNV. */
 function ClientNav({ base, name, journey }: { base: string; name: string; journey: ClientMetrics['journey'] }) {
   const { pathname } = useLocation()
@@ -73,14 +75,16 @@ function ClientNav({ base, name, journey }: { base: string; name: string; journe
   const lnv3 = !!(l2 || st1)   // the LNV stage 2 checks: extracted, uploaded – or, from before stages, the one uploaded
   const fmt = (x: number) => x.toLocaleString('en-IN')
   type Item = { key: string; n: number; title: string; note: string; to: string; on: boolean; done: boolean; now: boolean; count?: number | null }
-  const stages: { label: string; items: Item[] }[] = [
-    { label: 'Stage 1 · Muso vs LNV', items: [
+  const [open1, setOpen1] = useFlag('mrm-stage-1-open', false)
+  const [open2, setOpen2] = useFlag('mrm-stage-2-open', false)
+  const stages: { label: string; open: boolean; toggle: () => void; items: Item[] }[] = [
+    { label: 'Stage 1 · Muso vs LNV', open: open1, toggle: () => setOpen1(!open1), items: [
       { key: 'files', n: 1, title: 'Files', note: f.lnv && f.dsp ? 'LNV and Muso export in' : 'Add the LNV and the Muso export',
         to: `${base}?step=1`, on: shown === 1, done: f.lnv && f.dsp, now: journey.step === 1 },
       { key: 'muso', n: 2, title: 'Muso vs LNV', note: st1 ? `Completed ${fmtDate(st1.done_at)}` : n2 == null ? 'Not opened yet' : n2 ? `${fmt(n2)} need you` : 'Ready to mark completed',
         to: `${base}?step=2`, on: shown === 2, done: !!st1, now: journey.step === 2, count: !st1 && n2 ? n2 : null },
     ] },
-    { label: 'Stage 2 · LNV vs IPRS', items: [
+    { label: 'Stage 2 · LNV vs IPRS', open: open2, toggle: () => setOpen2(!open2), items: [
       { key: 'lnv2', n: 1, title: 'Stage 2 LNV', note: l2 ? (l2.origin === 'stage1' ? 'Extracted from stage 1' : `Uploaded ${fmtDate(l2.uploaded_at)}`)
         : st1 ? 'The LNV as uploaded' : 'After stage 1 – or upload one',
         to: `${base}?step=3&files=1`, on: shown === 3 && (filesShown || !f.iprs), done: lnv3, now: journey.step === 3 && !lnv3 },
@@ -94,10 +98,17 @@ function ClientNav({ base, name, journey }: { base: string; name: string; journe
     <div className="side-client">
       <div className="side-label">Client</div>
       <Link to={base} className="side-client-name" title={name}><span className="client-avatar" style={{ '--h': hue(name) } as CSSProperties}>{initials(name)}</span><b>{name}</b></Link>
-      {stages.map((st) => (
-        <div key={st.label} className="side-stage">
-          <div className="side-stage-label lbl">{st.label}</div>
-          <ol className="side-steps">
+      {stages.map((st) => {
+        const count = st.items.reduce((t, x) => t + (x.count ?? 0), 0)
+        const allDone = st.items.every((x) => x.done)
+        return (
+        <div key={st.label} className={`side-stage ${st.open ? 'open' : 'shut'}`}>
+          <button type="button" className="side-stage-label side-stage-toggle lbl" onClick={st.toggle} aria-expanded={st.open}
+            title={`${st.open ? 'Hide' : 'Show'} the steps of ${st.label}`}>
+            <ChevronRight size={13} className="side-stage-chev" aria-hidden /><span className="grow">{st.label}</span>
+            {!st.open && (count ? <span className="side-count">{fmt(count)}</span> : allDone ? <Check size={13} strokeWidth={3} className="side-stage-done" aria-label="Done" /> : null)}
+          </button>
+          {st.open && <ol className="side-steps">
             {st.items.map((x) => (
               <li key={x.key}>
                 <Link to={x.to} title={`${st.label} – ${x.title}: ${x.note}`} className={`${onFlow && x.on ? 'active' : ''} ${x.done ? 'done' : ''} ${x.now ? 'now' : ''}`}>
@@ -107,9 +118,10 @@ function ClientNav({ base, name, journey }: { base: string; name: string; journe
                 </Link>
               </li>
             ))}
-          </ol>
+          </ol>}
         </div>
-      ))}
+        )
+      })}
       <nav className="side-nav">
         <NavLink to={`${base}/tasks`} title="Follow-up tasks"><ListChecks size={16} /><span className="lbl">Follow-up tasks</span></NavLink>
         <NavLink to={`${base}/catalogue`} title="Catalogue"><Library size={16} /><span className="lbl">Catalogue</span></NavLink>

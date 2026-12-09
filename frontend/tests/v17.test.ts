@@ -223,12 +223,14 @@ test('10 a song sent to a new row, deleted or mapped away stays shown under its 
   assert.deepEqual(putBackItems(f[0].out[0], step([a, sent])).filter((x) => /^(link|missing):B$/.test(x.key)).map((x) => x.choice), [null, null])
   assert.deepEqual(familiesOf([a, { ...sent, answer: { ...sent.answer, choice: 'deleted' } }])[0].out.map((o) => o.why), ['deleted'])
   assert.deepEqual(familiesOf([a, { ...sent, answer: { ...sent.answer, by: 'app' as const } }])[0].out, [])   // the app's own proposal is no answer
-  // the name's last song gone: nothing is pending, the name leaves the list
-  assert.deepEqual(familiesOf([sent]), [])
+  // v2.5.13: the name's last song sent to a new row: the name stays, all checked – to preview and complete; deleted
+  // whole it leaves the list (it is under Deleted songs)
+  assert.deepEqual(familiesOf([sent]).map((x) => [x.id, x.cases.length, x.out.map((o) => o.why), progressOf(NO_PENDING, x).status]), [['f:alpha', 0, ['new'], 'done']])
+  assert.deepEqual(familiesOf([{ ...sent, answer: { ...sent.answer, choice: 'deleted' } }]), [])
   const moved: MovedOut[] = [{ id: 9, family: 'alpha', title: 'Alpha', to_title: 'Other', row: 7, muso: rec({ Title: 'Alpha' }, { id: 9 }), lnv: [lnv(3, { Title: 'Alpha' })] }]
   const m = familiesOf([a], [], moved)[0]
   assert.deepEqual(m.out.map((o) => [o.why, o.rows[0], o.text]), [['mapped', 3, 'Mapped to “Other” (LNV row 7)']])
-  assert.deepEqual(putBackItems(m.out[0], step([a])), [{ key: 'map:9', choice: null }])
+  assert.deepEqual(putBackItems(m.out[0], step([a])), [{ key: 'map:9', choice: null }, { key: 'class:m9', choice: null }])   // (v2.5.13: and its section there)
   assert.deepEqual(familiesOf([a], [], [{ ...moved[0], family: 'elsewhere' }])[0].out, [])
 })
 
@@ -239,7 +241,7 @@ test('10 a match that lost its row to another recording is still to check', () =
   assert.deepEqual([f.todo.map((g) => g.rows[0]), f.todo.map((g) => g.def), toCheck(NO_PENDING, f)], [[1, 8], [null, 'version'], 2])
   const none = familiesOf([song('Alpha', 'A', [lnv(1, { Title: 'Alpha' })], { in_lnv: [{ ...v, answer: 'none', taken: undefined }] })])[0]
   assert.deepEqual([none.todo.length, none.out.map((o) => [o.rows[0], o.version])], [1, [[8, 'version:X']]])
-  assert.deepEqual(putBackItems(none.out[0], step([])), [{ key: 'version:X', choice: null }])
+  assert.deepEqual(putBackItems(none.out[0], step([])), [{ key: 'version:X', choice: null }, { key: 'class:m50', choice: null }])   // (v2.5.13: checked in Other version with it)
 })
 
 test('10 a song deleted or sent out keeps the rows turned down one by one, and they come back with it', () => {

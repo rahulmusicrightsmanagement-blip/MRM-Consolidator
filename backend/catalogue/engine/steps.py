@@ -11,7 +11,7 @@ import re
 
 from . import master
 from .dataclean import work_check
-from .normalize import display_name, norm_title
+from .normalize import display_name, duration_mmss, norm_title
 
 WHY = {
     "CREDITS_DIFFER": "Writers or shares differ",
@@ -69,6 +69,8 @@ def lnv_record(song):
         "Alternate title": song.get("alt_title", ""), "Language": song.get("language", ""), "Link": lnv_link(song),
         # v2.5.6: step 2's Type of Work (Film Song …) and Work type (Vocals · Instrumental)
         "Type of Work": song.get("type_of_work", ""), "Work type": song.get("work_type", ""),
+        # v2.5.11: its length as step 2 shows it, minutes:seconds (the LNV writes HH:MM:SS)
+        "Duration": duration_mmss(song.get("duration")),
     }, **({"cae": cae} if cae else {})}
 
 

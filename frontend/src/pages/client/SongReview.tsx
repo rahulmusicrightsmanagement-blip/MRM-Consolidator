@@ -83,12 +83,18 @@ function effect(c: ReviewCase, d: Draft, source: string) {
  *  the reviewer sent to a new row (New row) and the songs they deleted (Deleted songs) – the last two map back. */
 type Section = 'songs' | 'new' | 'newrow' | 'deleted'
 const SECTION: Record<Section, string> = { songs: 'Songs', new: 'Not in the LNV', newrow: 'New row', deleted: 'Deleted songs' }
-type Sort = 'az' | 'za' | 'most' | 'exact' | 'version' | 'todo' | 'updated'
+/** v2.5.11: Left to check 1 / 2 list only the songs with exactly that many matches left to check; Least / Most left to
+ *  check order the songs by it (the ones with none left last) */
+type Sort = 'az' | 'za' | 'left1' | 'left2' | 'least' | 'todo' | 'updated'
 /** Which songs of a list: every one, those with a match left to check (not started, partly checked), those all
  *  checked (not saved to the LNV yet), those completed (saved to the LNV after their preview) – today only too (v2.5.4). */
 type Show = 'all' | 'todo' | 'new' | 'part' | 'done' | 'complete' | 'today'
-const SORTS: [Sort, string][] = [['az', 'A → Z'], ['za', 'Z → A'], ['most', 'Most matches first'], ['exact', 'Most in Original first'],
-  ['version', 'Most other versions first'], ['todo', 'Most left to check first'], ['updated', 'Last updated first']]
+const SORTS: [Sort, string][] = [['az', 'A → Z'], ['za', 'Z → A'], ['left1', 'Left to check 1'], ['left2', 'Left to check 2'],
+  ['least', 'Least left to check'], ['todo', 'Most left to check'], ['updated', 'Last updated first']]
+const SORT_HINT: Partial<Record<Sort, string>> = { left1: 'Only the songs with 1 match left to check', left2: 'Only the songs with 2 matches left to check',
+  least: 'Fewest matches left to check first – the songs with none left at the end', todo: 'Most matches left to check first' }
+/** Left to check 1 / 2: a filter – the number of matches left a song must have (0: none, an order). */
+const onlyLeft = (s: Sort) => s === 'left1' ? 1 : s === 'left2' ? 2 : 0
 /** One line of the list: a song name with every song it holds (f), one song or question (c), or the LNV-only songs. */
 type Item = { id: string; f?: Family; c?: ReviewCase; t?: TypedSong; lnvOnly?: boolean }
 
@@ -108,8 +114,11 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
   // two lists: the songs of the LNV match (by song name) and the songs not in the LNV
   const [section, setSection] = useState<Section>('songs')
   const [show, setShow] = useState<Show>('all')
-  const [sort, setSortState] = useState<Sort>(() => { try { return (localStorage.getItem('mrm-sort') as Sort) || 'az' } catch { return 'az' } })
-  const setSort = (s: Sort) => { setSortState(s); try { localStorage.setItem('mrm-sort', s) } catch { /* private mode */ } }
+  const [sort, setSortState] = useState<Sort>(() => {
+    try { const x = localStorage.getItem('mrm-sort') as Sort; return SORTS.some(([id]) => id === x) ? x : 'az' } catch { return 'az' }
+  })
+  // (v2.5.11: Left to check 1 / 2 hide songs – only the orders are remembered for the next visit)
+  const setSort = (s: Sort) => { setSortState(s); try { if (!onlyLeft(s)) localStorage.setItem('mrm-sort', s) } catch { /* private mode */ } }
   // the song the reviewer was on is still open when they come back
   const placeKey = `mrm-place-${clientId}`
   const [selectedId, setSelectedId] = useState<string | null>(() => { try { return localStorage.getItem(placeKey) } catch { return null } })
@@ -227,12 +236,13 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
     const at = (id: string) => d.updates?.songs[id] ?? ''
     const byTitle = (a: string, b: string) => sort === 'za' ? b.localeCompare(a) : a.localeCompare(b)
     if (section === 'songs') {
-      const score = (f: Family) => sort === 'most' ? f.groups.length + f.solos.length : sort === 'exact' ? openOf(pending, f).exact
-        : sort === 'version' ? openOf(pending, f).version : sort === 'todo' ? left(f) : 0
+      // v2.5.11: the fewest left first, the songs with none left at the end
+      const score = (f: Family) => sort === 'todo' ? left(f) : sort === 'least' ? (left(f) ? -left(f) : -Infinity) : 0
+      const only = onlyLeft(sort)
       const fs = families.filter((f) => (!s || norm(f.title).includes(s) || f.cases.some(hit)) && keep(f.id, statusOf(f).status, isTodays(f))
-        && (fact === 'all' || f.id === selectedId || !!factsBy.get(f.id)?.[fact]))
-        .sort((a, b) => sort === 'updated' ? at(b.id).localeCompare(at(a.id)) || byTitle(a.title, b.title) : score(b) - score(a) || byTitle(a.title, b.title))
-      const os = others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c))).sort((a, b) => byTitle(a.title, b.title))
+        && (fact === 'all' || f.id === selectedId || !!factsBy.get(f.id)?.[fact]) && (!only || f.id === selectedId || left(f) === only))
+        .sort((a, b) => sort === 'updated' ? at(b.id).localeCompare(at(a.id)) || byTitle(a.title, b.title) : (score(b) - score(a) || 0) || byTitle(a.title, b.title))
+      const os = only ? [] : others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c))).sort((a, b) => byTitle(a.title, b.title))
       return [...fs.map((f): Item => ({ id: f.id, f })), ...os.map((c): Item => ({ id: c.id, c }))]
     }
     if (section === 'newrow' || section === 'deleted') {   // answered, every one: nothing is left to check there
@@ -349,12 +359,25 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
     return q ? () => openCase(q) : null
   }
   // ---- how far the song names are: what is pending and what is done, at a glance
+  // (v2.5.11: with the matches – the versions – checked in the completed songs, and in those completed today)
   const states = families.reduce((t, f) => {
     const x = statusOf(f)
     t[x.status] += 1; t.matches += x.total; t.answered += x.done
-    if (x.status === 'complete' && isTodays(f)) t.today += 1
+    if (x.status === 'complete') t.completeV += x.done
+    if (x.status === 'complete' && isTodays(f)) { t.today += 1; t.todayV += x.done }
     return t
-  }, { todo: 0, part: 0, done: 0, complete: 0, today: 0, matches: 0, answered: 0 })
+  }, { todo: 0, part: 0, done: 0, complete: 0, today: 0, completeV: 0, todayV: 0, matches: 0, answered: 0 })
+  // v2.5.11: the completed songs and their versions, told to the server for the client list (when they change)
+  const told = useRef<string | null>(null)
+  useEffect(() => {
+    const now = { songs: states.complete, versions: states.completeV }
+    const key = JSON.stringify(now)
+    if (key === (told.current ?? JSON.stringify(d.completed_count ?? null))) return
+    told.current = key
+    api.progress(clientId, now).catch(() => { told.current = null })
+  }, [states.complete, states.completeV, clientId])   // eslint-disable-line react-hooks/exhaustive-deps
+  /** Songs with exactly k matches left to check: Left to check 1 / 2. */
+  const leftCount = (k: number) => families.filter((f) => left(f) === k).length
   const lists: Lists = { families, loose, newRows, deleted, isDone, d, p: pending }
   const [preparing, setPreparing] = useState<ListId | null>(null)
   const listFile = async (id: ListId) => {
@@ -434,10 +457,11 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             const Icon = k === 'done' || k === 'complete' ? CircleCheck : k === 'part' ? CircleDot : Circle
             const id: Show = k === 'todo' ? 'new' : k
             return (
-              <button key={k} type="button" className={`pg-item ${k} ${show === id ? 'on' : ''}`} aria-pressed={show === id} onClick={() => { setMore(false); leave(() => { setShow(show === id ? 'all' : id); setSelectedId(null) }) }}
+              <button key={k} type="button" className={`pg-item ${k} ${show === id ? 'on' : ''}`} aria-pressed={show === id} onClick={() => { setMore(false); setShow(show === id ? 'all' : id); leave(() => setSelectedId(null)) }}
                 title={k === 'todo' ? 'No match of these songs is answered yet' : k === 'part' ? 'Some matches of these songs are answered, others still to check'
                   : k === 'done' ? 'Every match checked – see the song in the LNV (Preview in LNV) and save it to complete it' : 'Saved to the LNV after their preview'}>
-                <Icon size={15} /><span>{STATUS[k]}</span><b>{n(states[k])}</b><small>{k === 'todo' ? 'not started' : k === 'part' ? 'in progress' : k === 'done' ? 'to save to the LNV' : 'saved to the LNV'}</small>
+                <Icon size={15} /><span>{STATUS[k]}</span><b>{n(states[k])}</b><small>{k === 'todo' ? 'not started' : k === 'part' ? 'in progress' : k === 'done' ? 'to save to the LNV'
+                  : `${n(states.completeV)} version${states.completeV === 1 ? '' : 's'} · saved to the LNV`}</small>
               </button>
             )
           })}
@@ -492,23 +516,26 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             </div>
             {help && <div className="rv-keys"><span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span><span><Kbd>Enter</Kbd> accept</span><span><Kbd>S</Kbd> same</span><span><Kbd>N</Kbd> add</span><span><Kbd>X</Kbd> not the client's</span><span><Kbd>M</Kbd> map to a song</span><span><Kbd>U</Kbd> undo</span><span><Kbd>/</Kbd> search</span><span><Kbd>W</Kbd> lock the list</span><span><Kbd>H</Kbd> the ⋯ menu</span></div>}
             <div className="rv-list-tools">
-              {(section === 'songs' || section === 'new') && <Dropdown className="rv-dd" label="Which songs" value={show} onChange={(v) => leave(() => { setShow(v); setSelectedId(null) })} options={[
+              {(section === 'songs' || section === 'new') && <Dropdown className="rv-dd" label="Which songs" value={show} onChange={(v) => { setShow(v); leave(() => setSelectedId(null)) }} options={[
                 { value: 'all', label: <ListOpt name="Show all" count={showCount('all')} />, hint: section === 'songs' ? 'Every song name' : 'Every song not in the LNV' },
                 { value: 'todo', label: <ListOpt name={section === 'songs' ? 'Left to check' : 'Needs an answer'} count={showCount('todo')} />, hint: section === 'songs' ? 'A match not answered yet – the song stays here until its last one is' : 'No answer saved yet' },
                 ...(section === 'songs' ? [
-                  { value: 'new' as const, label: <ListOpt name="– not started" count={showCount('new')} />, hint: 'No match of it is answered yet' },
-                  { value: 'part' as const, label: <ListOpt name="– partly checked" count={showCount('part')} />, hint: 'Some matches answered, others still to check' }] : []),
+                  { value: 'new' as const, label: <ListOpt name="Not started" count={showCount('new')} />, hint: 'No match of it is answered yet' },
+                  { value: 'part' as const, label: <ListOpt name="Partly checked" count={showCount('part')} />, hint: 'Some matches answered, others still to check' }] : []),
                 { value: 'done', label: <ListOpt name={section === 'songs' ? 'All checked' : 'Done'} count={showCount('done')} />, hint: section === 'songs' ? 'Every match answered – not saved to the LNV yet' : 'Answered' },
-                ...(section === 'songs' ? [{ value: 'complete' as const, label: <ListOpt name="Completed" count={showCount('complete')} />, hint: 'Saved to the LNV after the preview' },
-                  { value: 'today' as const, label: <ListOpt name="– completed today" count={showCount('today')} />, hint: 'Saved to the LNV today (this computer’s date)' }] : []),
+                // v2.5.11: the completed songs and the versions (matches) checked in them
+                ...(section === 'songs' ? [{ value: 'complete' as const, label: <DoneOpt name="Completed" songs={states.complete} versions={states.completeV} />, hint: 'Saved to the LNV after the preview' },
+                  { value: 'today' as const, label: <DoneOpt name="Completed today" songs={states.today} versions={states.todayV} />, hint: 'Saved to the LNV today (this computer’s date)' }] : []),
               ]} />}
-              {section === 'songs' && <Dropdown<FactFilter> className="rv-dd rv-fact" label="Match on" value={fact} onChange={(v) => leave(() => { setFact(v); setSelectedId(null) })}
+              {section === 'songs' && <Dropdown<FactFilter> className="rv-dd rv-fact" label="Match on" value={fact} onChange={(v) => { setFact(v); leave(() => setSelectedId(null)) }}
                 shown={<>{fact === 'all' ? 'Any match' : `${FACT_NAME[fact]} ${n(factCount(fact))}`}</>} options={[
                   { value: 'all', label: <ListOpt name="Any match" count={factCount('all')} />, hint: 'Every song name' },
                   ...(['isrc', 'singer', 'production'] as const).map((k) => ({ value: k, label: <ListOpt name={FACT_NAME[k]} count={factCount(k)} />,
                     hint: k === 'isrc' ? 'An LNV row has the ISRC of one of its recordings' : k === 'singer' ? 'An LNV row names one of its singers' : 'An LNV row has its label / production company' })),
                 ]} />}
-              <Dropdown className="rv-dd" label="Order" value={sortShown} onChange={setSort} options={sorts.map(([id, label]) => ({ value: id, label }))} />
+              <Dropdown className="rv-dd" label="Order" value={sortShown} onChange={(v) => { setSort(v); if (onlyLeft(v)) leave(() => setSelectedId(null)) }}
+                options={sorts.map(([id, label]) => ({ value: id, label: onlyLeft(id) ? <ListOpt name={label} count={leftCount(onlyLeft(id))} /> : label,
+                  ...(SORT_HINT[id] ? { hint: SORT_HINT[id] } : {}), ...(id === 'left1' ? { sep: true } : {}) }))} />
               {section === 'songs' && (show === 'done' || show === 'complete') && (
                 <button type="button" className="btn sm lpa-open" onClick={() => setPreviewAll(show === 'complete' ? 'completed' : 'checked')}
                   title={`Every row of the ${show === 'complete' ? 'completed' : 'checked'} songs as the stage 1 LNV has them – then pick songs or albums A–Z and download`}>
@@ -626,6 +653,11 @@ function LayoutRow({ name, keyName, locked, lock, width, own, min, max, set }: {
 
 /** A list's name in a dropdown, its count beside it. */
 const ListOpt = ({ name, count }: { name: string; count: number }) => <span className="ls-opt"><span>{name}</span><b>{n(count)}</b></span>
+/** v2.5.11: completed songs with the versions (matches) checked in them: "5 songs · 20 versions". */
+const DoneOpt = ({ name, songs, versions }: { name: string; songs: number; versions: number }) => (
+  <span className="ls-opt"><span>{name}</span><b title={`${n(songs)} song${songs === 1 ? '' : 's'} completed – ${n(versions)} version${versions === 1 ? '' : 's'} checked in them`}>
+    {n(songs)} song{songs === 1 ? '' : 's'} · {n(versions)} version{versions === 1 ? '' : 's'}</b></span>
+)
 
 /** The step's three moves in order – answer the doubts, confirm the app's answers, download – the current one marked. */
 function Steps({ steps }: { steps: { label: string; left: number; title: string; go: () => void }[] }) {

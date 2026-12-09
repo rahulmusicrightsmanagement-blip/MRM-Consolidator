@@ -23,7 +23,7 @@ import re
 from collections import OrderedDict
 
 from . import dataclean, songmerge, typed
-from .normalize import clean_text, isrc_list, norm_date, show_date
+from .normalize import clean_text, duration_mmss, isrc_list, norm_date, show_date
 from .steps import _names, _user, lnv_record
 
 KIND_HELP = {
@@ -51,7 +51,9 @@ def _recording(rows, recs, ids, rid, rtype, source, edits=None):
                 "Publisher": list(OrderedDict.fromkeys(x for i in idxs for x in rows[i].get("publishers", [])))[:4],
                 "ISRC": list(OrderedDict.fromkeys(t for i in idxs for t in rows[i]["isrcs"])),
                 "Year": dates[0][:4] if dates else "", "Release date": show_date(full[0]) if full else "",
-                "Label": p.get("label") or "", "Link": p["link"]}}
+                "Label": p.get("label") or "", "Link": p["link"],
+                # v2.5.11: its length, minutes:seconds (the Duration row of step 2)
+                "Duration": duration_mmss(p.get("duration"))}}
     fixed = (edits or {}).get(ids[rid]) or {}
     if fixed:
         out["edited"] = {}
@@ -419,16 +421,31 @@ def export_plan(cases, decisions, fam):
             seen.add(k)
             k = joins[k]
         return k
-    by_fam = OrderedDict()
+    by_fam, sent = OrderedDict(), []
     for c in cases:
-        if c["kind"] in ("names", "twice") or c["answer"].get("choice") in ("not_ours", "deleted") \
-                or (c["answer"].get("choice") == "add" and c["answer"].get("by") == "you"):
+        if c["kind"] in ("names", "twice") or c["answer"].get("choice") in ("not_ours", "deleted"):
+            continue
+        if c["answer"].get("choice") == "add" and c["answer"].get("by") == "you":
+            if c.get("family") and (c.get("was") or c.get("in_lnv")):
+                sent.append(c)
             continue
         k = root(c.get("family")) if c.get("family") else None
         if k in mains:
             by_fam.setdefault(k, []).append(c)
     out = {"keep": {}, "rank": {}, "rows": {}, "solo": {}, "isrc_rank": {}, "checked": {}, "isrc_checked": {}, "isrc_family": {}, "solo_rows": [],
            "delete": [], "gone": set(), "films": {}}
+    # v2.5.13: the new rows of the matches a song name turned down – a song sent to a new row, a version given a row of
+    # its own – are that name's (the Completed songs download): its name as the screen has it (a song of versions only
+    # whose own name has no other song: the shorter name it would have joined)
+    names = sorted(by_fam, key=len, reverse=True)
+    tagged = lambda c: all(r.get("version") and r["version"] not in PLAIN for r in c["muso"] if r.get("in"))
+    for c in sent:
+        k = root(c["family"])
+        if k not in by_fam and tagged(c):
+            k = next((x for x in names if 8 <= len(x) < len(k) and k.startswith(x)), k)
+        out["isrc_family"].update({i: k for r in c["muso"] if r.get("in") for i in r["fields"].get("ISRC") or []})
+    for k, cs in by_fam.items():
+        out["isrc_family"].update({i: k for c in cs for v in c.get("in_lnv") or [] if v["answer"] == "none" for i in v["muso"]["fields"].get("ISRC") or []})
     for k, cs in by_fam.items():
         main = mains[k]
         hits = OrderedDict()   # row -> {"lnv", "titles", "version"}

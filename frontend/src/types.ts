@@ -357,6 +357,8 @@ export interface ClientMetrics {
   /** Where the client is in the consolidate flow: 1 files · 2 Muso & LNV · 3 LNV vs IPRS · 4 final LNV */
   journey: { step: number; label: string; steps: string[]; files: { lnv: boolean; dsp: boolean; iprs: boolean; lnv2: boolean }
     needs: { '2': number | null; '3': number | null }; source: string
+    /** v2.5.11: step 2's completed songs and the matches (versions) checked in them – null until the step is opened */
+    completed?: CompletedCount | null
     stage1: Stage1Done | null; lnv2: MasterInfo | null
     iprs: { run: number; name: string; uploaded_at: string; works: number | null } | null }
   review: number
@@ -599,6 +601,9 @@ export type TitleMode = 'main' | 'muso' | 'lnv' | 'custom'
 export type MatchClass = 'exact' | 'version' | 'deleted'
 export interface MovedOut { id: number; family: string; title: string; to_title: string; row?: number | null; level?: 'exact' | 'possible'; muso: CaseRecord; lnv: CaseRecord[] }
 export interface LastUpdate { key: string; title: string; at: string; by: string; what: string }
+/** v2.5.11: songs completed in step 2 and the matches – the versions – checked in them. */
+export type CompletedCount = { songs: number; versions: number }
+
 export interface Step1 {
   source: string
   counts: {
@@ -642,6 +647,9 @@ export interface Step1 {
   completed?: string[]
   /** v2.5.4: when each was marked completed (song name key -> ISO time) */
   completed_at?: Record<string, string>
+  /** v2.5.11: the completed songs and the matches (versions) checked in them, as this page last told the server (the
+   *  client list shows them) */
+  completed_count?: CompletedCount | null
   cases: ReviewCase[]
   lnv_only: { row: number; title: string; film: string; year: string; writers: string[] }[]
   /** One answer that settles many songs: a name under two spellings, a DSP name that is no writer, one company under two names */

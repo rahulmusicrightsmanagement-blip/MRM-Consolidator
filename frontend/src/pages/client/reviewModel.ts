@@ -15,7 +15,9 @@ export type Draft = { in: number[]; rows: number[]; choice: Choice; reject: stri
  *  typed replaces the LNV's publisher names (a slot keeps its IPI only while it holds the same company). */
 export const PICKABLE = ['Title', 'Alternate title', 'Film / album', 'Alternate Film / album', 'Year', 'Release date', 'ISRC', 'Lyricist', 'Composer', 'Singer', 'Publisher', 'Link',
   // v2.5.6: the song's details, picked from step 2's lists (an LNV row's own unless one is picked)
-  'Language', 'Type of Work', 'Work type']
+  'Language', 'Type of Work', 'Work type',
+  // v2.5.11: the song's length (mm:ss; the LNV writes HH:MM:SS)
+  'Duration']
 export const pickKey = (row: number, f: string) => `pick:${row}:${f}`
 /** Fields offered in "which value goes into the LNV" – the title has a part of its own (the titles part). */
 export const PICK_SHOWN = PICKABLE.filter((f) => f !== 'Title' && !(SONG_TAGS as readonly string[]).includes(f))

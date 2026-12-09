@@ -1,5 +1,14 @@
 # MRM changelog
 
+## 2.5.13 – 2026-12-09 (patch)
+- Review songs: a match sent to a new row or mapped to another song stays answered and shows where it went; the song stays until completed; those rows are in the stage 1 preview and downloads
+
+## 2.5.12 – 2026-12-09 (patch)
+- Which songs: Not started and Partly checked without the dash in front
+
+## 2.5.11 – 2026-12-09 (patch)
+- Order filters Left to check 1 / 2, Least / Most left to check; Completed shows songs and versions (also on the clients list); filters apply at once; Duration row (mm:ss, editable) after Language; Publisher no longer blank on new rows in the LNV download; sidebar stages fold (shut by default)
+
 ## 2.5.10 – 2026-12-08 (patch)
 - Review songs (step 2) no longer fails with error 500 for a client with a song sent to a new row from its LNV rows and a recording mapped to another song (Mithoon)
 

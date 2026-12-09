@@ -9,6 +9,7 @@ import type { CaseRecord, ReviewCase, Step1, TitleMode } from '../../types'
 import { cellOf, inList, list, n, norm } from './Block'
 import { MusoField } from './EditParts'
 import { labelOf } from './editModel'
+import { mapClassItems } from './matchModel'
 
 /** The parts of one song's screen in step 2, top to bottom: ① the main version (the DSP's original), ② the LNV rows
  *  that may be it, ③ the song's other DSP versions, … ⑤ the titles that go into the LNV, and the popup that maps a
@@ -397,11 +398,14 @@ export function MapDialog({ c, rec, recs, targets, source, close, save, done, li
   const go = async (all: boolean) => {
     if (!picked) return
     setBusy(true)
-    const ids = (all ? recs : [rec]).map((r) => r.id!).filter((x) => x != null && x !== picked.to)
-    const ok = await save(ids.map((x) => {
+    const going = (all ? recs : [rec]).filter((r) => r.id != null && r.id !== picked.to)
+    const ids = going.map((r) => r.id!)
+    const ok = await save([...ids.map((x) => {
       const was = wasOf?.(x) ?? []   // where it stood: its old song shows it as answered until every match there is
       return { key: `map:${x}`, choice: 'join' as const, data: { to: picked.to, row: picked.row, title: picked.title, from: c.title, ...(was.length && family ? { was, family, level: levelOf?.(x) } : {}) } }
-    }))
+    }),
+    // v2.5.13: checked where it goes – an Other version of that song (its own row there), not one more match to check
+    ...mapClassItems(going)])
     setBusy(false)
     if (ok) { done(all, picked); close() }
   }
