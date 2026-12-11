@@ -15,7 +15,7 @@ import { Act, Block, Compare, Kbd, Legend, LnvCard, LnvRowDetails, MainCard, Map
   differs, targetsOf, useKeys, useStored, value } from './CaseParts'
 import type { Col, Spot, Target, TitleLine } from './CaseParts'
 import { logContext, songRef, withLog } from './changeLog'
-import { FamilyView, NO_PENDING, SaveBar, STATUS, StatusChip, TypedCard, atNow, checkedIn, classesNow, familyKey, familiesOf, familyFacts, holdsOf, inFamilies, openOf, pendingCount, pendingItems, progressOf, stripSaved, toCheck } from './Families'
+import { CaseLinks, FamilyView, NO_PENDING, NewRowAlts, linkCasesOf, SaveBar, STATUS, StatusChip, TypedCard, atNow, checkedIn, classesNow, familyKey, familiesOf, familyFacts, holdsOf, inFamilies, openOf, pendingCount, pendingItems, progressOf, stripSaved, toCheck } from './Families'
 import { FACT_NAME } from './matchModel'
 import type { FactFilter } from './matchModel'
 import type { Family, Holds, Pending, Status } from './Families'
@@ -189,6 +189,10 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
   const loose = useMemo(() => d.cases.filter((c) => c.kind !== 'names' && c.kind !== 'twice' && !inFamilies(c) && !isNewRow(c) && !isDeleted(c)), [d])
   const newRows = useMemo(() => d.cases.filter(isNewRow), [d])
   const deleted = useMemo(() => d.cases.filter(isDeleted), [d])
+  // v2.5.14: "Add a song" offers the songs sent to a new row and the deleted ones too
+  const gone = useMemo(() => [...newRows, ...deleted], [newRows, deleted])
+  // v2.5.15: the songs a match can be linked to besides the song names: Not in the LNV, New row
+  const linkCases = useMemo(() => linkCasesOf(loose, gone), [loose, gone])
   const others = useMemo(() => d.cases.filter((c) => c.kind === 'names' || c.kind === 'twice'), [d])
   // the songs the app matched exactly: what a recording can be mapped onto
   const targets = useMemo(() => targetsOf(d.cases, (c) => matchOf(c) === 'exact'), [d])
@@ -606,10 +610,10 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}>
               {families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>}</TypedCard></div></div>
           : sel?.f ? <FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
-            wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))}
+            wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} gone={gone} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))}
             leaveGuard={leaveGuard} skipped={skipped.current} />
           : sel?.c ? <CaseView key={`${sel.c.id}-${sel.c.done}-${JSON.stringify(sel.c.answer)}-${sel.c.merge?.status}-${sel.c.muso.length}`} c={sel.c} source={d.source} done={isDone(sel.c)} picks={d.picks} savedCount={saved.length} showSaved={showSaved}
-            titles={d.titles ?? {}} d={d} p={pending} families={families} targets={targets} mapped={(all, t) => { toast(`${all ? 'Every version' : 'The version'} now belongs to “${t.title}”${t.row != null ? ` (LNV row ${t.row})` : ''}`, 'good'); if (all && sel.c) next(sel.c) }}
+            titles={d.titles ?? {}} d={d} p={pending} families={families} linkCases={linkCases} targets={targets} mapped={(all, t) => { toast(`${all ? 'Every version' : 'The version'} now belongs to “${t.title}”${t.row != null ? ` (LNV row ${t.row})` : ''}`, 'good'); if (all && sel.c) next(sel.c) }}
             linked={(t) => toast(`“${sel.c!.title}” is now the same song as LNV row ${t.row} “${t.title}” – it is under Songs`, 'good')}
             toast={toast} showUndo={() => showUndo(songRef(sel.c!, familyOf.get(sel.c!.id)).key)}
             pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)} possible={matchOf(sel.c) === 'possible'} answer={(draft) => answer(sel.c!, draft)} last={last} undoLast={undoLast} save={save}
@@ -617,7 +621,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
             : <div className="sm-detail sm-detail-none muted">Nothing to show.</div>}
       </div>}
       {previewAll && <Stage1Preview clientId={clientId} before={() => commit()} rows={previewAll} close={() => setPreviewAll(null)} />}
-      {editing && families[0] && <AddSong f={families.find((f) => f.typed.some((t) => t.key === editing.key)) ?? families[0]} families={families} loose={loose} d={d} p={pending} edit={editing} commit={commit} act={act}
+      {editing && families[0] && <AddSong f={families.find((f) => f.typed.some((t) => t.key === editing.key)) ?? families[0]} families={families} loose={loose} gone={gone} d={d} p={pending} edit={editing} commit={commit} act={act}
         close={() => setEditing(null)} done={(t) => toast(t, 'good')} />}
       <ConfirmDialog open={asking} tone="primary" title={`Accept the app's answer on ${n(confirmable)} songs?`} confirmLabel="Accept all" onCancel={() => setAsking(false)}
         onConfirm={() => { confirmShown(); setAsking(false) }}>
@@ -785,13 +789,15 @@ function MergePlan({ lands, source, openVersion, openRow }: { lands: Land[]; sou
   )
 }
 
-function CaseView({ c, source, done, pos, total, prev, next, possible, answer, last, undoLast, wideBtn, save, picks, savedCount, showSaved, titles, d, p, families, targets, mapped, linked, toast, showUndo }: {
+function CaseView({ c, source, done, pos, total, prev, next, possible, answer, last, undoLast, wideBtn, save, picks, savedCount, showSaved, titles, d, p, families, linkCases, targets, mapped, linked, toast, showUndo }: {
   c: ReviewCase; source: string; done: boolean; pos: number; total: number; prev: () => void; next: () => void
   possible: boolean; answer: (d: Draft | null) => void; last: { c: ReviewCase; text: string } | null; undoLast: () => void; wideBtn: ReactNode
   save: (items: CleanDecisionIn[]) => Promise<boolean>; picks: Record<string, string | string[]>; savedCount: number; showSaved: () => void
   titles: Step1['titles']; targets: Target[]; mapped: (all: boolean, t: { title: string; row?: number }) => void
   /** the step and its song names: what "Map to existing ISRC / song" offers, and the remarks */
   d: Step1; p: Pending; families: Family[]; linked: (t: { row: number; title: string }) => void
+  /** v2.5.15: the songs Not in the LNV and sent to a new row – link targets besides the song names */
+  linkCases: { c: ReviewCase; where: string }[]
   toast: (text: string, tone?: 'good' | 'bad') => void
   showUndo: () => void
 }) {
@@ -993,6 +999,15 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
               ))}</div>
             </Block>
           )}
+          {/* v2.5.14: a song that goes into the LNV as a new row – its rows' Alternative work name and Alternate Film / album */}
+          {!gone && (sentNew || draft.choice === 'add' || !c.lnv.length) && c.muso.some((r) => isIn(r) && r.id != null) && (
+            <section className="rm-box nra-box" aria-label="Alternative names of its new rows">
+              <div className="rm-head"><h4>Alternative names</h4><p>The Alternative work name and Alternate Film / album its new row{c.muso.filter(isIn).length > 1 ? 's get' : ' gets'} in the LNV – type them, or leave them blank.</p></div>
+              <NewRowAlts recs={c.muso.filter((r) => isIn(r) && r.id != null)} d={d} source={source} save={save} />
+            </section>
+          )}
+          {/* v2.5.15: a song Not in the LNV (or sent to a new row) linked to other songs it is a version of too */}
+          {!gone && !twice && !names && <CaseLinks c={c} d={d} families={families} cases={linkCases} save={save} inLnv={c.answer.choice === 'add'} addRow={add} />}
           {/* why it is mapped: the remark, and the way to the song it belongs to */}
           <section className="rm-box" aria-label="Remark">
             <div className="rm-head"><h4>Remark</h4><p>Why this song is mapped to an exact or possible match. It goes into the Remark column of the LNV’s MRM details sheet, word for word.</p></div>

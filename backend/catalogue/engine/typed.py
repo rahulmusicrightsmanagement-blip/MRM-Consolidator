@@ -8,7 +8,9 @@ from .normalize import clean_text, is_link, isrc_list, isrc_rest, norm_ipi, pipe
 
 GROUPS = {"composers": ("Composer", "C"), "authors": ("Lyricist", "A"), "singers": ("Singer", "S"), "publishers": ("Publisher", "E")}
 # columns the form's own parts fill: the rest of the LNV's work columns are offered as they are
-OWN = {"SN", "WORK", "ISRC", "MOVIENAME", "WEBSITE1", "WEBSITE2", "YOUTUBE", "SPOTIFYID", "ORIGINALWORK", "ORIGINALMOVIEALBUM"}
+OWN = {"SN", "WORK", "ISRC", "MOVIENAME", "WEBSITE1", "WEBSITE2", "YOUTUBE", "SPOTIFYID", "ORIGINALWORK", "ORIGINALMOVIEALBUM",
+       # v2.5.14: the Alternative work name and Alternate Film / album have boxes of their own, beside the title and album
+       "ALTERNATEWORK", "ALTERNATEMOVIENAME", "ALTERNATEFILMALBUM"}
 MAX_LINKS = 20
 
 
@@ -36,7 +38,9 @@ def clean(data, header):
     wrong = {}
     f = form(header)
     text = lambda k, n=300: clean_text(data.get(k))[:n]
-    out = {"title": text("title"), "album": text("album")}
+    out = {"title": text("title"), "album": text("album"),
+           # v2.5.14: optional – its Alternative work name and Alternate Film / album ("A | B" for several)
+           "alt_title": text("alt_title", 500), "alt_movie": text("alt_movie", 500)}
     for k, label in (("title", "Title"), ("album", "Album")):
         if not out[k]:
             wrong[k] = f"{label} is required"
@@ -109,7 +113,9 @@ def record(data):
     """A typed song as a review record (the screens show it like a Muso recording)."""
     names = lambda g: [p["name"] for p in (data.get("people") or {}).get(g, [])]
     return {"src": "Typed", "ref": "Typed", "link": (data.get("links") or [""])[0], "fields": {
-        "Title": data.get("title", ""), "Film / album": data.get("album", ""), "Lyricist": names("authors"), "Composer": names("composers"),
+        "Title": data.get("title", ""), "Film / album": data.get("album", ""),
+        "Alternate title": data.get("alt_title") or (data.get("more") or {}).get("ALTERNATEWORK", ""), "Alternate Film / album": data.get("alt_movie", ""),
+        "Lyricist": names("authors"), "Composer": names("composers"),
         "Singer": names("singers"), "Publisher": names("publishers"), "ISRC": isrc_list(data.get("isrc")),
         "Year": (data.get("more") or {}).get("RELEASEYEARYYYY", "")}}
 

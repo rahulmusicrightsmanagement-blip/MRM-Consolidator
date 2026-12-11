@@ -639,6 +639,9 @@ export interface Step1 {
   /** v2.5.6: the Language, Type of Work, Work type picked for a recording beside no LNV row – "tag:m<recording id>:<field>"
    *  -> its new row's ("" left blank) */
   tags?: Record<string, string>
+  /** v2.5.14: the songs a match is also an other version of – linked by a reviewer: "<LNV row>" · "m<recording id>" ->
+   *  their song name keys and their titles (its Orginal Title names each, a "|" between) */
+  version_of?: Record<string, { songs: string[]; titles: string[] }>
   /** v2.5.6: the values reviewers added to the Language, Type of Work and Work type lists, for everyone */
   song_lists?: Record<string, string[]>
   /** v2.2.1: the kinds of version reviewers added (beside the app's own), one list for every user */
@@ -692,6 +695,8 @@ export interface IpiPayload {
 export interface TypedPerson { name: string; ipi: string; joshua?: string; perf?: number | string; mech?: number | string }
 export interface TypedData {
   title: string; album: string; isrc: string; links: string[]; to: string; to_title: string
+  /** v2.5.14: its Alternative work name and Alternate Film / album (optional, "A | B" for several) */
+  alt_title?: string; alt_movie?: string
   people: Record<'composers' | 'authors' | 'singers' | 'publishers', TypedPerson[]>; more: Record<string, string>
 }
 export interface TypedSong { key: string; data: TypedData; record: CaseRecord; family: string | null; to: string; to_title: string; rows: number[]; add: string | null }

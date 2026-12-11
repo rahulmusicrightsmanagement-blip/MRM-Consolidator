@@ -80,7 +80,8 @@ test('a song chosen from the sheet joins: its match is to check under the song i
   const a = song('Alpha', 'A', 'alpha', [row(1, 'Alpha', 'exact')]), b = song('Beta', 'B', 'beta', [row(2, 'Beta')]), c = song('Gamma', 'C', 'gamma', [])
   const d = step([a, b, c])
   const fs = familiesOf(d.cases), f = fs.find((x) => x.title === 'Alpha')!
-  const picks = picksFor(f, fs, [c], NO_PENDING)
+  // v2.5.14: the song's own match is offered too ("In this song")
+  const picks = picksFor(f, fs, [c], NO_PENDING).filter((x) => x.kind !== 'here')
   assert.deepEqual(picks.map((x) => [x.title, x.kind, x.rows]), [['Beta', 'possible', [2]], ['Gamma', 'new', []]])
   assert.equal(homeOf(f)!.id, 'A')
   const items = addItems(picks[0], f, d)
@@ -93,8 +94,8 @@ test('a song chosen from the sheet joins: its match is to check under the song i
   const g = familiesOf(after)[0]
   assert.equal(g.main.fields.Title, 'Alpha')   // an added song never becomes the main version
   assert.equal(g.groups.length, 2)
-  // a song of the name itself is never offered
-  assert.equal(picksFor(g, familiesOf(after), [], NO_PENDING).length, 0)
+  // a song of the name itself is never offered as another song's (v2.5.14: only as this song's own)
+  assert.ok(picksFor(g, familiesOf(after), [], NO_PENDING).every((x) => x.kind === 'here'))
 })
 
 test('a typed song is checked, and listed under New row', () => {

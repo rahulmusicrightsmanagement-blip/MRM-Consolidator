@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, Clock, Ellipsis, Eye, Info, Link2, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react'
-import { ConfirmDialog, Dropdown, Guide, InfoTip } from '../../components/ui'
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, Clock, Ellipsis, Eye, Info, Link2, Pencil, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
+import { ConfirmDialog, Drawer, Dropdown, Guide, InfoTip } from '../../components/ui'
 import type { DropOption } from '../../components/ui'
 import type { CleanDecisionIn } from '../../lib/api'
 import type { CaseRecord, MatchClass, MovedOut, RemarkChoice, ReviewCase, Step1, TitleMode, TypedSong } from '../../types'
@@ -11,7 +11,7 @@ import type { Facts } from './matchModel'
 import { list, n, norm } from './Block'
 import { Checks, Links, LnvRowDetails, MapDialog, Part, VersionDetails, differs, hasLink, useKeys, useStored, value } from './CaseParts'
 import type { Target } from './CaseParts'
-import { PICKABLE, PICK_SHOWN, draftOf, itemsOf, matchOf, pickItem, pickKey, shownOf } from './reviewModel'
+import { PICKABLE, PICK_SHOWN, draftOf, isNewRow, itemsOf, matchOf, pickItem, pickKey, shownOf } from './reviewModel'
 import { AddSong } from './AddSong'
 import { EditBox, EditLine, MusoContext, MusoField, TypeIn } from './EditParts'
 import type { MusoEditing } from './EditParts'
@@ -25,6 +25,8 @@ import { addKind, sameKind, useKinds } from './kinds'
 import type { Line } from './titles'
 import type { Choices, Keep } from './fieldModel'
 import { TagPick } from './TagPick'
+import { caseLinkKey, linkItems, linkKeyOfRec, linkKeysOfGroup, linkTargets, linkedInto, linkedOf, linkedTitles, linkedTo, originalGroupOf, originalTitle } from './linkModel'
+import type { Linked, LinkedIn, LinkTarget } from './linkModel'
 import { addSongValue, useSongLists } from './songLists'
 import { SONG_TAGS, TAG_WORD, tagKey, tagsDiffer } from '../../lib/songTags'
 import type { SongTag } from '../../lib/songTags'
@@ -572,7 +574,7 @@ type Col =
 /** The tables of the song screen: the matches to check (against the main version), Original, Other version. */
 type Kind = 'todo' | 'exact' | 'version'
 
-export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targets, commit, toast, families, loose, act, showUndo, updated, completed = false, leaveGuard, skipped }: {
+export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targets, commit, toast, families, loose, gone = [], act, showUndo, updated, completed = false, leaveGuard, skipped }: {
   f: Family; d: Step1; p: Pending; set: (fn: (p: Pending) => Pending) => void
   pos: number; total: number; prev: () => void; next: () => void; wideBtn: ReactNode
   targets: Target[]
@@ -581,6 +583,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   toast: (text: string, tone?: 'good' | 'bad') => void
   /** the other song names and the songs not in the LNV: what "Add a song" offers */
   families: Family[]; loose: ReviewCase[]
+  /** v2.5.14: the songs sent to a new row and the deleted ones – "Add a song" offers them too */
+  gone?: ReviewCase[]
   /** a save of another kind, then the step again */
   act: (work: () => Promise<unknown>) => Promise<boolean>
   showUndo: (song: string) => void
@@ -612,6 +616,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   // v2.2.1: put in Other version – first what kind of version it is (or its kind changed): the popup
   const [kindAsk, setKindAsk] = useState<{ g?: Group; x?: Solo; auto: string; now: string | null; change?: boolean } | null>(null)
   const kinds = useKinds(d.version_kinds)
+  // v2.5.14: "Also a version of…" – the match whose linked songs are being picked
+  const [linking, setLinking] = useState<{ keys: string[]; what: string; g?: Group; x?: Solo; own: string | null } | null>(null)
   // a Muso value corrected on a recording that stands beside an LNV row: the same change on that row too?
   const [syncing, setSyncing] = useState<{ r: CaseRecord; fl: string; v: string[]; gs: Group[] } | null>(null)
   const [previewing, setPreviewing] = useState(false)   // how the song looks in the LNV: the popup
@@ -851,6 +857,64 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const soloAlt = (x: Solo, fl: string) => newRowChoices(fl, soloAuto(x, fl), altOwn(x.r, fl), source)
   const soloAltPick = (x: Solo, fl: string) => (
     <FieldChoice key={`${x.key}-${fl}-${altOwn(x.r, fl) ?? '-'}`} fl={fl} fc={soloAlt(x, fl)} source={source} pick={(v) => setAlt(x.r, fl, v)} />)
+  /** v2.5.14: the Alternate title / Alternate Film / album of any recording that gets (or may get) a row of its own:
+   *  one beside no LNV row still to check, a song sent to a new row, a recording waiting for its song – typed or blank. */
+  const recAlt = (r: CaseRecord, fl: string) => newRowChoices(fl, '', altOwn(r, fl), source)
+  const recAltPick = (r: CaseRecord, fl: string) => (
+    <FieldChoice key={`m${r.id}-${fl}-${altOwn(r, fl) ?? '-'}`} fl={fl} fc={recAlt(r, fl)} source={source} pick={(v) => setAlt(r, fl, v)} />)
+  /** A recording put in Original after the first one: no row of its own – its title joins the Original's. */
+  const mergedNote = <small className="muted fx-alt-merged">Merged into the Original – edit the Original’s</small>
+
+  // ---- v2.5.14: a match that is also an other version of other songs (a medley, a mashup …): linked to each of them.
+  // It stays where it is here; it shows as an Other version in each song linked; its Orginal Title names them all
+  const vo = d.version_of ?? {}
+  const mainTitleNow = keepG ? titleFinal(keepG) : finalOf(mainLine)
+  // v2.5.15: the songs Not in the LNV and sent to a new row can be linked to as well (and linked from)
+  const linkCases = linkCasesOf(loose, gone)
+  const linkAll = linkTargets(families, linkCases)
+  const linkedNow = (keys: string[]) => linkedTitles(linkedOf(vo, keys), linkAll)
+  const linkCtl = (keys: string[], what: string, ref: { g?: Group; x?: Solo }, own: string | null) => {
+    const t = linkedNow(keys)
+    return (
+      <div className="vo">
+        {t.length > 0 && <span className="vo-on" title={`Its Orginal Title in the LNV: ${originalTitle(own, t)}`}><Link2 size={12} />Also a version of {t.map((x, i) => <b key={i}>{x}</b>)}</span>}
+        <button type="button" className="rv-text-btn vo-btn" disabled={busy} onClick={() => setLinking({ keys, what, ...ref, own })}
+          title="It is a version of other songs as well (a medley, a mashup …): link it to each – it shows as an Other version there, and its Orginal Title names them all with | between">
+          <Link2 size={13} />{t.length ? 'Linked songs…' : 'Also a version of…'}</button>
+      </div>
+    )
+  }
+  const groupLink = (g: Group) => linkCtl(linkKeysOfGroup(g), `${rowsLabel(g)} – “${titleFinal(g)}”`, { g }, g.key === originalGroupOf(f)?.key ? null : mainTitleNow)
+  const recLink = (r: CaseRecord, x?: Solo) => r.id == null ? null
+    : linkCtl([linkKeyOfRec(r)], `“${value(r.fields.Title)}”`, { x }, !originalGroupOf(f) && x && (x.key === solosIn('exact')[0]?.key || x.key === f.mainSolo?.key) ? null : mainTitleNow)
+  const saveLinks = async (l: NonNullable<typeof linking>, picked: LinkTarget[]) => {
+    setLinking(null)
+    const songs = picked.map((x) => ({ key: x.key, title: x.title }))
+    const text = songs.length ? `${l.what}: also a version of ${songs.map((x) => `“${x.title}”`).join(', ')}` : `${l.what}: no longer linked to other songs`
+    const log = { group: `versionof:${l.keys[0]}`, songs: [{ key: f.id, title: f.title }, ...picked.map((x) => ({ key: x.id ?? x.key, title: x.title }))].slice(0, 6), text }
+    // linked, it is an other version: one still to check goes to Other version (its kind from its title) – not the
+    // song's own Original (own: null), which stays where the reviewer puts it
+    if (songs.length && l.own != null && l.g && !l.g.cls) set((q) => kindOnMove(chooseClass(q, d, l.g!, 'version'), kindKeys(l.g!), groupKind(l.g!)))
+    if (songs.length && l.own != null && l.x && !l.x.cls) set((q) => kindOnMove(chooseSoloClass(q, d, l.x!, 'version'), [l.x!.key], soloKind(l.x!)))
+    setBusy(true)
+    const ok = await commit(linkItems(l.keys, songs).map((x) => ({ ...x, log })))
+    setBusy(false)
+    if (ok) toast(songs.length ? `${l.what} is also an other version of ${songs.map((x) => `“${x.title}”`).join(', ')} – its Orginal Title names each, with | between` : `${l.what} is no longer linked to other songs`, 'good')
+  }
+  /** The other songs' matches linked to this one: Other versions of it too. */
+  const linkedHere = linkedInto(f, families, vo, linkCases)
+  const unlink = async (x: LinkedIn) => {
+    const l = linkedOf(vo, x.keys)
+    if (!l) return
+    const rest = l.songs.map((k, i) => ({ key: k, title: l.titles[i] ?? '' })).filter((y) => y.key !== familyKey(f))
+    setBusy(true)
+    const ok = await commit(linkItems(x.keys, rest).map((it) => ({ ...it, log: { group: `versionof:${x.keys[0]}`, songs: [{ key: f.id, title: f.title }, { key: x.from.id, title: x.from.title }],
+      text: `“${x.title}” (“${x.from.title}”) is no longer a version of “${f.title}”` } })))
+    setBusy(false)
+    if (ok) toast(`“${x.title}” is no longer linked to “${f.title}”`, 'good')
+  }
+  /** A linked match's Orginal Title: its own song's Original (unless it is that Original) and each song it is linked to. */
+  const linkedOrig = (x: LinkedIn) => originalTitle(x.own ? null : x.from.title, linkedNow(x.keys))
 
   // ---- the sections: a match put in Original, Other version or Deleted – checked; moved again (after a yes)
   const exactRows = (gs: Group[]) => gs.flatMap((g) => g.rows).sort((a, b) => a - b)
@@ -1058,6 +1122,9 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   }
   /** The base's value in the first column: the Original row as the LNV gets it. */
   const baseCell = (fl: string) => {
+    // v2.5.14: the Original's Alternative work name and Alternate Film / album – changed right here too
+    if (ALT_FIELDS.has(fl) && keepG && merged) return (
+      <FieldChoice key={`base-${fl}-${JSON.stringify(pickOf(pickKey(keepG.rows[0], fl)) ?? null)}`} fl={fl} fc={choicesOf(merged, fl, mergedRows, mergedAlts, true)} source={source} pick={(v) => choosePick(keepG, fl, v)} />)
     const v = baseRow!.cells[fl]?.v ?? []
     return !v.length ? <span className="muted">—</span> : fl === 'Title' ? <b>{v.join(', ')}</b> : ALT_FIELDS.has(fl) ? <>{v.join(' | ')}</>
       : fl === 'Link' ? <Links urls={v} /> : <Values fl={fl} v={v} />
@@ -1069,6 +1136,20 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   // ---- v2.2.1: where the main version goes – its LNV row's section (it stands on one), else its own (beside no LNV
   // row: a new row in Original, a row of its own in Other version, or none)
   const mainG = f.groups.find((g) => g.cls === 'exact' && g.recs.some((r) => r.id === main.id)) ?? f.groups.find((g) => g.recs.some((r) => r.id === main.id))
+  /** v2.5.14: the main version's Alternative work name and Alternate Film / album in the first column – its LNV row's
+   *  (changed on that row, as in its own column), else the new row it gets (or would get) */
+  const mainAlt = (fl: string) => {
+    if (mainG) {
+      if (mainG.cls === 'exact') return mainG.key === keepG?.key && merged
+        ? <FieldChoice key={`main-${fl}-${JSON.stringify(pickOf(pickKey(mainG.rows[0], fl)) ?? null)}`} fl={fl} fc={choicesOf(merged, fl, mergedRows, mergedAlts, true)} source={source} pick={(v) => choosePick(mainG, fl, v)} />
+        : <><span className="muted">—</span>{mergedNote}</>
+      if (mainG.cls === 'version') return <FieldChoice key={`main-${fl}-${JSON.stringify(pickOf(pickKey(mainG.rows[0], fl)) ?? null)}`} fl={fl} fc={choicesOf(mainG, fl)} source={source} pick={(v) => choosePick(mainG, fl, v)} />
+      if (mainG.cls === 'deleted') return <span className="muted">—</span>
+      return lnvEdit(mainG, fl)
+    }
+    if (f.mainSolo) return f.mainSolo.cls === 'exact' && !hasNewRow(f.mainSolo) ? <><span className="muted">—</span>{mergedNote}</> : soloAltPick(f.mainSolo, fl)
+    return main.id != null ? recAltPick(main, fl) : <span className="muted">—</span>
+  }
   const mainWhere = (inTable = false) => {
     if (mainG) return inTable ? <small className="muted">Goes with {rowsLabel(mainG)} →</small> : (
       <div className="mw"><span className="mw-l">On {rowsLabel(mainG)} · <b>{where(mainG.cls)}</b></span>{groupBtns(mainG)}{mainG.cls === 'version' && groupKindPick(mainG)}</div>)
@@ -1165,7 +1246,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     // Original, the rows merged into its one row: what they bring – their title the Alternative work name
     const srcCell = (g: Group, fl: string) => (
       <td key={g.key} className={`fx-src ${mark(fl, shownOf(g.lnv, fl), g.lnv) ? 'fx-dm' : ''} ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>
-        {ALT_FIELDS.has(fl) ? (list(g.lnv.fields[fl]).length ? list(g.lnv.fields[fl]).join(' | ') : <span className="muted">—</span>) : <Listed r={g.lnv} fl={fl} source={source} />}
+        {ALT_FIELDS.has(fl) ? <>{list(g.lnv.fields[fl]).length ? list(g.lnv.fields[fl]).join(' | ') : <span className="muted">—</span>}{mergedNote}</> : <Listed r={g.lnv} fl={fl} source={source} />}
         {fl === 'Title' && <small className="fx-alt-note">→ Alternative work name</small>}
       </td>
     )
@@ -1173,7 +1254,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     // Alternate title and Alternate Film / album chosen right here
     const musoCell = (r: CaseRecord, key: string, fl: string, x?: Solo) => (
       <td key={key} className={`fx-mc ${mark(fl, shownOf(r, fl), r) ? 'fx-dm' : ''} ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>
-        {ALT_FIELDS.has(fl) ? (x && hasNewRow(x) ? soloAltPick(x, fl) : <span className="muted">—</span>) : <Listed r={r} fl={fl} source={source} />}</td>
+        {ALT_FIELDS.has(fl) ? (x ? (x.cls === 'exact' && !hasNewRow(x) ? <><span className="muted">—</span>{mergedNote}</> : soloAltPick(x, fl)) : recAltPick(r, fl)) : <Listed r={r} fl={fl} source={source} />}</td>
     )
     const cell = (c: Col, fl: string) => c.kind === 'merged' ? mergedCell(c.g, fl) : c.kind === 'lnv' ? (kind === 'todo' ? editCell(c.g, fl) : kind === 'exact' ? srcCell(c.g, fl) : lnvCell(c.g, fl))
       : c.kind === 'muso' ? musoCell(c.r, c.key, fl, c.solo) : <OutCell key={c.key} o={c.o} fl={fl} source={source} />
@@ -1201,7 +1282,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       <tr key={fl} className={fl === 'Duration' ? 'fx-dur' : undefined}>
         <th className="fx-f">{labelOf(fl)}{fl === 'Duration' && <small className="fx-f-unit">mm:ss</small>}</th>
         {noMain ? null : based ? <td className={`fx-main fx-base ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>{baseCell(fl)}</td>
-          : <td className={`fx-main ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>{ALT_FIELDS.has(fl) ? <span className="muted">—</span> : <Listed r={main} fl={fl} source={source} />}
+          : <td className={`fx-main ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>{ALT_FIELDS.has(fl) ? mainAlt(fl) : <Listed r={main} fl={fl} source={source} />}
           {fl === 'Title' && finalOf(mainLine) !== mainLine.muso && <small className="fx-other lnv">In the LNV: {finalOf(mainLine)}</small>}</td>}
         {cols.map((c) => cell(c, fl))}
       </tr>
@@ -1300,10 +1381,11 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
           <tr className="fx-yes">
             <th className="fx-f">{kind === 'todo' ? 'Where does it go?' : 'Section'}</th>
             {!noMain && <td className="fx-main">{kind === 'todo' && !based && mainWhere(true)}</td>}
-            {cols.map((c) => c.kind === 'lnv' ? <td key={c.key} className={gChecked(p, c.g) ? 'on' : ''}>{groupBtns(c.g)}{c.g.cls === 'version' && groupKindPick(c.g)}{hintOf(c.g) && <small className="fx-hint">{hintOf(c.g)}</small>}</td>
-              : c.kind === 'muso' && c.solo ? <td key={c.key} className={c.solo.chosen ? 'on' : ''}>{soloBtns(c.solo)}{c.solo.cls === 'version' && soloKindPick(c.solo)}<small className="fx-hint">{c.solo.chosen ? (c.solo.cls === 'exact' ? (keepG ? `Into LNV row ${keepG.rows[0]} – its title in the Alternative work name` : 'In Original – no LNV row there: the first recording put there is the new row') : 'Checked by you – a new row') : 'A version the LNV lacks – suggested: Other version (a new row)'}</small></td>
+            {cols.map((c) => c.kind === 'lnv' ? <td key={c.key} className={gChecked(p, c.g) ? 'on' : ''}>{groupBtns(c.g)}{c.g.cls === 'version' && groupKindPick(c.g)}{hintOf(c.g) && <small className="fx-hint">{hintOf(c.g)}</small>}{c.g.cls !== 'deleted' && kind !== 'exact' && groupLink(c.g)}</td>
+              : c.kind === 'muso' && c.solo ? <td key={c.key} className={c.solo.chosen ? 'on' : ''}>{soloBtns(c.solo)}{c.solo.cls === 'version' && soloKindPick(c.solo)}<small className="fx-hint">{c.solo.chosen ? (c.solo.cls === 'exact' ? (keepG ? `Into LNV row ${keepG.rows[0]} – its title in the Alternative work name` : 'In Original – no LNV row there: the first recording put there is the new row') : 'Checked by you – a new row') : 'A version the LNV lacks – suggested: Other version (a new row)'}</small>
+                {!(c.solo.cls === 'exact' && !hasNewRow(c.solo)) && recLink(c.r, c.solo)}</td>
               : c.kind === 'muso' ? <td key={c.key} className="fx-out"><small className="muted">Answered under {c.rows.length > 1 ? 'its LNV rows' : `LNV row ${c.rows[0]}`} →</small></td>
-              : c.kind === 'merged' ? <td key={c.key} className={`fx-merged ${gChecked(p, c.g) ? 'on' : ''}`}>{groupBtns(c.g)}<small className="fx-hint">LNV row {c.g.rows[0]} is the song’s row{goneG.length ? `; row${goneG.length > 1 ? 's' : ''} ${exactRows(goneG).join(', ')} merged into it – out of the file` : ''}.</small></td>
+              : c.kind === 'merged' ? <td key={c.key} className={`fx-merged ${gChecked(p, c.g) ? 'on' : ''}`}>{groupBtns(c.g)}<small className="fx-hint">LNV row {c.g.rows[0]} is the song’s row{goneG.length ? `; row${goneG.length > 1 ? 's' : ''} ${exactRows(goneG).join(', ')} merged into it – out of the file` : ''}.</small>{groupLink(c.g)}</td>
               : <td key={c.key} className="fx-out"><b className="fx-out-why">{c.o.text}</b></td>)}
           </tr>
           <tr className="fx-act">
@@ -1383,7 +1465,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
                   <td><FieldChoice key={`Link-${JSON.stringify(pickOf(pickKey(g.rows[0], 'Link')) ?? null)}`} fl="Link" fc={choicesOf(g, 'Link')} source={source} pick={(v) => choosePick(g, 'Link', v)} /></td></tr>
                 {SONG_TAGS.map((fl) => <tr key={fl} className="pc-tag"><th>{fl}</th><td><span className="muted">—</span></td>
                   <td className={`fx-tag ${tagDm(fl, groupTag(g, fl).v) ? 'fx-dm' : ''}`}>{groupTagPick(g, fl)}</td></tr>)}
-                <tr className="pc-yes"><th>Section</th><td colSpan={2} className={on ? 'on' : ''}>{groupBtns(g)}{g.cls === 'version' && groupKindPick(g)}{hintOf(g) && <small className="fx-hint">{hintOf(g)}</small>}</td></tr>
+                <tr className="pc-yes"><th>Section</th><td colSpan={2} className={on ? 'on' : ''}>{groupBtns(g)}{g.cls === 'version' && groupKindPick(g)}{hintOf(g) && <small className="fx-hint">{hintOf(g)}</small>}{groupLink(g)}</td></tr>
                 <tr className="pc-act"><th /><td colSpan={2}>{actions(g, 'this version')}</td></tr>
               </tbody>
             </table>
@@ -1399,7 +1481,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
           <dl className="fam-main-fields">{MUSO_SHOWN.slice(1).map((fl) => <div key={fl}><dt>{labelOf(fl)}</dt><dd className={`${fl === 'ISRC' ? 'mono' : ''} ${mark(fl, shownOf(x.r, fl), x.r) ? 'fx-dm' : ''}`}><Listed r={x.r} fl={fl} source={source} /></dd></div>)}
             {hasNewRow(x) && [...ALT_FIELDS].map((fl) => <div key={fl}><dt>{labelOf(fl)}</dt><dd>{soloAltPick(x, fl)}</dd></div>)}
             {SONG_TAGS.map((fl) => <div key={fl}><dt>{fl}</dt><dd className={`fx-tag ${tagDm(fl, soloTag(x, fl).v) ? 'fx-dm' : ''}`}>{soloTagPick(x, fl)}</dd></div>)}</dl>
-          <div className="pc-solo-btns">{soloBtns(x)}{x.cls === 'version' && soloKindPick(x)}</div>
+          <div className="pc-solo-btns">{soloBtns(x)}{x.cls === 'version' && soloKindPick(x)}{recLink(x.r, x)}</div>
         </article>
       ))}
       </div>
@@ -1432,15 +1514,24 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
             {o.rows.map(rowBtn)}<span className="st out"><X size={13} />Not a match</span></div></header>
           <div className="pc-out"><b className="fx-out-why">{o.text}</b><span className="muted">{[value(o.lnv.fields.Title), value(o.lnv.fields['Film / album']), value(o.lnv.fields.Year)].filter(Boolean).join(' · ')}</span>
             <button type="button" className="btn sm" disabled={busy} onClick={() => void putBack(o)} title="Take this answer back – the match is to check again"><Undo2 size={14} />Put back</button></div>
+          {/* v2.5.14: its new row's Alternative work name and Alternate Film / album */}
+          {o.why === 'new' && o.c && (() => { const r = o.c.muso.find((x) => x.part === 'original') ?? o.recs[0]; return r?.id != null && (
+            <dl className="fam-main-fields pc-alts">{[...ALT_FIELDS].map((fl) => <div key={fl}><dt>{labelOf(fl)} <small className="muted">· its new row</small></dt><dd>{recAltPick(r, fl)}</dd></div>)}</dl>) })()}
         </article>))}
     </div>
   )
 
   // ---- how the song looks in the LNV: its rows as the download writes them, each value editable there
   const linesOf = (rs: CaseRecord[]) => rs.flatMap((r) => (r.id != null && lines.get(r.id)) || [])
+  /** v2.5.14: a row linked to other songs – its Orginal Title names them (and its own song's Original unless it is
+   *  it), its Track version is never Original. */
+  const linkedRow = (keys: string[], kind: string, title: string, isOrig = kind === 'Original') => {
+    const t = linkedNow(keys)
+    return t.length ? { orig: originalTitle(isOrig ? null : mainTitleNow, t), kind: kind === 'Original' ? versionKindOf([title]) : kind } : { kind }
+  }
   const rowPreview = (g: Group, label: string, tone: PreviewRow['tone'], note: string): PreviewRow => {
     const one = g.key === keepG?.key
-    return { key: g.key, label, tone, note, kind: tone === 'keep' ? 'Original' : kindSaved(kindKeys(g)) ?? groupKind(g), cells: Object.fromEntries(PREVIEW_FIELDS.map((fl) => {
+    return { key: g.key, label, tone, note, ...linkedRow(linkKeysOfGroup(g), tone === 'keep' ? 'Original' : kindSaved(kindKeys(g)) ?? groupKind(g), titleFinal(g), tone === 'keep' || g.key === originalGroupOf(f)?.key), cells: Object.fromEntries(PREVIEW_FIELDS.map((fl) => {
       if (isTag(fl)) return [fl, { v: list(groupTag(g, fl).v), node: groupTagPick(g, fl) }]
       if (fl === 'Title') return [fl, { v: [titleFinal(g)], edit: (v: string[]) => chooseRowTitle(g, linesOf(g.trs), 'custom', v.join(', '), one) }]
       const fc = one ? choicesOf(merged!, fl, mergedRows, mergedAlts, true) : choicesOf(g, fl)
@@ -1452,11 +1543,12 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   }
   const recPreview = (r: CaseRecord, label: string, tone: PreviewRow['tone'], note: string, alt = '', kind = 'Original', x?: Solo): PreviewRow => {
     const l = r.id != null ? lines.get(r.id) : undefined
-    return { key: `r:${r.id}`, label, tone, note, kind, cells: Object.fromEntries(PREVIEW_FIELDS.map((fl) => isTag(fl)
+    return { key: `r:${r.id}`, label, tone, note, ...(r.id != null ? linkedRow([linkKeyOfRec(r)], kind, l ? finalOf(l) : value(r.fields.Title)) : { kind }), cells: Object.fromEntries(PREVIEW_FIELDS.map((fl) => isTag(fl)
       ? [fl, x ? { v: list(soloTag(x, fl).v), node: soloTagPick(x, fl) } : { v: [] }]
       : fl === 'Title'
       ? [fl, { v: [l ? finalOf(l) : value(r.fields.Title)], edit: l ? (v: string[]) => chooseTitle([l], 'custom', v.join(', ')) : undefined }]
-      : ALT_FIELDS.has(fl) ? [fl, x && hasNewRow(x) ? { v: soloAlt(x, fl).now, edit: (v: string[]) => setAlt(x.r, fl, v), blank: true } : { v: fl === 'Alternate title' && alt ? [alt] : [] }]
+      : ALT_FIELDS.has(fl) ? [fl, x && hasNewRow(x) ? { v: soloAlt(x, fl).now, edit: (v: string[]) => setAlt(x.r, fl, v), blank: true }
+        : !x && tone === 'new' ? { v: recAlt(r, fl).now, edit: (v: string[]) => setAlt(r, fl, v), blank: true } : { v: fl === 'Alternate title' && alt ? [alt] : [] }]
         : [fl, { v: fl === 'Link' ? (r.link ? [r.link] : []) : shownOf(r, fl), edit: (v: string[]) => editing.save(r, fl, v) }])) }
   }
   const leadSolo = keepG ? undefined : solosIn('exact')[0]
@@ -1612,6 +1704,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         <div className="fam-counts">
           {counts.map(([k, label, x]) => <a key={k} href={`#fam-${k}`} className={`fam-count ${k === 'todo' ? (x ? 'todo' : 'checked') : k}`}>{label} <b>{n(x)}</b></a>)}
           <span className="fam-count checked">Checked <b>{n(checkedIn(p, f))}</b></span>
+          {linkedHere.length > 0 && <a href="#fam-linked" className="fam-count version" title="Other songs’ matches that are versions of this one too">Linked <b>{n(linkedHere.length)}</b></a>}
           {f.out.length > 0 && <a href="#fam-out" className="fam-count gone" title="Matches you said are not this song">Not a match <b>{n(f.out.length)}</b></a>}
           {f.cases.length > 1 && <span className="muted fam-songs" title={`${n(f.cases.length)} ${source} songs under this name`}>{n(f.cases.length)} {source} songs</span>}
           <span className="grow" />
@@ -1689,6 +1782,24 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
             : axis === 'x' ? table('version', colsOf('version'), acrossV) : cardsOf()}
         </section>
 
+        {/* v2.5.14: the other songs' matches linked to this one – Other versions of it too */}
+        {linkedHere.length > 0 && (
+          <section className="fam-sec version vo-sec" id="fam-linked">
+            <header className="fam-sec-head"><div className="grow"><h4>Other version · linked from other songs : {n(linkedHere.length)}</h4>
+              <p>Matches of other songs that are versions of this one too (a medley, a mashup …). Each keeps its row under its own song; its Orginal Title names this song as well, with | between.</p></div></header>
+            <div className="pc-list y">{linkedHere.map((x) => (
+              <article key={x.key} className="pc on vo-card">
+                <header className="pc-head"><div className="pc-pair">
+                  <span className="cv-badge keep">Other version · linked</span><b className="pc-title">{x.title}</b>
+                  {x.rows.length ? x.rows.map(rowBtn) : x.g || x.x ? <span className="muted">beside no LNV row</span> : null}
+                  <span className="muted">{norm(x.from.title) === norm(x.title) ? x.where : `In “${x.from.title}” · ${x.where}`}</span></div></header>
+                <div className="pc-out"><span className="muted">{[x.film, x.isrc && `ISRC ${x.isrc}`].filter(Boolean).join(' · ')}</span>
+                  <span>Orginal Title: <b>{linkedOrig(x)}</b></span>
+                  <button type="button" className="btn sm" disabled={busy} onClick={() => void unlink(x)} title={`“${x.title}” stays in “${x.from.title}” – only its link to this song goes`}><X size={14} />Unlink</button></div>
+              </article>))}</div>
+          </section>
+        )}
+
         {open.deleted > 0 && (
           <section className="fam-sec deleted" id="fam-deleted">
             <header className="fam-sec-head"><div className="grow"><h4>Deleted : {n(open.deleted)}</h4><p>Out of the LNV: the LNV row is left out of the downloaded file, a recording gets no row. Press the lit <b>Delete</b> to check it again.</p></div></header>
@@ -1729,6 +1840,9 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
                   </div>
                   <div className="fr-set">
                     {titlePick([r.id], () => setMapping({ c, rec: r, recs: c.muso.filter((x) => x.in) }))}
+                    {recLink(r)}
+                    {/* v2.5.14: its row's Alternative work name and Alternate Film / album */}
+                    <div className="fr-alts">{[...ALT_FIELDS].map((fl) => <div key={fl} className="fr-alt"><span className="muted">{labelOf(fl)}</span>{recAltPick(r, fl)}</div>)}</div>
                     {(r.moved || hasRemark([r])) && <div className="fr-remark"><span className="muted">{r.moved ? <>Mapped from “{r.moved.from}” · Remark</> : 'Remark'}</span><RemarkPick d={d} now={remarkOf(d, [r])} busy={busy} pick={(x) => void setRemark([r], x)} /></div>}
                   </div>
                 </div>
@@ -1744,7 +1858,9 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         tags={SONG_TAGS.map((fl) => <div key={fl} className="keep-tag-r"><b>{fl}</b>{groupTagPick(keepG, fl)}</div>)} /> })()}
       {opened !== null && f.recs[opened] && <VersionDetails r={f.recs[opened]} main={main} at={opened} total={f.recs.length} source={source} go={setOpened} close={() => setOpened(null)} />}
       {openedRow !== null && <LnvRowDetails row={openedRow} rows={rows} go={setOpenedRow} close={() => setOpenedRow(null)} />}
-      {adding && <AddSong f={f} families={families} loose={loose} d={d} p={p} edit={adding.edit} commit={commit} act={act} close={() => setAdding(null)} done={(t) => toast(t, 'good')} />}
+      {linking && <LinkSongs what={linking.what} ownName={f.title} targets={linkAll.filter((x) => x.key !== familyKey(f))} now={linkedOf(vo, linking.keys)} ownTitle={linking.own} busy={busy}
+        close={() => setLinking(null)} save={(picked) => void saveLinks(linking, picked)} />}
+      {adding && <AddSong f={f} families={families} loose={loose} gone={gone} d={d} p={p} edit={adding.edit} commit={commit} act={act} close={() => setAdding(null)} done={(t) => toast(t, 'good')} />}
       <ConfirmDialog open={!!deleting} title={deleting && deleting.length > 1 ? `Delete the ${n(deleting.length)} songs of “${f.title}”?` : `Delete “${deleting?.[0]?.title ?? ''}”?`}
         confirmLabel="Delete" onCancel={() => setDeleting(null)} onConfirm={() => del(deleting ?? [])}>
         <p>Nothing of {deleting && deleting.length > 1 ? 'these songs' : 'this song'} – {deleting?.reduce((t, c) => t + c.muso.length, 0) ?? 0} {source} recording{(deleting?.reduce((t, c) => t + c.muso.length, 0) ?? 0) === 1 ? '' : 's'} – goes into the LNV: no link, no new row.
@@ -1803,6 +1919,121 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 
 /** A song's ⋯ menu: what is used less often (Undo, Delete), out of the way of the comparison. */
 type MenuItem = { icon: ReactNode; label: string; note?: string; onClick: () => void; danger?: boolean; disabled?: boolean }
+/** v2.5.15: the songs a match can be linked to, besides the song names of Songs: the songs Not in the LNV and the ones
+ *  sent to a new row (a deleted one gets no row – nothing to name). */
+export const linkCasesOf = (loose: ReviewCase[], gone: ReviewCase[] = []) => [
+  ...loose.map((c) => ({ c, where: 'Not in the LNV' })), ...gone.filter(isNewRow).map((c) => ({ c, where: 'New row' }))]
+
+/** v2.5.14: link a match to other songs it is a version of too (a medley, a mashup …): tick each; it shows as an Other
+ *  version in each, and its Orginal Title names them all, | between. v2.5.15: a song Not in the LNV (or sent to a new
+ *  row) can be ticked as well. */
+export function LinkSongs({ what, ownName, targets, now, ownTitle, busy, close, save }: {
+  what: string; ownName: string; targets: LinkTarget[]; now: Linked | null; ownTitle: string | null; busy: boolean; close: () => void; save: (picked: LinkTarget[]) => void
+}) {
+  const [q, setQ] = useState('')
+  const [where, setWhere] = useState('all')
+  const byKey = new Map(targets.map((x) => [x.key, x]))
+  // a song linked before that is no longer offered (added to another song since) stays, with the title saved with it
+  const before = (now?.songs ?? []).map((k, i): LinkTarget => byKey.get(k) ?? { key: k, title: now?.titles[i] || k, where: 'Linked before', film: '', rows: [], isrc: '' })
+  const [picked, setPicked] = useState<string[]>(() => before.map((x) => x.key))
+  const all = new Map([...before, ...targets].map((x) => [x.key, x]))
+  const chosen = picked.map((k) => all.get(k)).filter((x): x is LinkTarget => !!x)
+  const nq = norm(q)
+  const wheres = ['all', ...new Set(targets.map((x) => x.where))]
+  const shown = targets.filter((x) => (where === 'all' || x.where === where) && (!nq || norm([x.title, x.film, x.isrc, ...x.rows.map(String)].join(' ')).includes(nq))).slice(0, 80)
+  const flip = (k: string) => setPicked((p) => p.includes(k) ? p.filter((x) => x !== k) : [...p, k])
+  const same = picked.length === before.length && picked.every((k) => before.some((x) => x.key === k))
+  return (
+    <Drawer open onClose={close} title={<>Also a version of…</>} subtitle={<>{what} stays in “{ownName}”. Tick each other song it is a version of too – a song of Songs, Not in the LNV or New row – it shows there as an Other version.</>}>
+      <div className="vo-pick">
+        <label className="cs-search mp-search"><Search size={17} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a song, film, ISRC or LNV row…" aria-label="Search songs" /></label>
+        <div className="as-kinds" role="group" aria-label="From where">{wheres.map((w) => (
+          <button key={w} type="button" className={where === w ? 'on' : ''} aria-pressed={where === w} onClick={() => setWhere(w)}>{w === 'all' ? 'All' : w}<b>{n(w === 'all' ? targets.length : targets.filter((x) => x.where === w).length)}</b></button>))}</div>
+        {chosen.length > 0 && <div className="vo-chips">{chosen.map((x) => (
+          <button key={x.key} type="button" className="vo-chip" onClick={() => flip(x.key)} title="Take it away"><b>{x.title}</b>{x.where !== 'Songs' && <small>{x.where}</small>}<X size={13} /></button>))}</div>}
+        <p className="vo-orig">Orginal Title in the LNV: <b>{originalTitle(ownTitle, chosen.map((x) => x.title)) || '—'}</b></p>
+        <ul className="vo-list">{shown.map((x) => {
+          const on = picked.includes(x.key)
+          return (
+            <li key={x.key}><label className={`vo-item ${on ? 'on' : ''}`}>
+              <input type="checkbox" checked={on} onChange={() => flip(x.key)} />
+              <span className={`vo-where ${x.where === 'Songs' ? 'songs' : x.where === 'New row' ? 'newrow' : 'new'}`}>{x.where}</span>
+              <b>{x.title}</b>{x.film && <span className="muted">{x.film}</span>}
+              {x.rows.length > 0 && <span className="muted">LNV row{x.rows.length > 1 ? 's' : ''} {x.rows.slice(0, 4).join(', ')}{x.rows.length > 4 ? '…' : ''}</span>}
+              {!x.rows.length && x.isrc && <span className="muted mono">ISRC {x.isrc}</span>}
+            </label></li>)
+        })}{!shown.length && <li className="muted">No song{q ? ` with “${q}”` : ''} here</li>}</ul>
+        <div className="as-foot">
+          <button type="button" className="btn" onClick={close}>Cancel</button>
+          <button type="button" className="btn primary" disabled={busy || same} onClick={() => save(chosen)}><Check size={15} />{chosen.length ? `Link to ${n(chosen.length)} song${chosen.length > 1 ? 's' : ''}` : 'Take the links away'}</button>
+        </div>
+      </div>
+    </Drawer>
+  )
+}
+
+/** v2.5.15: a song Not in the LNV (or sent to a new row) – its own row in the LNV: linked to other songs it is a version
+ *  of too (its Orginal Title names them, | between), and the other songs' matches linked to it. */
+export function CaseLinks({ c, d, families, cases, save, inLnv, addRow }: {
+  c: ReviewCase; d: Step1; families: Family[]; cases: { c: ReviewCase; where: string }[]; save: (items: CleanDecisionIn[]) => Promise<boolean>
+  /** it gets a row in the LNV (added, sent to a new row) – else its Orginal Title waits for it; addRow: add it */
+  inLnv: boolean; addRow?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const r = c.muso[0]
+  if (!r || r.id == null) return null
+  const vo = d.version_of ?? {}
+  const keys = [linkKeyOfRec(r)]
+  const me = caseLinkKey(c)
+  const targets = linkTargets(families, cases)
+  const now = linkedOf(vo, keys)
+  const titles = linkedTitles(now, targets)
+  const here = linkedTo(me, me, families, vo, cases)
+  const send = async (items: CleanDecisionIn[], text: string, songs: { key: string; title: string }[]) => {
+    setBusy(true)
+    const ok = await save(items.map((x) => ({ ...x, log: { group: `versionof:${keys[0]}`, songs: [{ key: c.id, title: c.title }, ...songs].slice(0, 6), text } })))
+    setBusy(false)
+    return ok
+  }
+  const link = async (picked: LinkTarget[]) => {
+    setOpen(false)
+    const songs = picked.map((x) => ({ key: x.key, title: x.title }))
+    await send(linkItems(keys, songs), songs.length ? `“${c.title}”: also a version of ${songs.map((x) => `“${x.title}”`).join(', ')}` : `“${c.title}”: no longer linked to other songs`,
+      picked.map((x) => ({ key: x.id ?? x.key, title: x.title })))
+  }
+  const unlink = async (x: LinkedIn) => {
+    const l = linkedOf(vo, x.keys)
+    if (!l) return
+    const rest = l.songs.map((k, i) => ({ key: k, title: l.titles[i] ?? '' })).filter((y) => y.key !== me)
+    await send(linkItems(x.keys, rest), `“${x.title}” (“${x.from.title}”) is no longer a version of “${c.title}”`, [{ key: x.from.id, title: x.from.title }])
+  }
+  return (
+    <section className="rm-box vo-box" aria-label="Also a version of other songs">
+      <div className="rm-head"><h4>Also a version of</h4><p>This song is a version of other songs too (a medley, a mashup …)? Link it to each – a song of Songs, Not in the LNV or New row. It shows there as an Other version, and its Orginal Title in the LNV names them, with | between.</p></div>
+      <div className="vo">
+        {titles.length > 0 && <span className="vo-on"><Link2 size={12} />Also a version of {titles.map((t, i) => <b key={i}>{t}</b>)}</span>}
+        <button type="button" className="btn sm" disabled={busy} onClick={() => setOpen(true)}><Link2 size={14} />{titles.length ? 'Linked songs…' : 'Also a version of…'}</button>
+        {titles.length > 0 && <span className="muted">Orginal Title: <b>{originalTitle(null, titles)}</b></span>}
+      </div>
+      {titles.length > 0 && !inLnv && <p className="vo-note"><Info size={14} />Not in the LNV file yet – its row (and this Orginal Title) comes once it is added.
+        {addRow && <button type="button" className="btn sm primary" onClick={addRow}><Plus size={14} />Add to the LNV</button>}</p>}
+      {here.length > 0 && (
+        <div className="vo-here">
+          <h5>Linked from other songs : {n(here.length)}</h5>
+          <ul>{here.map((x) => (
+            <li key={x.key}><span className="cv-badge keep">Other version · linked</span><b>{x.title}</b>
+              {x.rows.length ? <span className="muted">LNV row {x.rows.join(', ')}</span> : null}
+              <span className="muted">{norm(x.from.title) === norm(x.title) ? x.where : `In “${x.from.title}” · ${x.where}`}</span>
+              <button type="button" className="btn sm" disabled={busy} onClick={() => void unlink(x)}><X size={14} />Unlink</button></li>))}</ul>
+        </div>
+      )}
+      {open && <LinkSongs what={`“${c.title}”`} ownName={c.title} targets={targets.filter((x) => x.key !== me)} now={now} ownTitle={null} busy={busy}
+        close={() => setOpen(false)} save={(picked) => void link(picked)} />}
+    </section>
+  )
+}
+
 function SongMenu({ items }: { items: MenuItem[] }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -2070,6 +2301,8 @@ type PreviewRow = { key: string; label: string; tone: 'keep' | 'version' | 'new'
   /* (cells: blank – an emptied value leaves an LNV row's field blank) */
   /** v2.2.1: Original, or the kind of version (Lofi, Remix …) – the preview's last column */
   kind: string
+  /** v2.5.14: its Orginal Title when it is linked to other songs (else the song's Original) */
+  orig?: string
   /** node (v2.5.6): the cell's own picker (Language, Type of Work, Work type) instead of typing */
   cells: Record<string, { v: string[]; edit?: (v: string[]) => void; blank?: boolean; node?: ReactNode }> }
 const PREVIEW_FIELDS = ['Title', 'Alternate title', 'Film / album', ALT_FILM, 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date', 'Link',
@@ -2106,7 +2339,7 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
                 <tr key={r.key} className={`lp-${r.tone}`}>
                   <th className="lp-row"><b>{r.label}</b><small>{r.note}</small></th>
                   {PREVIEW_FIELDS.map((fl) => <td key={fl} className={fl === 'ISRC' ? 'mono' : fl === 'Title' ? 'lp-title' : r.cells[fl]?.node ? 'lp-tag' : ''}>{r.cells[fl]?.node ?? <PreviewCell fl={fl} {...r.cells[fl]} source={source} />}</td>)}
-                  <td className="muted">{r.tone === 'keep' ? (r.cells.Title?.v ?? []).join(', ') || mainTitle : mainTitle}</td>
+                  <td className={r.orig ? 'lp-orig-linked' : 'muted'}>{r.orig ?? (r.tone === 'keep' ? (r.cells.Title?.v ?? []).join(', ') || mainTitle : mainTitle)}</td>
                   <td className="lp-kind"><span className={`lp-kind-chip ${r.tone === 'keep' ? 'orig' : 'ver'}`}>{r.kind}</span></td>
                 </tr>))}</tbody>
             </table>
@@ -2160,6 +2393,24 @@ function OutCell({ o, fl, source }: { o: Out; fl: string; source: string }) {
   )
 }
 
+/** v2.5.14: the Alternative work name and Alternate Film / album of the new rows a song gets (Not in the LNV, sent to a
+ *  new row): one line per recording – typed, or left blank ("tag:m<recording id>:<field>"), saved at once. */
+export function NewRowAlts({ recs, d, source, save }: { recs: CaseRecord[]; d: Step1; source: string; save: (items: CleanDecisionIn[]) => Promise<boolean> }) {
+  const key = (r: CaseRecord, fl: string) => `tag:m${r.id}:${fl}`
+  return (
+    <div className="nra-wrap"><table className="nra">
+      <thead><tr><th>{source} recording</th>{[...ALT_FIELDS].map((fl) => <th key={fl}>{labelOf(fl)}</th>)}</tr></thead>
+      <tbody>{recs.map((r) => (
+        <tr key={r.id}><td><b>{value(r.fields.Title)}</b>{r.version && r.version !== 'Original' && <small className="muted"> · {r.version}</small>}</td>
+          {[...ALT_FIELDS].map((fl) => {
+            const now = d.tags?.[key(r, fl)]
+            return <td key={fl}><FieldChoice key={`${r.id}-${fl}-${now ?? '-'}`} fl={fl} fc={newRowChoices(fl, '', now, source)} source={source}
+              pick={(v) => void save([v == null ? { key: key(r, fl), choice: null } : { key: key(r, fl), choice: 'set', data: { value: v.join(' | ') } }])} /></td>
+          })}</tr>))}</tbody>
+    </table></div>
+  )
+}
+
 /** A song the reviewer typed: what goes into its new LNV row. */
 export function TypedCard({ t, busy, edit, remove, children }: { t: TypedSong; busy: boolean; edit: () => void; remove: () => void; children?: ReactNode }) {
   const r = t.record.fields
@@ -2168,7 +2419,7 @@ export function TypedCard({ t, busy, edit, remove, children }: { t: TypedSong; b
       <header><span className="cv-badge typed">Typed · new row</span><b>{t.data.title}</b><span className="grow" />{children}
         <button type="button" className="btn sm" disabled={busy} onClick={edit}><Pencil size={13} />Edit</button>
         <button type="button" className="btn sm danger" disabled={busy} onClick={remove}><Trash2 size={13} />Remove</button></header>
-      <dl>{FIELDS.slice(1).map((fl) => value(r[fl]) && <div key={fl}><dt>{fl}</dt><dd className={fl === 'ISRC' ? 'mono' : ''}>{value(r[fl])}</dd></div>)}
+      <dl>{FIELDS.slice(1).map((fl) => value(r[fl]) && <div key={fl}><dt>{labelOf(fl)}</dt><dd className={fl === 'ISRC' ? 'mono' : ''}>{value(r[fl])}</dd></div>)}
         <div><dt>Link</dt><dd><Links urls={t.data.links} /></dd></div></dl>
     </article>
   )
