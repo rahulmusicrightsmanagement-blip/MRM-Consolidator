@@ -1,5 +1,14 @@
 # MRM changelog
 
+## 2.5.16 – 2026-12-11 (patch)
+- Add a song: tick several songs; Add to the song (to check) or Create new row; popup stays open
+
+## 2.5.15 – 2026-12-11 (patch)
+- Link to songs Not in the LNV / New row too; a song Not in the LNV can be linked to other songs
+
+## 2.5.14 – 2026-12-11 (patch)
+- Alternate names editable everywhere; Add a song finds own versions and new-row songs by title or ISRC; link a match to several songs (Orginal Title with |)
+
 ## 2.5.13 – 2026-12-09 (patch)
 - Review songs: a match sent to a new row or mapped to another song stays answered and shows where it went; the song stays until completed; those rows are in the stage 1 preview and downloads
 

@@ -11,7 +11,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import review, typed
-from .dataclean import VERSION_RE, other_films, person_key, phonetic, publisher_key, release_date, same_film, same_name, same_people, title_key
+from .dataclean import VERSION_RE, is_medley, other_films, person_key, phonetic, publisher_key, release_date, same_film, same_name, same_people, title_key
 from .iprs import SHARE_KEYS
 from .master import LINK_FIELDS, lnv_link, lnv_links, read_layout
 from .xlsx_patch import PatchSheet, compact
@@ -1086,6 +1086,9 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         if o and o.get("add"):
             o = {**o, "row": added.get(o["add"])}
         typed.write(ws, layout, header, last, sn, t["data"], o, _put, ADDED_FILL, _cae)
+        for f in ("alt_title", "alt_movie"):   # v2.5.14: its Alternative work name, its Alternate Film / album
+            if t["data"].get(f):
+                _put(ws, last, _column(ws, layout, f), t["data"][f], ADDED_FILL)
         answered[last] = "Typed by you"
         track[last] = review.version_kind([t["data"]["title"]]) if o else "Original"
         changes.append([last, t["data"]["title"], "Added song (typed)", "Typed by the reviewer" + (f", added to '{o['title']}'" + (f" (row {o['row']})" if o.get("row") else "") if o else "")
@@ -1428,14 +1431,36 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
     # v2.2.1, the LNV Final Format: "Orginal Title" – the song's Original (its main version's row: its own title on that
     # row) – and "Track version": Original, or the kind of version (Lofi, Remix …) it was checked as / added as
     track, fmt = fam.get("track") or {}, {h: _column_named(ws, h, None) for h in TRACK_COLUMNS}
+    # v2.5.14: a row linked to other songs is also an other version of each – its Orginal Title names its own song's
+    # Original (unless it is that Original itself) and each linked song's Original, a "|" between them
+    also = fam.get("also") or {}
+    also_rows, also_isrcs = also.get("rows") or {}, also.get("isrcs") or {}
+    originals = {}   # song name key -> the title of its Original's row in this file
+    for r, k in keeps.items():
+        originals.setdefault(k, get(int(r), "title"))
+
+    def original_of(k, stored):
+        seen = set()
+        while k in joins and k not in seen and k not in originals:
+            seen.add(k)
+            k = joins[k]
+        return originals.get(k) or (main_of[k]["title"] if k in main_of else "") or stored
     for k, xs in groups.items():
         m = main_of[k]
         for x in xs:
-            ws.cell(x["row"], fmt["Orginal Title"] + 1).value = m["title"]
+            links = also_rows.get(x["row"]) if x["row"] <= uploaded else next((also_isrcs[i] for i in sorted(x["isrcs"]) if i in also_isrcs), None)
+            names = [] if links and m is x else [m["title"]]
+            for key, stored in links or ():
+                t = original_of(key, stored)
+                if t and not any(same_name(t, y) for y in names):
+                    names.append(t)
+            ws.cell(x["row"], fmt["Orginal Title"] + 1).value = " | ".join(names)
             done = done_of(x)
             # (v2.5.13: a new row the reviewer asked for is the song, or – a version's row naming its original – that kind)
             kind = track.get(x["row"]) if done == "Typed by you" or done == "New row" and track.get(x["row"]) \
                 else review.track_version(done, x["title"]) if done else track.get(x["row"])
+            if links and kind in (None, "Original"):   # a version of the songs it is linked to
+                kind = "Medley / Mashup" if is_medley(x["title"]) else review.version_kind([x["title"]])
             if kind:
                 ws.cell(x["row"], fmt["Track version"] + 1).value = kind
 

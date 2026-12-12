@@ -746,7 +746,10 @@ CLEAN_CHOICES = {"dup": {"duplicate", "different"}, "isrc": {"owner", "neither"}
                  "complete": {"yes"},
                  # v2.5.6: the language, Type of Work, Work type of a recording beside no LNV row – its new row's:
                  # "tag:m<recording id>:<field>" (v2.5.9: its Alternate title and Alternate Film / album too)
-                 "tag": {"set"}}
+                 "tag": {"set"},
+                 # v2.5.14: a match that is also an other version of other songs: "versionof:<LNV row>" or
+                 # "versionof:m<recording id>" – data.songs: their song name keys, data.value: their titles
+                 "versionof": {"set"}}
 # the LNV fields a value can be chosen for
 PICK_FIELDS = set(export.PICK_FIELDS) | set(export.PICK_SLOTS)
 MAX_ITEMS = 20000   # decisions in one save
@@ -778,7 +781,7 @@ def _checked(key, choice, data):
     data = {k: v for k, v in data.items() if k in DECISION_DATA}
     if kind in ("title", "map", "type") and not rest.isdigit():
         raise BadDecision(f"{key!r} names no recording")
-    if kind == "class" and not (rest.isdigit() or (rest[:1] == "m" and rest[1:].isdigit())):
+    if kind in ("class", "versionof") and not (rest.isdigit() or (rest[:1] == "m" and rest[1:].isdigit())):
         raise BadDecision(f"{key!r} names no LNV row or recording")
     if kind == "tag":
         rid, _, field = rest.partition(":")
@@ -830,6 +833,8 @@ def _checked(key, choice, data):
         if not isinstance(v, (str, int, float, list)) or isinstance(v, bool) or (isinstance(v, list) and (len(v) > 100 or not all(isinstance(x, str) for x in v))):
             raise BadDecision("A value must be text")
         data["value"] = [x[:500] for x in v] if isinstance(v, list) else str(v)[:2000]
+    if kind == "versionof" and (not data.get("songs") or not isinstance(data.get("value"), list) or len(data["value"]) != len(data["songs"])):
+        raise BadDecision("The songs it is a version of are missing")
     if kind == "muso":
         if "value" not in data:
             raise BadDecision("The corrected value is missing")
@@ -1135,11 +1140,16 @@ def client_songs(request, client_id):
     except (FileNotFoundError, DriveError) as e:
         return JsonResponse({"error": f"A spreadsheet could not be opened: {e}"}, status=502)
     isrcs = set(isrc_list(data["isrc"]))
-    row = next((s["row"] for s in parsed["songs"] if isrcs & set(s["isrcs"])), None)
+    # v2.5.14: the row whose own ISRC cell has it first – a row that holds it only in its society columns (the
+    # Original holding its remix's ISRC) names the song by title, so that it can be found in the sheet
+    row = next((s for s in parsed["songs"] if isrcs & set(isrc_list(s.get("isrc")))), None)
+    held = next((s for s in parsed["songs"] if isrcs & set(s["isrcs"])), None)
     muso = next((r["title"] for r in sheet["rows"] if isrcs & set(r["isrcs"])), None)
     other = next((d.data.get("title") for d in client.clean_decisions.filter(key__startswith="song:").exclude(key=key) if isrcs & set(isrc_list(d.data.get("isrc")))), None)
-    taken = f"LNV row {row} has this ISRC already – choose it from the sheet" if row else \
-        f"{dsp.source} has this ISRC already (“{muso}”) – choose it from the sheet" if muso else f"You typed this ISRC already (“{other}”)" if other else ""
+    taken = f"LNV row {row['row']} (“{row['title']}”) has this ISRC already – choose it from the sheet" if row else \
+        f"{dsp.source} has this ISRC already (“{muso}”) – choose it from the sheet" if muso else \
+        f"LNV row {held['row']} (“{held['title']}”) has this ISRC in its society columns – choose that song from the sheet" if held else \
+        f"You typed this ISRC already (“{other}”)" if other else ""
     if taken:
         return JsonResponse({"error": taken, "fields": {"isrc": taken}}, status=422)
     key = key or changes.new_key()
@@ -1299,6 +1309,16 @@ def _dsp_part(decisions, master, dsp, clean):
     arrange = {**arrange, "rows": {**plan["rows"], **(arrange.get("rows") or {})}, "rank": plan["rank"], "isrc_rank": plan["isrc_rank"],
                "keep": {r: m["family"] for r, m in plan["keep"].items()}, "checked": plan["checked"], "isrc_checked": plan["isrc_checked"],
                "isrc_family": plan["isrc_family"]}
+    # v2.5.14: a match linked to other songs is also an other version of each – its Orginal Title names them all: an LNV
+    # row by its number, a recording beside no LNV row by its ISRCs (its new row)
+    also = {"rows": {}, "isrcs": {}}
+    for k, v in review.version_of(decisions).items():
+        pairs = list(zip(v["songs"], v["titles"]))
+        if k.isdigit():
+            also["rows"][int(k)] = pairs
+        elif (found := dataclean.part_of(clean, int(k[1:]), original=True)):
+            also["isrcs"].update({i: pairs for i in found[1].get("isrcs") or ()})
+    arrange["also"] = also
     # v2.5.13: a recording mapped onto another song sits under that song's name (its Orginal Title), whatever its title
     mapped = {i for rid in songmerge.moves(decisions) if (found := dataclean.part_of(clean, rid, original=True)) for i in found[1].get("isrcs") or ()}
     arrange["isrcs"] = {**{i: plan["isrc_family"][i] for i in mapped if i in plan["isrc_family"]}, **(arrange.get("isrcs") or {})}

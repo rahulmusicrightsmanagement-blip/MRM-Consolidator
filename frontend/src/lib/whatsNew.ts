@@ -2,6 +2,25 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.16': [
+    'Add a song: tick several songs at once – then one click for all of them.',
+    '“Add to <song>” (Original named): they go to its To check – Original, Other version or New row.',
+    '“Create new row”: each song Not in the LNV (or deleted) gets a row of its own (New row).',
+    'The popup stays open after adding – tick more songs, or close it.',
+  ],
+  '2.5.15': [
+    'Also a version of…: songs Not in the LNV and New row songs can be ticked too (filter by where).',
+    'A song Not in the LNV (or New row) has its own “Also a version of…” – link it to other songs.',
+    'It shows in those songs as an Other version; its Orginal Title names them, “ | ” between.',
+  ],
+  '2.5.14': [
+    'Alternative work name and Alternate Film / album: editable for every song and version now.',
+    'Main version column, unchecked versions, new rows, Not a match rows and typed songs included.',
+    'Add a song: finds this song’s own versions and songs sent to a new row – by title or ISRC.',
+    'Typing an ISRC a sheet has: the song is named, with “Choose it” to pick it from the sheet.',
+    'Also a version of…: link a match to several other songs – it shows there as Other version.',
+    'A linked row’s Orginal Title names each song, “ | ” between them (preview and downloads).',
+  ],
   '2.5.13': [
     'Last match sent to a new row or mapped away: the song stays in Songs – All checked, to save.',
     'Mapped to another song: checked there as Other version, marked “Mapped from …”.',

@@ -4078,3 +4078,69 @@ body.resizing { cursor: col-resize; user-select: none; }
 .journey-done b { font-weight: 600; color: var(--text-2); }
 .journey-done svg { flex: none; color: var(--good); }
 .fx-f-unit { display: block; font-size: 0.6875rem; font-weight: 450; color: var(--muted); }
+
+/* v2.5.14: Add a song – a song of this song's own, a song sent to a new row or deleted; the ISRC the sheets have */
+.mp-match.here { background: var(--info-bg); color: var(--info); }
+.mp-match.newrow { background: var(--brand-soft); color: var(--brand); }
+.mp-match.deleted { background: var(--bad-bg); color: var(--bad); }
+.as-isrc-hit { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border)); border-radius: var(--r-lg); background: var(--info-bg); }
+.as-isrc-hit > b { font-size: 0.90625rem; color: var(--text); }
+.as-isrc-hit .mp-item { background: var(--surface); }
+.as-choose { display: inline-flex; align-items: center; gap: 2px; color: var(--brand); font-weight: 650; font-size: 0.875rem; white-space: nowrap; }
+/* v2.5.14: the Alternative names of a song's new rows (Not in the LNV, sent to a new row) – and of a recording waiting for its song */
+.nra-wrap { overflow-x: auto; }
+.nra { width: 100%; border-collapse: collapse; font-size: 0.90625rem; }
+.nra th { text-align: left; font-weight: 650; color: var(--text-2); padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.nra td { padding: 8px 10px; vertical-align: top; border-bottom: 1px solid var(--border); min-width: 200px; }
+.fr-alts { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 6px; }
+.fr-alt { display: flex; flex-direction: column; gap: 2px; min-width: 220px; font-size: 0.875rem; }
+.fx-alt-merged { display: block; margin-top: 4px; font-size: 0.78125rem; }
+.pc-alts { margin-top: 10px; }
+/* v2.5.14: a match that is also an other version of other songs – linked to each; its Orginal Title names them all */
+.vo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+.vo-on { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 0.8125rem; font-weight: 550; }
+.vo-on b + b::before { content: '| '; font-weight: 400; opacity: .7; }
+.vo-btn { height: 28px; padding: 0 6px; font-size: 0.84375rem; color: var(--brand); }
+.vo-pick { display: flex; flex-direction: column; gap: 12px; }
+.vo-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.vo-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--border)); border-radius: 999px; background: var(--brand-soft); color: var(--brand); font: inherit; font-size: 0.84375rem; cursor: pointer; }
+.vo-chip:hover { border-color: var(--brand); }
+.vo-orig { margin: 0; font-size: 0.90625rem; color: var(--text-2); }
+.vo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 52vh; overflow-y: auto; }
+.vo-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r); cursor: pointer; font-size: 0.90625rem; }
+.vo-item:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.vo-item.on { border-color: var(--brand); background: var(--brand-soft); }
+.vo-card .pc-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.lp-orig-linked { color: var(--brand); font-weight: 550; }
+/* v2.5.15: link to a song Not in the LNV or sent to a new row too – where each is in the song list */
+.vo-where { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 0.75rem; font-weight: 650; }
+.vo-where.songs { background: var(--info-bg); color: var(--info); }
+.vo-where.new { background: color-mix(in srgb, #8b5cf6 18%, transparent); color: #a78bfa; }
+.vo-where.newrow { background: var(--brand-soft); color: var(--brand); }
+.vo-chip small { font-size: 0.71875rem; opacity: .75; }
+.vo-box .vo { margin-top: 4px; }
+.vo-here { margin-top: 12px; }
+.vo-here h5 { margin: 0 0 6px; font-size: 0.875rem; font-weight: 650; color: var(--text-2); }
+.vo-here ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.vo-here li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r); font-size: 0.90625rem; }
+.vo-here li .btn { margin-left: auto; }
+.vo-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 0; font-size: 0.875rem; color: var(--text-2); }
+.vo-note svg { flex: none; color: var(--info); }
+/* v2.5.16: Add a song – tick several songs, then add them to this song or give each a new row; the popup stays open */
+.as-multi { display: flex; flex-direction: column; gap: 12px; }
+.as-pick { cursor: pointer; }
+.as-pick input[type=checkbox] { flex: none; width: 18px; height: 18px; accent-color: var(--brand); cursor: pointer; }
+.as-pick.on { background: var(--brand-soft); box-shadow: inset 3px 0 0 var(--brand); }
+.as-pick.off { cursor: default; opacity: .62; }
+.as-pick.off:hover { background: var(--surface); }
+.as-bar { position: sticky; bottom: -32px; z-index: 2; display: flex; flex-direction: column; gap: 10px; margin: 0 -24px -32px; padding: 12px 24px 16px;
+  background: var(--bg); border-top: 1px solid var(--border); box-shadow: 0 -8px 18px -12px rgba(0, 0, 0, .45); }
+.as-bar-sel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 28px; font-size: 0.90625rem; }
+.as-bar-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.as-big { height: auto; min-height: 44px; padding: 8px 16px; text-align: left; align-items: center; }
+.as-big > span { display: flex; flex-direction: column; gap: 1px; }
+.as-big small { font-size: 0.78125rem; font-weight: 450; opacity: .85; }
+.as-done { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--r); background: var(--good-bg, color-mix(in srgb, var(--good) 14%, transparent)); color: var(--text); font-size: 0.90625rem; }
+.as-done > svg { flex: none; color: var(--good); }
+.as-done > span { flex: 1; }
+.as-tab-n { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 0.75rem; }

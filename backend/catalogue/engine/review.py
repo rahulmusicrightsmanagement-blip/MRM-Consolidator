@@ -304,6 +304,19 @@ def tags_of(decisions):
             for v in [(d.get("data") or {}).get("value")]}
 
 
+def version_of(decisions):
+    """v2.5.14: the songs a match is also an other version of – linked by the reviewer: "versionof:<LNV row>" or
+    "versionof:m<recording id>" -> {"songs": [their song name keys], "titles": [their titles when linked]}. Its
+    Orginal Title names each of them, a "|" between."""
+    out = {}
+    for k, d in decisions.items():
+        data = d.get("data") or {}
+        if k.startswith("versionof:") and d.get("choice") == "set" and data.get("songs"):
+            titles = data.get("value") if isinstance(data.get("value"), list) else []
+            out[k[10:]] = {"songs": [str(x) for x in data["songs"]], "titles": [str(x) for x in titles] + [""] * (len(data["songs"]) - len(titles))}
+    return out
+
+
 def class_type(decisions):
     """The kind of version of each match in Other version ("class:<LNV row>" / "class:m<recording id>" -> "Lofi" …)."""
     out = {}
@@ -970,6 +983,8 @@ def build(dsp, analysis, decisions, clean, master):
         # v2.5.6: the language, Type of Work, Work type picked for a recording beside no LNV row
         # ("tag:m<id>:Language" -> "Hindi"; "" – left blank)
         "tags": tags_of(decisions),
+        # v2.5.14: the songs a match is also an other version of ("<LNV row>" / "m<recording id>" -> songs, titles)
+        "version_of": version_of(decisions),
         # the song names marked completed after their preview in the LNV
         "completed": completed_of(decisions),
         # the title the reviewer chose for a recording (its id): mode main · muso · lnv · custom, and the title itself
