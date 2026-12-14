@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, Sparkles, X } from 'lucide-react'
 import changelog from '../../../CHANGELOG.md?raw'
 import versionFile from '../../../VERSION?raw'
 import { markSeen, releases, unseen } from '../lib/whatsNew'
+import { onBackdrop, usePopup } from './ui'
 
 const VERSION = versionFile.trim()
 const ALL = releases(changelog)
@@ -25,15 +26,13 @@ export function WhatsNew({ open, onClose }: { open: boolean; onClose: () => void
     if (!shown) return
     markSeen(VERSION)   // once: a reload does not bring it back
     btn.current?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
   }, [shown])
+  usePopup(shown, () => closeRef.current())
   if (!shown) return null
   const now = ALL.find((r) => r.version === VERSION)
   const before = ALL.filter((r) => r.version !== VERSION)
   return createPortal(
-    <div className="modal-backdrop" onClick={close}>
+    <div className="modal-backdrop" onClick={onBackdrop(close)}>
       <div className="modal wn" role="dialog" aria-modal="true" aria-label="What’s new" onClick={(e) => e.stopPropagation()}>
         <header><span className="wn-icon"><Sparkles size={18} /></span><div className="grow"><h2>What’s new</h2><p>Version {VERSION}{now ? ` · ${day(now.date)}` : ''}</p></div>
           <button type="button" className="icon-btn" onClick={close} aria-label="Close"><X size={18} /></button></header>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, CheckCheck, ChevronRight, FilePlus2, Keyboard, PartyPopper, Save, Search, SkipForward, Undo2, X } from 'lucide-react'
+import { Check, CheckCheck, ChevronRight, Clock, FilePlus2, Keyboard, PartyPopper, Save, Search, SkipForward, Undo2, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button, ConfirmDialog, Empty, Kbd } from '../../components/ui'
 import type { DecisionItem, MasterEditIn } from '../../lib/api'
@@ -7,6 +7,8 @@ import type { ReviewItem } from '../../lib/model'
 import { samePerson } from '../../lib/names'
 import { useRun } from '../../lib/run'
 import { useStored } from '../client/SongReview'
+import { dropDraft, keepDraft, readDraft, useUnsaved } from '../../lib/unsaved'
+import type { Draft as KeptDraft } from '../../lib/unsaved'
 import type { Candidate, Contributor, IprsWork, MasterPerson, MasterSong } from '../../types'
 
 /** A decision made on screen, sent to the server in batches (one reprocessing instead of one per click). */
@@ -178,23 +180,34 @@ export function SuggestionReview() {
   pendingRef.current = pending
   const save = useCallback(async (which = pendingRef.current) => {
     const entries = Object.entries(which)
-    if (!entries.length) return
+    if (!entries.length) return true
     const decisions: DecisionItem[] = entries.map(([id, p]) => p.action === 'link'
       ? { internal_no: id, master_row: p.rows[0], also_rows: p.rows.slice(1) } : { internal_no: id, action: 'new', rejected_rows: p.rows })
     const edits: MasterEditIn[] = entries.flatMap(([id, p]) => p.action === 'link' && p.alt
       ? p.rows.filter((r) => needsAlt(model?.works.get(id), r)).map((r) => ({ master_row: r, field: 'Alternate title', internal_no: id, choice: 'iprs' as const })) : [])
-    if (await saveDecisions(decisions, edits))
-      setPending((cur) => Object.fromEntries(Object.entries(cur).filter(([id]) => !(id in which))))
+    const ok = !!(await saveDecisions(decisions, edits))
+    if (ok) setPending((cur) => Object.fromEntries(Object.entries(cur).filter(([id]) => !(id in which))))
+    return ok
   }, [saveDecisions]) // eslint-disable-line react-hooks/exhaustive-deps
   // Leaving the step (or the page) never loses decisions.
   const saveRef = useRef(save)
   saveRef.current = save
-  useEffect(() => () => { if (Object.keys(pendingRef.current).length) void saveRef.current(pendingRef.current) }, [])
+  const discarded = useRef(false)
+  useEffect(() => () => { if (Object.keys(pendingRef.current).length && !discarded.current) void saveRef.current(pendingRef.current) }, [])
+  // v2.5.17: answers not saved yet – asked before the page is left (the window: the browser asks), and kept in this
+  // browser for 24 hours meanwhile (closed by mistake: offered back next time)
+  const runId = payload?.run.id
+  const draftId = runId != null ? `iprs:${runId}` : null
+  const [kept, setKept] = useState<KeptDraft<Record<string, Pending>> | null>(null)
+  useEffect(() => { if (draftId) { const x = readDraft<Record<string, Pending>>(draftId); setKept(x && Object.keys(x.data).length ? x : null) } }, [draftId])
+  const nPending = Object.keys(pending).length
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (Object.keys(pendingRef.current).length) e.preventDefault() }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [])
+    if (!draftId || kept) return
+    if (nPending) keepDraft(draftId, `${nPending} answers in Map with master`, pending)
+    else dropDraft(draftId)
+  }, [pending, kept, draftId])   // eslint-disable-line react-hooks/exhaustive-deps
+  useUnsaved({ label: `${nPending} answer${nPending === 1 ? '' : 's'} in Map with master`, count: nPending, save: () => save(),
+    discard: () => { discarded.current = true; setPending({}); if (draftId) dropDraft(draftId) } })
 
   const nextAfter = (id: string, remaining: ReviewItem[]) => {
     const list = remaining.filter((i) => i.id !== id)
@@ -273,6 +286,13 @@ export function SuggestionReview() {
         onConfirm={() => { setAsking(false); bulk('accept', strong.map((i) => i.id)) }}>
         Each one has the same title and a code or writer in common.{strong.length >= AUTO_SAVE && ' They are saved straight away.'}
       </ConfirmDialog>
+      {kept && (
+        <div className="draft-bar" role="status">
+          <Clock size={16} /><span><b>{Object.keys(kept.data).length} answer{Object.keys(kept.data).length > 1 ? 's were' : ' was'} not saved</b> when this page was closed ({new Date(kept.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}). Kept in this browser for 24 hours.</span>
+          <button type="button" className="btn sm primary" onClick={() => { const k = kept; setKept(null); setPending((p) => ({ ...k.data, ...p })) }}><Undo2 size={14} />Bring them back</button>
+          <button type="button" className="btn sm ghost" onClick={() => { if (draftId) dropDraft(draftId); setKept(null) }}>Discard</button>
+        </div>
+      )}
       <header className="sg-top">
         <div className="grow">
           <div className="sg-tabs" role="tablist">

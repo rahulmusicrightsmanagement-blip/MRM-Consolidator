@@ -1,6 +1,6 @@
-import { isrcsOf, pipe } from './editModel'
+import { ALT_FILM, durationOf, isrcsOf, pipe } from './editModel'
 import type { CleanDecisionIn } from '../../lib/api'
-import type { CaseRecord, ReviewCase, Step1, TypedData, TypedPerson } from '../../types'
+import type { CaseRecord, ReviewCase, Step1, TypedData, TypedPerson, TypedPlace, TypedSong } from '../../types'
 import { list, norm } from './Block'
 import { value, writersOf } from './CaseParts'
 import { CLASS_NAME, NO_PENDING, chooseClass, chooseSoloClass, gTicked, pendingItems, putBackItems, tickGroup } from './Families'
@@ -152,18 +152,102 @@ export function newRowPickItems(picks: Pick[], d: Step1): CleanDecisionIn[] {
 
 /* ---------- a song typed by hand ---------- */
 
+/** must: one composer or lyricist (a name) is needed – v2.5.17: a CAE / IPI number never is (when typed: 8 to 11 digits). */
 export const GROUPS: { id: keyof TypedData['people']; label: string; must: boolean }[] = [
   { id: 'composers', label: 'Composer', must: true }, { id: 'authors', label: 'Lyricist', must: true },
   { id: 'singers', label: 'Singer', must: false }, { id: 'publishers', label: 'Publisher', must: false }]
 export const blankPerson = (): TypedPerson => ({ name: '', ipi: '', joshua: '', perf: '', mech: '' })
 export const blankSong = (to: string, toTitle: string): TypedData => ({ title: '', album: '', alt_title: '', alt_movie: '', isrc: '', links: [''], to, to_title: toTitle,
-  people: { composers: [blankPerson()], authors: [blankPerson()], singers: [blankPerson()], publishers: [blankPerson()] }, more: {} })
+  people: { composers: [blankPerson()], authors: [blankPerson()], singers: [blankPerson()], publishers: [blankPerson()] }, more: {}, place: '', kind: '' })
+
+/* ---------- v2.5.17: where a typed song goes – Original or Other version – and who added it ---------- */
+
+/** Where a typed song is: the song's Original (merged into its row) or an Other version (a row of its own). A song
+ *  typed before v2.5.17 has none: an Other version, as it was written. */
+export const typedPlace = (t: { data: TypedData }): TypedPlace => t.data.place === 'original' ? 'original' : 'version'
+/** Its kind of version: the one picked, else what its title says. */
+export const typedKind = (t: { data: TypedData }) => t.data.kind?.trim() || versionKindOf([t.data.title])
+/** The key its links to other songs are saved under ("versionof:t<its key>"). */
+export const typedLinkKey = (t: { key: string }) => `t${t.key.replace(/^song:/, '')}`
+/** "Added by …": who typed it (a song typed before v2.5.17: you). */
+export const typedBy = (t: { data: TypedData }) => t.data.by?.trim() || 'you'
+/** The typed songs of a song name in Original or Other version. */
+export const typedIn = (typed: TypedSong[], place: TypedPlace) => typed.filter((t) => typedPlace(t) === place)
+
+/* ---------- v2.5.17: a typed song's fields in step 2's tables – each with its pencil, like an LNV row's ---------- */
+
+/** The LNV column (the form's "more") a typed song keeps a step 2 field in. */
+export const TYPED_MORE: Record<string, string> = {
+  Year: 'RELEASEYEARYYYY', 'Release date': 'DATEOFRELEASEDDMMYYYY', Duration: 'DURATIONHHMMSS',
+  Language: 'LANGUAGE', 'Type of Work': 'TYPEOFWORK', 'Work type': 'WORKTYPE',
+}
+const PEOPLE: Record<string, keyof TypedData['people']> = { Composer: 'composers', Lyricist: 'authors', Singer: 'singers', Publisher: 'publishers' }
+/** The fields of a typed song step 2 shows with a pencil. */
+export const typedEditable = (fl: string) => ['Title', 'Film / album', 'ISRC', 'Alternate title', ALT_FILM, 'Link'].includes(fl) || fl in PEOPLE || fl in TYPED_MORE
+/** Its links as one box shows them, and back: a space, comma or | between two. */
+export const linksOf = (text: string) => [...new Set(text.split(/[\s,|]+/).map((x) => x.trim()).filter(Boolean))]
+
+/** A field of a typed song as step 2 shows it: one entry per value (names, ISRCs, links); the Alternative work name and
+ *  Alternate Film / album as typed ("A | B"). */
+export function typedField(t: TypedData, fl: string): string[] {
+  const one = (x?: string) => (x?.trim() ? [x.trim()] : [])
+  if (fl === 'Title') return one(t.title)
+  if (fl === 'Film / album') return one(t.album)
+  if (fl === 'ISRC') return isrcsOf(t.isrc).isrcs
+  if (fl === 'Alternate title') return one(t.alt_title || t.more?.ALTERNATEWORK)
+  if (fl === ALT_FILM) return one(t.alt_movie)
+  if (fl === 'Link') return t.links.map((x) => x.trim()).filter(Boolean)
+  if (fl in PEOPLE) return t.people[PEOPLE[fl]].map((p) => p.name.trim()).filter(Boolean)
+  if (fl in TYPED_MORE) { const v = t.more?.[TYPED_MORE[fl]]?.trim() ?? ''; return fl === 'Duration' ? one(durationOf(v) || v) : one(v) }
+  return []
+}
+
+/** HH:MM:SS – how the LNV keeps a length – from step 2's minutes:seconds. */
+const hms = (mmss: string) => {
+  const m = mmss.match(/^(\d+):(\d{2})$/)
+  if (!m) return mmss
+  const s = +m[1] * 60 + +m[2]
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((x) => String(x).padStart(2, '0')).join(':')
+}
+
+/** A typed song with one field changed in step 2 (its pencil; v: the field's values, [] – left blank) – what the form
+ *  saves. People keep their CAE / IPI, Joshua ID and shares by name; one name corrected for one keeps them too. */
+export function typedPatch(t: TypedData, fl: string, v: string[]): TypedData {
+  const one = v.join(' | ').trim()
+  if (fl === 'Title') return { ...t, title: v[0]?.trim() ?? '' }
+  if (fl === 'Film / album') return { ...t, album: v[0]?.trim() ?? '' }
+  if (fl === 'ISRC') return { ...t, isrc: one }
+  if (fl === 'Alternate title') { const { ALTERNATEWORK: _, ...more } = t.more ?? {}; return { ...t, alt_title: one, more } }
+  if (fl === ALT_FILM) return { ...t, alt_movie: one }
+  if (fl === 'Link') return { ...t, links: v.length ? v : [''] }
+  if (fl in PEOPLE) {
+    const g = PEOPLE[fl], was = t.people[g].filter((p) => p.name.trim() || p.ipi.trim())
+    const left = was.filter((p) => !v.some((x) => norm(x) === norm(p.name)))
+    const fresh = v.filter((x) => !was.some((p) => norm(x) === norm(p.name)))
+    const people = v.map((name) => {
+      const own = was.find((p) => norm(p.name) === norm(name))
+      if (own) return { ...own, name }
+      return left.length === 1 && fresh.length === 1 ? { ...left[0], name } : { ...blankPerson(), name }
+    })
+    return { ...t, people: { ...t.people, [g]: people.length ? people : [blankPerson()] } }
+  }
+  if (fl in TYPED_MORE) {
+    const k = TYPED_MORE[fl], { [k]: _, ...more } = t.more ?? {}
+    return { ...t, more: one ? { ...more, [k]: fl === 'Duration' ? hms(one) : one } : more }
+  }
+  return t
+}
+
+/** What stops a typed song changed in step 2 from being saved (where it goes aside – a song typed before v2.5.17 has
+ *  none, and stays an Other version); '' – nothing. */
+export const typedPatchProblem = (t: TypedData) => { const { place: _, ...rest } = problems(t); return Object.values(rest)[0] ?? '' }
 
 /** The ISRC of a typed song – or several, with a pipe between them. */
 export const isrcOf = (t: string) => pipe(isrcsOf(t).isrcs)
 const digits = (t: string) => t.replace(/[\s.]/g, '')
 
-/** What is missing or wrong, per field – the same rules as the server's (engine/typed.py). */
+/** What is missing or wrong, per field – the same rules as the server's (engine/typed.py); where it goes is asked here
+ *  (the server takes a song without it as an Other version). */
 export function problems(t: TypedData): Record<string, string> {
   const out: Record<string, string> = {}
   if (!t.title.trim()) out.title = 'Title is required'
@@ -180,10 +264,11 @@ export function problems(t: TypedData): Record<string, string> {
       if (!name && !ipi) continue
       if (!name) out[g.id] = `${g.label}: a CAE / IPI number has no name`
       else if (ipi && !/^\d{8,11}$/.test(ipi)) out[g.id] = `${g.label} ${name}: the CAE / IPI number must be 8 to 11 digits`
-      else if (!ipi && g.must) out[g.id] = `${g.label} ${name}: the CAE / IPI number is required`
       for (const s of [p.perf, p.mech]) if (String(s ?? '').trim() && !(Number(s) >= 0 && Number(s) <= 100)) out[g.id] = `${g.label} ${name}: a share must be a number from 0 to 100`
     }
   }
-  if (![...t.people.composers, ...t.people.authors].some((p) => p.name.trim() || p.ipi.trim())) out.composers ??= 'At least one composer or lyricist with a CAE / IPI number is required'
+  if (![...t.people.composers, ...t.people.authors].some((p) => p.name.trim() || p.ipi.trim())) out.composers ??= 'At least one composer or lyricist is required'
+  // v2.5.17: asked – Original or Other version
+  if (t.place !== 'original' && t.place !== 'version') out.place = 'Choose where it goes: Original or Other version'
   return out
 }

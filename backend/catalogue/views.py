@@ -781,7 +781,9 @@ def _checked(key, choice, data):
     data = {k: v for k, v in data.items() if k in DECISION_DATA}
     if kind in ("title", "map", "type") and not rest.isdigit():
         raise BadDecision(f"{key!r} names no recording")
-    if kind in ("class", "versionof") and not (rest.isdigit() or (rest[:1] == "m" and rest[1:].isdigit())):
+    # (v2.5.17: a song typed by the reviewer can be linked too – "versionof:t<its key>")
+    if kind in ("class", "versionof") and not (rest.isdigit() or (rest[:1] == "m" and rest[1:].isdigit())
+                                               or (kind == "versionof" and re.fullmatch(r"t[0-9a-f]{1,40}", rest))):
         raise BadDecision(f"{key!r} names no LNV row or recording")
     if kind == "tag":
         rid, _, field = rest.partition(":")
@@ -1152,6 +1154,9 @@ def client_songs(request, client_id):
         f"You typed this ISRC already (“{other}”)" if other else ""
     if taken:
         return JsonResponse({"error": taken, "fields": {"isrc": taken}}, status=422)
+    # v2.5.17: who added it ("Added by …") – the first one, kept when it is corrected
+    was = client.clean_decisions.filter(key=key).first() if key else None
+    data["by"] = str(((was.data or {}).get("by") if was else "") or _who(request))[:120]
     key = key or changes.new_key()
     changes.save(client, {key: ("typed", data, body.get("log"))}, request.user, _who(request), GLOBAL_DECISIONS)
     return JsonResponse({"key": key})
@@ -1251,19 +1256,43 @@ def client_steps(request, client_id):
     return JsonResponse(out)
 
 
-def _typed_part(songs, parsed, arrange):
+def _typed_part(songs, parsed, arrange, plan=None):
     """The typed songs as the LNV takes them: each with the song it was added to as its original – its LNV row, else the
-    new row it gets – and the song name it sits under."""
+    new row it gets – and the song name it sits under. v2.5.17: one put in Original is merged into the song's one row
+    (plan["keep"]: its title joins the Alternative work name, its ISRCs the ISRC cell, its links the row's) – or into
+    the recording that is the Original's new row (plan["solo_rows"]); with neither it is the song's row itself."""
     by_row = {s["row"]: s for s in parsed["songs"]}
     out = []
     for t in songs:
         fam = t["family"]
         while fam in arrange["joins"]:
             fam = arrange["joins"][fam]
+        data = t["data"]
+        place = "original" if data.get("place") == "original" else "version"
+        if place == "original" and plan is not None:
+            isrcs = isrc_list(data.get("isrc"))
+            names = [data.get("title") or "", *[x for x in re.split(r"\s*[;|]\s*", data.get("alt_title") or "") if x]]
+            keep = next((r for r, m in plan["keep"].items() if m.get("family") == fam), None)
+            if keep is not None:
+                m = plan["keep"][keep]
+                m["names"] = [*m["names"], *[x for x in names if clean_text(x)]]
+                m["isrcs"] = list(OrderedDict.fromkeys([*m["isrcs"], *isrcs]))
+                m["links"] = list(OrderedDict.fromkeys([*(m.get("links") or []), *(data.get("links") or [])]))
+                out.append({"data": data, "family": fam, "original": None, "place": place, "merged": keep})
+                continue
+            lead = next((x for x in plan["solo_rows"] if x.get("family") == fam and x["class"] == "exact"), None)
+            if lead is not None:
+                lead["alt"] = [*lead["alt"], *[x for x in names if clean_text(x) and x not in lead["alt"]]]
+                lead["isrcs"] = list(OrderedDict.fromkeys([*lead["isrcs"], *isrcs]))
+                out.append({"data": data, "family": fam, "original": None, "place": place, "merged": "new"})
+                continue
+        if place == "original":   # no row of the song in the LNV: it is the song's row
+            out.append({"data": data, "family": fam, "original": None, "place": place})
+            continue
         home = next((by_row[r] for r in t["rows"] + (arrange["mains"].get(fam) or {}).get("rows", []) if r in by_row), None)
         original = {"title": home["title"], "album": home.get("movie", ""), "row": home["row"], "add": None} if home \
             else {"title": t["to_title"], "album": "", "row": None, "add": t["add"]} if t["to_title"] else None
-        out.append({"data": t["data"], "family": fam, "original": original})
+        out.append({"data": data, "family": fam, "original": original, "place": place})
     return out
 
 
@@ -1312,17 +1341,20 @@ def _dsp_part(decisions, master, dsp, clean):
     # v2.5.14: a match linked to other songs is also an other version of each – its Orginal Title names them all: an LNV
     # row by its number, a recording beside no LNV row by its ISRCs (its new row)
     also = {"rows": {}, "isrcs": {}}
+    typed_isrcs = {t["key"][5:]: isrc_list(t["data"].get("isrc")) for t in step["typed"]}
     for k, v in review.version_of(decisions).items():
         pairs = list(zip(v["songs"], v["titles"]))
         if k.isdigit():
             also["rows"][int(k)] = pairs
+        elif k[:1] == "t":   # v2.5.17: a song typed by the reviewer – its new row, by its ISRCs
+            also["isrcs"].update({i: pairs for i in typed_isrcs.get(k[1:]) or ()})
         elif (found := dataclean.part_of(clean, int(k[1:]), original=True)):
             also["isrcs"].update({i: pairs for i in found[1].get("isrcs") or ()})
     arrange["also"] = also
     # v2.5.13: a recording mapped onto another song sits under that song's name (its Orginal Title), whatever its title
     mapped = {i for rid in songmerge.moves(decisions) if (found := dataclean.part_of(clean, rid, original=True)) for i in found[1].get("isrcs") or ()}
     arrange["isrcs"] = {**{i: plan["isrc_family"][i] for i in mapped if i in plan["isrc_family"]}, **(arrange.get("isrcs") or {})}
-    part["typed"] = _typed_part(step["typed"], parsed, arrange)
+    part["typed"] = _typed_part(step["typed"], parsed, arrange, plan)
     part["versions"] = dataclean.lnv_versions(clean, parsed["songs"], songmerge.moves(decisions))
     # a recording put in Original gets no row of its own (the Original row has it), nor does a deleted one
     gone = {x for rid in plan["gone"] if (found := dataclean.part_of(clean, rid)) for x in found[1].get("sheet") or ()}

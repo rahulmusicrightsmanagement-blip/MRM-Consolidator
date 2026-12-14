@@ -4,6 +4,7 @@ import { CornerDownLeft, FileText, Music2, Search, User } from 'lucide-react'
 import { api } from '../lib/api'
 import { useOptionalClient } from '../lib/client'
 import type { ClientRow } from '../types'
+import { onBackdrop, usePopup } from './ui'
 
 interface Item { id: string; label: string; hint: string; kind: 'page' | 'work' | 'client'; go: () => void }
 
@@ -15,6 +16,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const navigate = useNavigate()
   const client = useOptionalClient()
   const input = useRef<HTMLInputElement>(null)
+  usePopup(open, onClose)   // Esc closes it (only it, when a popup is under it)
 
   useEffect(() => {
     if (!open) return
@@ -47,14 +49,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   if (!open) return null
   const choose = (i: Item) => { onClose(); i.go() }
   return (
-    <div className="palette-backdrop" onClick={onClose}>
+    <div className="palette-backdrop" onClick={onBackdrop(onClose)}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onClick={(e) => e.stopPropagation()}>
         <label className="palette-input">
           <Search size={18} />
           <input ref={input} value={query} placeholder={client ? 'Search works, MRM ID, ISWC, tune code, clients…' : 'Search clients…'}
             onChange={(e) => { setQuery(e.target.value); setIndex(0) }}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') onClose()
               if (e.key === 'ArrowDown') { e.preventDefault(); setIndex((i) => Math.min(i + 1, items.length - 1)) }
               if (e.key === 'ArrowUp') { e.preventDefault(); setIndex((i) => Math.max(i - 1, 0)) }
               if (e.key === 'Enter' && items[index]) choose(items[index])

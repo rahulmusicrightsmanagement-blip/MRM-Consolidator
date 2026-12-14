@@ -8,6 +8,8 @@ import { LIST_W, SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../../lib/
 import type { CleanDecisionIn } from '../../lib/api'
 import { useClient } from '../../lib/client'
 import { useToast } from '../../lib/toast'
+import { dropDraft, keepDraft, readDraft, useUnsaved } from '../../lib/unsaved'
+import type { Draft as KeptDraft } from '../../lib/unsaved'
 import { api } from '../../lib/api'
 import type { CaseKind, CaseRecord, ReviewCase, Stage1Done, Step1, TitleMode, TypedSong } from '../../types'
 import { list, n, norm } from './Block'
@@ -33,6 +35,7 @@ import { MapTo, RemarkPick } from './MapTo'
 import { remarkItems, remarkOf } from './remarkModel'
 import { UndoView } from './UndoView'
 import { AddSong } from './AddSong'
+import { typedBy, typedKind, typedPlace } from './addSongModel'
 import { saveBlob } from '../../lib/files'
 import { doneToday } from '../../lib/today'
 
@@ -97,6 +100,10 @@ const SORT_HINT: Partial<Record<Sort, string>> = { left1: 'Only the songs with 1
 const onlyLeft = (s: Sort) => s === 'left1' ? 1 : s === 'left2' ? 2 : 0
 /** One line of the list: a song name with every song it holds (f), one song or question (c), or the LNV-only songs. */
 type Item = { id: string; f?: Family; c?: ReviewCase; t?: TypedSong; lnvOnly?: boolean }
+/** v2.5.17: changes kept from before (a draft) with the ones made since – the later ones win. */
+const mergePending = (a: Pending, b: Pending): Pending => ({
+  link: { ...a.link, ...b.link }, picks: { ...a.picks, ...b.picks }, titles: { ...a.titles, ...b.titles }, vers: { ...a.vers, ...b.vers },
+  cls: { ...a.cls, ...b.cls }, at: { ...a.at, ...b.at }, vtype: { ...a.vtype, ...b.vtype }, tags: { ...a.tags, ...b.tags } })
 
 export default function SongReview({ d, save: rawSave, act, stage1, complete }: {
   d: Step1; save: (items: CleanDecisionIn[], hold?: Holds) => Promise<boolean>
@@ -174,16 +181,26 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
     const t = window.setTimeout(() => { void commit() }, 2500)
     return () => window.clearTimeout(t)
   }, [pending, flushing])   // eslint-disable-line react-hooks/exhaustive-deps
+  // v2.5.17: changes not saved yet – the window and the app's links ask before they are left; meanwhile they are kept
+  // in this browser for 24 hours (closed by mistake: offered back here next time)
+  const draftId = `review:${clientId}`
+  const discarded = useRef(false)
+  const [kept, setKept] = useState<KeptDraft<Pending> | null>(() => { const x = readDraft<Pending>(draftId); return x && pendingCount(x.data) ? x : null })
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (pendingCount(live.current.pending)) e.preventDefault() }
-    window.addEventListener('beforeunload', warn)
-    return () => {
-      window.removeEventListener('beforeunload', warn)
-      // leaving the step saves what waits
-      const { pending: snap, d: now, save: send } = live.current
-      if (pendingCount(snap)) void send(pendingItems(snap, now))
-    }
-  }, [])
+    if (kept) return   // (the draft of before stays until it is restored or discarded)
+    if (count) keepDraft(draftId, `${count} change${count > 1 ? 's' : ''} to the song review`, pending)
+    else dropDraft(draftId)
+  }, [pending, kept])   // eslint-disable-line react-hooks/exhaustive-deps
+  useUnsaved({ label: `${n(count)} change${count > 1 ? 's' : ''} to the song review`, count, save: () => commit(),
+    discard: () => { discarded.current = true; setPending(NO_PENDING); dropDraft(draftId) } })
+  useEffect(() => () => {
+    // leaving the step saves what waits (not when it was thrown away on purpose)
+    const { pending: snap, d: now, save: send } = live.current
+    if (!pendingCount(snap) || discarded.current) return
+    dropDraft(draftId)
+    void send(pendingItems(snap, now)).then((ok) => { if (!ok) keepDraft(draftId, `${pendingCount(snap)} changes to the song review`, snap) })
+  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  const restoreKept = () => { if (kept) { setPending((x) => mergePending(kept.data, x)); toast(`${n(pendingCount(kept.data))} changes brought back – they save in a moment`, 'good') } setKept(null) }
 
   const typed = useMemo(() => d.typed ?? [], [d])
   const loose = useMemo(() => d.cases.filter((c) => c.kind !== 'names' && c.kind !== 'twice' && !inFamilies(c) && !isNewRow(c) && !isDeleted(c)), [d])
@@ -424,6 +441,14 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
         <button ref={moreBtn} type="button" className={`rv-more-btn ${more ? 'on' : ''} ${stage1?.changed ? 'warn' : ''}`} onClick={() => setMore(!more)} aria-expanded={more} aria-haspopup="dialog"
           aria-label="Stage 1 LNV, summary and layout" title={`${stage1?.changed ? 'Answers changed since the step was completed – complete it again. ' : ''}Mark as completed, Download stage 1 LNV, which list, Download Excel, progress, the last updated song – and the layout: lock the song list or the sidebar, their width (H)`}><Ellipsis size={18} /></button>
       </div>
+      {/* v2.5.17: changes the window was closed on before they were saved – kept in this browser for 24 hours */}
+      {kept && (
+        <div className="draft-bar" role="status">
+          <Clock size={16} /><span><b>{n(pendingCount(kept.data))} change{pendingCount(kept.data) > 1 ? 's were' : ' was'} not saved</b> when this page was closed ({new Date(kept.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}). Kept in this browser for 24 hours.</span>
+          <button type="button" className="btn sm primary" onClick={restoreKept}><Undo2 size={14} />Bring them back</button>
+          <button type="button" className="btn sm ghost" onClick={() => { dropDraft(draftId); setKept(null) }}>Discard</button>
+        </div>
+      )}
 
       {/* the summary, over the songs while it is open: Esc, H or a click elsewhere closes it */}
       {more && <div ref={morePop} className="rv-pop" role="dialog" aria-label="Stage 1 LNV and summary">
@@ -581,7 +606,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
                 }
                 if (x.t) return (
                   <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
-                    <span className="sm-item-text"><b>{x.t.data.title}</b><small>Typed by you · in “{x.t.to_title}”</small></span><Check size={15} strokeWidth={2.5} className="rv-done" />
+                    <span className="sm-item-text"><b>{x.t.data.title}</b><small>Added by {typedBy(x.t)} · {typedPlace(x.t) === 'original' ? 'Original' : `Other version · ${typedKind(x.t)}`} · in “{x.t.to_title}”</small></span><Check size={15} strokeWidth={2.5} className="rv-done" />
                   </button>
                 )
                 const c = x.c!
@@ -606,9 +631,9 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
         </div>
         {sel?.lnvOnly ? <LnvOnly d={d} />
           : sel?.t ? <div className="sm-detail rv-case"><div className="sm-detail-top"><div className="sm-detail-nav"><h3>{sel.t.data.title}</h3><span className="grow" /></div>
-            <p className="rv-why">A song you typed: a new LNV row under “{sel.t.to_title}”.</p></div>
-            <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}>
-              {families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>}</TypedCard></div></div>
+            <p className="rv-why">A song typed with Add a song, in “{sel.t.to_title}” – {typedPlace(sel.t) === 'original' ? 'its Original (merged into the song’s row)' : `an Other version (${typedKind(sel.t)}) – a new LNV row`}. Open the song to move it or link it.</p></div>
+            <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}
+              head={families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>} /></div></div>
           : sel?.f ? <FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
             wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} gone={gone} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))}
             leaveGuard={leaveGuard} skipped={skipped.current} />

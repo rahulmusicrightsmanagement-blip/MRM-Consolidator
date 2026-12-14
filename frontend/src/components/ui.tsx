@@ -411,6 +411,37 @@ export function FileDrop({ title, hint, accept, fileName, busy, onFile, compact 
   )
 }
 
+/* ---------- popups, one over the other (v2.5.17) ---------- */
+
+// Every open popup – a drawer, a dialog, a menu that acts like one – in the order it opened. Esc closes only the top
+// one: a popup opened from another one (popup 1 → popup 2) closes back to it, never to the page underneath.
+type Layer = { close: { current: () => void } }
+const layers: Layer[] = []
+if (typeof window !== 'undefined') window.addEventListener('keydown', (e) => {
+  // (a box, a list or a menu that took the Esc for itself – its own popup stays)
+  if (e.key !== 'Escape' || e.defaultPrevented || !layers.length) return
+  e.preventDefault()
+  layers[layers.length - 1].close.current()
+})
+/** A popup on the stack while it is open: Esc closes it only when it is on top. Returns: is it on top now? */
+export function usePopup(open: boolean, onClose: () => void): () => boolean {
+  const close = useRef(onClose)
+  close.current = onClose
+  const me = useRef<Layer | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const layer: Layer = { close }
+    me.current = layer
+    layers.push(layer)
+    return () => { const i = layers.indexOf(layer); if (i >= 0) layers.splice(i, 1); if (me.current === layer) me.current = null }
+  }, [open])
+  return () => !!me.current && layers[layers.length - 1] === me.current
+}
+/** How many popups are open (the page's own keys keep still while there are). */
+export const popupsOpen = () => layers.length
+/** A backdrop's click: only a click on the backdrop itself closes its popup (not one that started inside it). */
+export const onBackdrop = (close: () => void) => (e: React.MouseEvent) => { if (e.target === e.currentTarget) close() }
+
 /* ---------- drawer ---------- */
 
 /** The details popup: 80% of the screen, centred over the page, which is dimmed and blurred behind it. Esc or a click
@@ -419,22 +450,19 @@ export function Drawer({ open, onClose, title, subtitle, children, actions }: {
   open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; children: ReactNode; width?: number; actions?: ReactNode
 }) {
   const ref = useRef<HTMLElement>(null)
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
+  usePopup(open, onClose)
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current() }
-    window.addEventListener('keydown', onKey)
     const before = document.activeElement as HTMLElement | null
     ref.current?.focus({ preventScroll: true })
     const overflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = overflow; before?.focus?.({ preventScroll: true }) }
+    return () => { document.body.style.overflow = overflow; before?.focus?.({ preventScroll: true }) }
   }, [open])
   if (!open) return null
   // in <body>: above the sidebar and every sticky bar, so the whole page is dimmed and blurred
   return createPortal(
-    <div className="drawer-backdrop pop-backdrop" onClick={onClose}>
+    <div className="drawer-backdrop pop-backdrop" onClick={onBackdrop(onClose)}>
       <aside ref={ref} tabIndex={-1} className="drawer pop" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <header className="drawer-head">
           <div className="grow">
@@ -622,16 +650,11 @@ export function ConfirmDialog({ open, title, children, confirmLabel = 'Delete', 
   tone?: 'danger' | 'primary'
 }) {
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onCancel() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, busy, onCancel])
+  usePopup(open, () => { if (!busy) onCancel() })
   if (!open) return null
   // on the page's top layer: a dialog opened from a menu or panel is not held under it
   return createPortal(
-    <div className="modal-backdrop" onClick={() => !busy && onCancel()}>
+    <div className="modal-backdrop" onClick={onBackdrop(() => { if (!busy) onCancel() })}>
       <div className="modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className={`modal-icon ${tone}`}>{tone === 'danger' ? <Trash2 size={20} /> : <Check size={20} />}</div>
         <h2>{title}</h2>
@@ -640,6 +663,34 @@ export function ConfirmDialog({ open, title, children, confirmLabel = 'Delete', 
           <Button variant="ghost" disabled={busy} onClick={onCancel} autoFocus>Cancel</Button>
           <Button variant={tone === 'danger' ? 'danger-solid' : 'primary'} disabled={busy} icon={busy ? <span className="spinner small" /> : tone === 'danger' ? <Trash2 size={15} /> : <Check size={15} />}
             onClick={async () => { setBusy(true); try { await onConfirm() } finally { setBusy(false) } }}>{confirmLabel}</Button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/* ---------- v2.5.17: changes not saved yet – asked before they are left ---------- */
+
+/** Save · Leave without saving · Stay: asked when a popup or a page with changes not saved is closed or left. */
+export function UnsavedDialog({ open, title = 'Save your changes?', children, saveLabel = 'Save', leaveLabel = 'Discard', onSave, onLeave, onStay }: {
+  open: boolean; title?: ReactNode; children?: ReactNode; saveLabel?: string; leaveLabel?: string
+  onSave: () => Promise<unknown> | void; onLeave: () => void; onStay: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  usePopup(open, () => { if (!busy) onStay() })
+  if (!open) return null
+  return createPortal(
+    <div className="modal-backdrop unsaved-backdrop" onClick={onBackdrop(() => { if (!busy) onStay() })}>
+      <div className="modal unsaved-dlg" role="alertdialog" aria-modal="true" aria-label="Changes not saved">
+        <div className="modal-icon primary"><AlertTriangle size={20} /></div>
+        <h2>{title}</h2>
+        <div className="modal-body">{children ?? <p>Some changes are not saved yet.</p>}</div>
+        <div className="modal-actions">
+          <Button variant="ghost" disabled={busy} onClick={onStay} autoFocus>Stay</Button>
+          <Button variant="danger" disabled={busy} onClick={onLeave} icon={<Trash2 size={15} />}>{leaveLabel}</Button>
+          <Button variant="primary" disabled={busy} icon={busy ? <span className="spinner small" /> : <Check size={15} />}
+            onClick={async () => { setBusy(true); try { await onSave() } finally { setBusy(false) } }}>{saveLabel}</Button>
         </div>
       </div>
     </div>,

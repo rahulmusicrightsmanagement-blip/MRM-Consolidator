@@ -1080,6 +1080,12 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
 
     header = [c.value for c in ws[1]]
     for t in (dsp or {}).get("typed", []):
+        if t.get("merged") is not None:   # v2.5.17: put in Original – merged into the song's one row, no row of its own
+            changes.append([t["merged"] if isinstance(t["merged"], int) else None, t["data"]["title"], "Added song (typed)",
+                            "Typed by the reviewer" + (f", added to '{t['data'].get('to_title')}'" if t["data"].get("to_title") else "")
+                            + " – Original: merged into the song's row (its title in the Alternative work name, its ISRC in the ISRC cell)"
+                            + f" (ISRC {t['data']['isrc']})"])
+            continue
         last += 1
         sn += 1
         o = t.get("original")
@@ -1090,7 +1096,8 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             if t["data"].get(f):
                 _put(ws, last, _column(ws, layout, f), t["data"][f], ADDED_FILL)
         answered[last] = "Typed by you"
-        track[last] = review.version_kind([t["data"]["title"]]) if o else "Original"
+        # v2.5.17: the kind of version picked for it (else what its title says) – Original when it is the song itself
+        track[last] = "Original" if t.get("place") == "original" or not o else (t["data"].get("kind") or review.version_kind([t["data"]["title"]]))
         changes.append([last, t["data"]["title"], "Added song (typed)", "Typed by the reviewer" + (f", added to '{o['title']}'" + (f" (row {o['row']})" if o.get("row") else "") if o else "")
                         + f" (ISRC {t['data']['isrc']})"])
         if arrange is not None and t.get("family"):

@@ -1,6 +1,7 @@
 """Songs the reviewer adds by typing them ("song:<id>" = typed): the form – every field of the client's own LNV – the
 check of what was typed, and the LNV row it becomes. Required: title, album, ISRC, at least one song link, and at least
-one composer or lyricist with a CAE / IPI number (every composer and lyricist needs one)."""
+one composer or lyricist (v2.5.17: a CAE / IPI number is optional – when typed it must be 8 to 11 digits). v2.5.17: where
+it goes – the song's Original (merged into its row) or an Other version of it (a row of its own, of a kind: Remix …)."""
 import re
 
 from .master import _key, read_layout
@@ -76,8 +77,6 @@ def clean(data, header):
                 wrong[g] = f"{label}: a CAE / IPI number has no name"
             if raw and len(ipi) != 11:
                 wrong[g] = f"{label} {name}: the CAE / IPI number must be 8 to 11 digits"
-            if not raw and g in ("composers", "authors"):
-                wrong[g] = f"{label} {name}: the CAE / IPI number is required"
             share = {}
             for s in ("perf", "mech"):
                 v = to_number(p.get(s))
@@ -90,9 +89,12 @@ def clean(data, header):
             wrong[g] = f"The LNV has room for {f['slots'][g]} {label.lower()}s"
         out["people"][g] = rows
     if not out["people"]["composers"] and not out["people"]["authors"]:
-        wrong.setdefault("composers", "At least one composer or lyricist with a CAE / IPI number is required")
+        wrong.setdefault("composers", "At least one composer or lyricist is required")
     more, known = data.get("more") if isinstance(data.get("more"), dict) else {}, {m["key"] for m in f["more"]}
     out["more"] = {k: clean_text(v)[:500] for k, v in more.items() if k in known and clean_text(v)}
+    # v2.5.17: Original (merged into the song's row) or Other version (a row of its own) – and the kind of version
+    out["place"] = "original" if data.get("place") == "original" else "version"
+    out["kind"] = text("kind", 60) if out["place"] == "version" else ""
     out["to"], out["to_title"] = text("to", 120), text("to_title")
     if not out["to"]:
         wrong["to"] = "The song it is added to is missing"
@@ -137,6 +139,8 @@ def write(ws, layout, header, row, sn, song, original, put, fill, cae):
               "YOUTUBE": ", ".join(tube), **({"WEBSITE1": rest[0], "WEBSITE2": ", ".join(rest[1:])} if "WEBSITE2" in at else {"WEBSITE1": ", ".join(rest)})}
     if original:
         values["VERSION"] = "MOD"
+    elif song.get("place") == "original":   # v2.5.17: the song itself, no Original row to merge into
+        values["VERSION"] = "ORI"
     values.update(song.get("more") or {})
     for k, v in values.items():
         col = at.get(k)

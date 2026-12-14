@@ -1,5 +1,11 @@
 # MRM changelog
 
+## 2.5.18 – 2026-12-14 (patch)
+- Added by you songs: pencil edit on each field, in the Other version / Original column and on the Added by you card
+
+## 2.5.17 – 2026-12-14 (patch)
+- Add a song: typed songs go into Original or Other version (with kind), shown there as “Added by <name>” and in Added by you; CAE / IPI optional; popups close back to the popup they came from; changes not saved are asked about on leaving and kept 24 hours
+
 ## 2.5.16 – 2026-12-11 (patch)
 - Add a song: tick several songs; Add to the song (to check) or Create new row; popup stays open
 
