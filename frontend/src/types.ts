@@ -698,7 +698,15 @@ export interface TypedData {
   /** v2.5.14: its Alternative work name and Alternate Film / album (optional, "A | B" for several) */
   alt_title?: string; alt_movie?: string
   people: Record<'composers' | 'authors' | 'singers' | 'publishers', TypedPerson[]>; more: Record<string, string>
+  /** v2.5.17: where it goes – the song's Original (merged into its row) or an Other version of it (a row of its own);
+   *  none yet: asked in the form (a song typed before: Other version) */
+  place?: TypedPlace | ''
+  /** v2.5.17: its kind of version (Remix, Lofi …) – Other version only */
+  kind?: string
+  /** v2.5.17: who added it – "Added by …" (set by the server) */
+  by?: string
 }
+export type TypedPlace = 'original' | 'version'
 export interface TypedSong { key: string; data: TypedData; record: CaseRecord; family: string | null; to: string; to_title: string; rows: number[]; add: string | null }
 export interface SongForm { more: { key: string; label: string }[]; slots: Record<string, number> }
 export interface ChangeT {

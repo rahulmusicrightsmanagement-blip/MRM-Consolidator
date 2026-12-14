@@ -4144,3 +4144,41 @@ body.resizing { cursor: col-resize; user-select: none; }
 .as-done > svg { flex: none; color: var(--good); }
 .as-done > span { flex: 1; }
 .as-tab-n { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 0.75rem; }
+
+/* v2.5.17: a typed song – where it goes (Original · Other version) and who added it; drafts kept; changes not saved */
+.as-place-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.as-place-o { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.as-place-o:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.as-place-o.on { border-color: var(--brand); background: var(--brand-soft); box-shadow: inset 0 0 0 1px var(--brand); }
+.as-place-o.on .keep-radio { border-color: var(--brand); background: radial-gradient(var(--brand) 0 3px, transparent 3.5px); }
+.as-place-o > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.as-place-o small { color: var(--muted); font-size: 0.8125rem; font-weight: 450; }
+.as-kind { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.as-kind-q { font-size: 0.875rem; font-weight: 650; }
+.as-typed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--border); border-left: 4px solid var(--brand); border-radius: var(--r); background: var(--surface); font-size: 0.875rem; }
+.as-typed-i { display: inline-flex; align-items: center; gap: 6px; }
+.as-kept { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--r); background: var(--info-bg); font-size: 0.875rem; }
+.as-kept > svg { flex: none; color: var(--info); } .as-kept > span { flex: 1; }
+.ty-place { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 0.78125rem; font-weight: 650; white-space: nowrap; }
+.ty-place.original { background: var(--good-bg); color: var(--good); }
+.ty-place.version { background: var(--violet-bg); color: var(--violet); }
+.ty-card.original { border-left-color: var(--good); }
+.ty-card.version { border-left-color: var(--violet); }
+.ty-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.ty-foot .fx-hint { flex-basis: 100%; }
+.ty-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.fx .fx-col.fx-tcol { background: color-mix(in srgb, var(--brand-soft) 60%, var(--surface)); }
+.fx-tcol .cv-badge.typed { align-self: flex-start; }
+.draft-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border)); border-radius: var(--r); background: var(--info-bg); font-size: 0.875rem; }
+.draft-bar > svg { flex: none; color: var(--info); } .draft-bar > span { flex: 1; min-width: 240px; }
+.unsaved-dlg .modal-actions { flex-wrap: wrap; }
+.unsaved-list { margin: 4px 0 8px; padding-left: 20px; }
+
+/* v2.5.17: a typed song's fields with their pencils – on its card in Added by you */
+.ty-card dl.ty-edit { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 20px; }
+.ty-card dl.ty-edit div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ty-card dl.ty-edit dt { font-size: 12px; }
+.ty-lv.busy .fe-btn { opacity: .45; pointer-events: none; }
+/* (the card's dl div rule is for its pairs – not the pencil's own boxes) */
+.ty-card dl.ty-edit dd .lv { display: block; }
+.ty-card dl.ty-edit dd .fe { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 8px; align-items: start; }

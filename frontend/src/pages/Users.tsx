@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { KeyRound, Shield, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
 import { AppShell } from '../components/AppShell'
-import { Badge, Button, Card, ConfirmDialog, PageHeader } from '../components/ui'
+import { Badge, Button, Card, ConfirmDialog, PageHeader, onBackdrop, usePopup } from '../components/ui'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { fmtDate } from '../lib/client'
@@ -23,6 +23,7 @@ export default function Users() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [resetting, setResetting] = useState<User | null>(null)
+  usePopup(!!resetting, () => setResetting(null))
   const [newPassword, setNewPassword] = useState('')
   const [resetError, setResetError] = useState<string | null>(null)
   const [removing, setRemoving] = useState<User | null>(null)
@@ -126,7 +127,7 @@ export default function Users() {
       </Card>
 
       {resetting && (
-        <div className="modal-backdrop" onClick={() => setResetting(null)}>
+        <div className="modal-backdrop" onClick={onBackdrop(() => setResetting(null))}>
           <form className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onSubmit={reset}>
             <h2>New password for {resetting.name || resetting.email}</h2>
             <div className="modal-body form-grid">

@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, ChevronRight, CircleCheck, Plus, Search, Trash2, X } from 'lucide-react'
-import { Drawer } from '../../components/ui'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, Check, ChevronRight, CircleCheck, Clock, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { Drawer, UnsavedDialog } from '../../components/ui'
+import { dropDraft, keepDraft, readDraft, useUnsaved } from '../../lib/unsaved'
+import { addKind, useKinds } from './kinds'
+import { versionKindOf } from './matchModel'
 import { ApiError, api } from '../../lib/api'
 import type { CleanDecisionIn } from '../../lib/api'
 import { useClient } from '../../lib/client'
 import type { RemarkChoice, ReviewCase, SongForm, Step1, TypedData, TypedSong } from '../../types'
 import { n, norm } from './Block'
-import { GROUPS, addToSongItems, blankPerson, blankSong, canAddToSong, canNewRow, homeOf, isrcOf, newRowPickItems, picksFor, picksWithIsrc, problems } from './addSongModel'
+import { GROUPS, addToSongItems, blankPerson, blankSong, canAddToSong, canNewRow, homeOf, isrcOf, newRowPickItems, picksFor, picksWithIsrc, problems, typedBy, typedKind, typedPlace } from './addSongModel'
 import type { Pick } from './addSongModel'
 import type { Family, Pending } from './Families'
 import { RemarkPick } from './MapTo'
@@ -27,6 +30,10 @@ export function AddSong({ f, families, loose, gone = [], d, p, edit, commit, act
   commit: (items: CleanDecisionIn[]) => Promise<boolean>; act: (work: () => Promise<unknown>) => Promise<boolean>
   close: () => void; done: (text: string) => void
 }) {
+  // v2.5.17: a song typed into this one can be corrected from here too – its Save or Cancel comes back here (the popup
+  // it was opened from), not to the page. Opened to correct one (edit), it closes when done.
+  const [editing, setEditing] = useState<TypedSong | null>(edit ?? null)
+  const outside = !!edit
   const [tab, setTab] = useState<'sheet' | 'type'>(edit ? 'type' : 'sheet')
   // the sheet's list: its search and the songs ticked – kept when the tab changes; the typed ISRC can tick one
   const [q, setQ] = useState('')
@@ -35,19 +42,53 @@ export function AddSong({ f, families, loose, gone = [], d, p, edit, commit, act
   const all = useMemo(() => picksFor(f, families, loose, p, gone), [f, families, loose, p, gone])
   const choose = (x: Pick) => { setSel((s) => s.includes(x.key) ? s : [...s, x.key]); setQ(x.isrcs[0] ?? x.title); setTab('sheet') }
   const hits = useCallback((isrc: string) => picksWithIsrc(isrc, all), [all])
+  // the form being typed: changes not saved are asked about before it is left (Save · Discard · Stay)
+  const typing = useRef<Typing | null>(null)
+  const [asking, setAsking] = useState<'close' | 'back' | null>(null)
+  const back = () => { setEditing(null); setTab('sheet') }
+  /** Done with the form (saved, cancelled, discarded): back to the list – or closed, when it was opened for it. */
+  const finish = () => { if (outside) close(); else back() }
+  const tryClose = () => { if (tab === 'type' && typing.current?.dirty) setAsking('close'); else close() }
+  const tryBack = () => { if (typing.current?.dirty) setAsking('back'); else finish() }
+  const go = (how: 'close' | 'back') => { setAsking(null); if (how === 'close') close(); else finish() }
+  // Esc / ✕ / a click outside: a song being corrected from the list goes back to the list; else the popup closes
+  const onClose = editing && !outside ? tryBack : tryClose
   return (
-    <Drawer open onClose={close} title={edit ? <>Edit “{edit.data.title}”</> : <>Add a song to “{f.title}”</>}
-      subtitle={<span className="muted">{edit ? 'A song you typed: it goes into the LNV as a new row.' : 'Tick the songs from the uploaded sheets – then add them to this song or give each a new row. Or type all its details.'}</span>}>
+    <Drawer open onClose={onClose} title={editing ? <>Edit “{editing.data.title}”</> : <>Add a song to “{f.title}”</>}
+      actions={editing && !outside ? <button type="button" className="btn sm ghost" onClick={tryBack} title="Back to Add a song (Esc)"><ArrowLeft size={14} />Back to the list</button> : undefined}
+      subtitle={<span className="muted">{editing ? `Added by ${typedBy(editing)} – ${typedPlace(editing) === 'original' ? 'the song’s Original' : `an Other version (${typedKind(editing)})`}. A change shows in Original / Other version and in Added by you.` : 'Tick the songs from the uploaded sheets – then add them to this song or give each a new row. Or type all its details.'}</span>}>
       <div className="rv-tabs as-tabs" role="tablist" aria-label="How to add the song">
-        <button type="button" role="tab" aria-selected={tab === 'sheet'} className={tab === 'sheet' ? 'on' : ''} onClick={() => setTab('sheet')}>{edit ? 'Choose from the sheet instead' : 'Choose from the sheet'}{sel.length > 0 && <b className="as-tab-n">{n(sel.length)}</b>}</button>
-        <button type="button" role="tab" aria-selected={tab === 'type'} className={tab === 'type' ? 'on' : ''} onClick={() => setTab('type')}>{edit ? 'Typed details' : 'Type all details'}</button>
+        <button type="button" role="tab" aria-selected={tab === 'sheet'} className={tab === 'sheet' ? 'on' : ''} onClick={() => setTab('sheet')}>{editing ? 'Choose from the sheet instead' : 'Choose from the sheet'}{sel.length > 0 && <b className="as-tab-n">{n(sel.length)}</b>}</button>
+        <button type="button" role="tab" aria-selected={tab === 'type'} className={tab === 'type' ? 'on' : ''} onClick={() => setTab('type')}>{editing ? 'Typed details' : 'Type all details'}</button>
       </div>
-      {tab === 'sheet' ? <FromSheet f={f} all={all} d={d} q={q} setQ={setQ} sel={sel} setSel={setSel} last={last} setLast={setLast} edit={edit} commit={commit} close={close} done={done} />
-        : <TypeSong f={f} edit={edit} hits={hits} choose={choose} commit={commit} act={act} close={close}
-          done={(t) => { done(t); if (!edit) { setLast(t); setTab('sheet') } }} />}
+      {/* v2.5.17: the songs typed into this one – corrected from here, back here when saved or cancelled */}
+      {tab === 'sheet' && !editing && f.typed.length > 0 && (
+        <div className="as-typed" aria-label="Songs added by typing">
+          <b>Typed into “{f.title}”</b>
+          {f.typed.map((t) => (
+            <span key={t.key} className="as-typed-i">
+              <span className={`ty-place ${typedPlace(t)}`}>{typedPlace(t) === 'original' ? 'Original' : `Other version · ${typedKind(t)}`}</span>
+              <b>{t.data.title}</b><small className="muted">added by {typedBy(t)}</small>
+              <button type="button" className="rv-text-btn" onClick={() => { setEditing(t); setTab('type') }} title="Correct it – Save or Cancel comes back here"><Pencil size={13} />Edit</button>
+            </span>))}
+        </div>
+      )}
+      {tab === 'sheet' ? <FromSheet f={f} all={all} d={d} q={q} setQ={setQ} sel={sel} setSel={setSel} last={last} setLast={setLast} edit={editing ?? undefined} commit={commit} close={finish} done={done} />
+        : <TypeSong key={editing?.key ?? 'new'} f={f} d={d} edit={editing ?? undefined} hits={hits} choose={choose} commit={commit} act={act} typing={typing} cancel={tryBack}
+          done={(t) => { done(t); if (editing) finish(); else { setLast(t); setTab('sheet') } }} />}
+      <UnsavedDialog open={!!asking} title={editing ? `Save the changes to “${editing.data.title}”?` : 'Save the song you typed?'}
+        saveLabel={editing ? 'Save' : 'Add the song'} leaveLabel="Discard"
+        onStay={() => setAsking(null)}
+        onLeave={() => { typing.current?.discard(); go(asking ?? 'back') }}
+        onSave={async () => { const how = asking ?? 'back'; if (await typing.current?.save()) go(how); else setAsking(null) }}>
+        <p>{editing ? 'What you changed is not saved yet.' : 'The song you are typing is not added yet.'} Save it, discard it, or stay to go on typing.</p>
+      </UnsavedDialog>
     </Drawer>
   )
 }
+
+/** v2.5.17: the form being typed, as the popup sees it – changed since it opened, saved, thrown away. */
+type Typing = { dirty: boolean; save: () => Promise<boolean>; discard: () => void }
 
 const KINDS = [['all', 'All'], ['here', 'In this song'], ['exact', 'Exact match'], ['possible', 'Possible match'], ['new', 'Not in the LNV'], ['gone', 'New row · Deleted']] as const
 type KindFilter = (typeof KINDS)[number][0]
@@ -147,24 +188,39 @@ function FromSheet({ f, all, d, q, setQ, sel, setSel, last, setLast, edit, commi
   )
 }
 
-function TypeSong({ f, edit, hits, choose, commit, act, close, done }: {
-  f: Family; edit?: TypedSong
+function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing }: {
+  f: Family; d: Step1; edit?: TypedSong
   /** v2.5.14: the songs of the sheets with this ISRC – the one typed is chosen from there instead */
   hits: (isrc: string) => Pick[]; choose: (x: Pick) => void
   commit: (items: CleanDecisionIn[]) => Promise<boolean>; act: (work: () => Promise<unknown>) => Promise<boolean>
-  close: () => void; done: (text: string) => void
+  /** Cancel: back to where it was opened from (asked first when something is typed) */
+  cancel: () => void; done: (text: string) => void
+  /** v2.5.17: the form as the popup sees it – to ask before it is left */
+  typing: { current: Typing | null }
 }) {
   const { clientId } = useClient()
   const [form, setForm] = useState<SongForm | null>(null)
   const [failed, setFailed] = useState('')
-  const [t, setT] = useState<TypedData>(() => {
+  const [start] = useState<TypedData>(() => {
     if (!edit) return blankSong(homeOf(f)?.answer.song ?? '', f.title)
     const b = blankSong(edit.data.to, edit.data.to_title)
     // (a song typed before v2.5.14 kept its Alternative work name among the other fields)
     const { ALTERNATEWORK: oldAlt = '', ...more } = edit.data.more ?? {}
     return { ...b, ...edit.data, alt_title: edit.data.alt_title || oldAlt, alt_movie: edit.data.alt_movie ?? '', more, links: edit.data.links.length ? edit.data.links : [''],
+      // (a song typed before v2.5.17: an Other version, as it was written)
+      place: typedPlace(edit), kind: edit.data.kind ?? '',
       people: Object.fromEntries(GROUPS.map((g) => [g.id, edit.data.people[g.id]?.length ? edit.data.people[g.id] : [blankPerson()]])) as TypedData['people'] }
   })
+  // v2.5.17: what was typed is kept in this browser for 24 hours until it is saved – a tab changed, the popup or the
+  // window closed by mistake: it is back when the form opens again
+  const draftId = `typed:${clientId}:${f.id}:${edit?.key ?? 'new'}`
+  const [kept, setKept] = useState(() => readDraft<TypedData>(draftId))
+  const [t, setT] = useState<TypedData>(() => kept?.data ?? start)
+  const [saved, setSaved] = useState(false)
+  const dirty = !saved && JSON.stringify(t) !== JSON.stringify(start)
+  useEffect(() => { if (dirty) keepDraft(draftId, `the song “${t.title || 'with no title yet'}” being typed`, t); else dropDraft(draftId) }, [t, dirty])   // eslint-disable-line react-hooks/exhaustive-deps
+  const kinds = useKinds(d.version_kinds)
+  const [newKind, setNewKind] = useState('')
   const [tried, setTried] = useState(false)
   const [server, setServer] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -179,16 +235,40 @@ function TypeSong({ f, edit, hits, choose, commit, act, close, done }: {
     const hit = await api.ipiLookup(x.name.trim()).catch(() => null)
     if (hit?.ipi) setT((y) => ({ ...y, people: { ...y.people, [g]: y.people[g].map((z, j) => (j === i && !z.ipi.trim() && z.name.trim() === x.name.trim() ? { ...z, ipi: hit.ipi } : z)) } }))
   }
-  const save = async () => {
+  // where it goes: the song's Original – merged into its row – or an Other version of it, a row of its own
+  const autoKind = versionKindOf([t.title])
+  const origRow = f.exact[0]?.rows[0]
+  const origSolo = (f.solos ?? []).find((x) => x.cls === 'exact')
+  const origNote = origRow != null ? `Merged into the Original, LNV row ${origRow} – its title goes into the Alternative work name, its ISRC into the ISRC cell`
+    : origSolo ? `Merged into the Original’s new row (“${value(origSolo.r.fields.Title)}”) – its title in the Alternative work name, its ISRC in the ISRC cell`
+      : 'No Original yet – it becomes the song’s row (a new row in the LNV)'
+  const placeText = (x: TypedData) => x.place === 'original' ? 'Original' : `Other version · ${x.kind || versionKindOf([x.title])}`
+  const save = async (): Promise<boolean> => {
     setTried(true)
-    if (Object.keys(problems(t)).length) { window.setTimeout(() => document.querySelector('.as-form .bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0); return }
+    if (Object.keys(problems(t)).length) { window.setTimeout(() => document.querySelector('.as-form .bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0); return false }
     setBusy(true)
     let fields: Record<string, string> | undefined
-    const ok = await commit([]) && await act(() => api.saveSong(clientId, { ...t, isrc: isrcOf(t.isrc) },
-      { songs: [{ key: f.id, title: f.title }], text: edit ? `Typed song “${t.title}” corrected` : `Song typed and added: “${t.title}”` }, edit?.key)
+    const data = { ...t, isrc: isrcOf(t.isrc), kind: t.place === 'version' ? t.kind || autoKind : '' }
+    const ok = await commit([]) && await act(() => api.saveSong(clientId, data,
+      { songs: [{ key: f.id, title: f.title }], text: edit ? `Typed song “${t.title}” corrected` : `Song typed and added: “${t.title}” – ${placeText(data)}` }, edit?.key)
       .catch((e) => { if (e instanceof ApiError && e.fields) fields = e.fields; throw e }))
     setBusy(false)
-    if (ok) { done(edit ? `“${t.title}” is corrected` : `“${t.title}” is added to “${f.title}” – a new LNV row`); if (edit) close() } else if (fields) setServer(fields)
+    if (ok) {
+      setSaved(true)
+      dropDraft(draftId)
+      done(edit ? `“${t.title}” is corrected – ${placeText(data)}` : `“${t.title}” is added to “${f.title}” – ${data.place === 'original' ? 'Original (merged into its row)' : `Other version · ${data.kind}, a new LNV row`}`)
+    } else if (fields) setServer(fields)
+    return ok
+  }
+  typing.current = { dirty, save, discard: () => { dropDraft(draftId); setSaved(true) } }
+  useEffect(() => () => { typing.current = null }, [])   // (another tab: the form is not on screen – its draft is kept)
+  // v2.5.17: leaving the page while it is typed asks too (the window: the browser asks)
+  useUnsaved({ label: edit ? `Changes to the typed song “${edit.data.title}”` : `The song “${t.title || 'with no title yet'}” being typed`, count: dirty ? 1 : 0,
+    save, discard: () => { dropDraft(draftId); setSaved(true) } })
+  const addKindNow = async () => {
+    const name = newKind.trim()
+    if (!name) return
+    try { const k = await addKind(name, kinds); put({ place: 'version', kind: k }); setNewKind('') } catch (e) { setServer({ place: (e as Error).message }) }
   }
   const field = (k: 'title' | 'album' | 'isrc' | 'alt_title' | 'alt_movie', label: string, ph: string, must = true) => (
     <label className={`as-f ${wrong[k] ? 'bad' : ''}`}><span>{label} {must ? <i className="as-req">required</i> : <i className="as-opt">optional</i>}</span>
@@ -213,6 +293,36 @@ function TypeSong({ f, edit, hits, choose, commit, act, close, done }: {
             </button>))}
         </div>
       )}
+      {kept && JSON.stringify(kept.data) !== JSON.stringify(start) && (
+        <p className="as-kept" role="status"><Clock size={15} /><span>What you typed before is back ({new Date(kept.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}) – kept in this browser for 24 hours until it is saved.</span>
+          <button type="button" className="rv-text-btn" onClick={() => { setKept(null); setT(start) }}>Start again</button></p>
+      )}
+      {/* v2.5.17: where it goes – asked: the song's Original, or an Other version of it (and what kind) */}
+      <fieldset className={`as-set as-place ${wrong.place ? 'bad' : ''}`}>
+        <legend>Where does it go? <i className="as-req">required</i></legend>
+        <div className="as-place-opts" role="radiogroup" aria-label="Where the song goes">
+          <button type="button" role="radio" aria-checked={t.place === 'original'} className={`as-place-o ${t.place === 'original' ? 'on' : ''}`} onClick={() => put({ place: 'original', kind: '' })}>
+            <i className="keep-radio" aria-hidden /><span><b>Original</b><small>The song itself. {origNote}.</small></span></button>
+          <button type="button" role="radio" aria-checked={t.place === 'version'} className={`as-place-o ${t.place === 'version' ? 'on' : ''}`} onClick={() => put({ place: 'version', kind: t.kind || autoKind })}>
+            <i className="keep-radio" aria-hidden /><span><b>Other version</b><small>A remix, lofi, unplugged … – a row of its own in the LNV, under the song’s Original.</small></span></button>
+        </div>
+        {t.place === 'version' && (
+          <div className="as-kind">
+            <span className="as-kind-q">What kind of version is it?</span>
+            <div className="kind-grid" role="radiogroup" aria-label="Kinds of version">
+              {(t.kind && !kinds.includes(t.kind) ? [...kinds, t.kind] : kinds).map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={(t.kind || autoKind) === k} className={`kind-o ${(t.kind || autoKind) === k ? 'on' : ''}`} onClick={() => put({ kind: k })}>
+                  <i className="keep-radio" aria-hidden /><span>{k}{k === autoKind && <small>from the title</small>}</span></button>))}
+            </div>
+            <div className="kind-add">
+              <input value={newKind} maxLength={60} onChange={(e) => setNewKind(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addKindNow() } }}
+                placeholder="Another kind – type it (for every user)" aria-label="A new kind of version" />
+              <button type="button" className="btn sm" disabled={!newKind.trim()} onClick={() => void addKindNow()}><Plus size={14} />Add</button>
+            </div>
+          </div>
+        )}
+        {wrong.place && <small>{wrong.place}</small>}
+      </fieldset>
       <fieldset className={`as-set ${wrong.links ? 'bad' : ''}`}>
         <legend>Song links <i className="as-req">required</i></legend>
         {t.links.map((u, i) => (
@@ -224,7 +334,7 @@ function TypeSong({ f, edit, hits, choose, commit, act, close, done }: {
       </fieldset>
       {GROUPS.map((g) => (
         <fieldset key={g.id} className={`as-set ${wrong[g.id] ? 'bad' : ''}`}>
-          <legend>{g.label}s {g.must ? <i className="as-req">CAE / IPI required</i> : <i className="as-opt">optional</i>}</legend>
+          <legend>{g.label}s {g.must ? <i className="as-opt">a composer or lyricist needed · CAE / IPI optional</i> : <i className="as-opt">optional</i>}</legend>
           {t.people[g.id].map((x, i) => (
             <div key={i} className="as-line as-person">
               <input className="as-name" value={x.name} onChange={(e) => person(g.id, i, { name: e.target.value })} onBlur={() => void lookup(g.id, i)} placeholder={`${g.label} name`} aria-label={`${g.label} ${i + 1} name`} />
@@ -244,8 +354,8 @@ function TypeSong({ f, edit, hits, choose, commit, act, close, done }: {
           <label key={m.key} className="as-f"><span>{m.label}</span><input value={t.more[m.key] ?? ''} onChange={(e) => put({ more: { ...t.more, [m.key]: e.target.value } })} aria-label={m.label} /></label>))}</div>
       </details>
       {Object.keys(wrong).length > 0 && <p className="as-wrong" role="alert">{n(Object.keys(wrong).length)} field{Object.keys(wrong).length > 1 ? 's need' : ' needs'} a look: {Object.values(wrong).join(' · ')}</p>}
-      <div className="as-foot"><button type="submit" className="btn primary" disabled={busy}>{busy ? <span className="spinner small" /> : <Check size={15} />}{edit ? 'Save' : 'Add to this song'}</button>
-        <button type="button" className="btn ghost" onClick={close}>Cancel</button></div>
+      <div className="as-foot"><button type="submit" className="btn primary" disabled={busy}>{busy ? <span className="spinner small" /> : <Check size={15} />}{edit ? 'Save' : t.place ? `Add to this song · ${placeText(t)}` : 'Add to this song'}</button>
+        <button type="button" className="btn ghost" onClick={cancel} title={edit ? 'Back without saving' : 'Back to Choose from the sheet'}>Cancel</button></div>
     </form>
   )
 }

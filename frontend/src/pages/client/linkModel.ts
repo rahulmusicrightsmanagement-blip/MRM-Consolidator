@@ -1,9 +1,10 @@
 import type { CleanDecisionIn } from '../../lib/api'
-import type { CaseRecord, ReviewCase, Step1 } from '../../types'
+import type { CaseRecord, ReviewCase, Step1, TypedSong } from '../../types'
 import { list, norm } from './Block'
 import { value } from './CaseParts'
 import { familyKey } from './Families'
 import type { Family, Group, Solo } from './Families'
+import { typedLinkKey, typedPlace } from './addSongModel'
 
 /** v2.5.14: a match that is also an other version of other songs – a medley, a mashup, a song of two films: the
  *  reviewer links it to each of them. It stays where it is in its own song; in each song it is linked to it shows as an
@@ -70,6 +71,8 @@ export const originalGroupOf = (f: Pick<Family, 'exact' | 'groups' | 'main'>): G
 
 /** One match of another song linked to this one: shown here as an Other version. */
 export type LinkedIn = { key: string; keys: string[]; from: { id: string; title: string }; title: string; rows: number[]; r?: CaseRecord; g?: Group; x?: Solo
+  /** v2.5.17: a song typed by a reviewer (its own new row) */
+  t?: TypedSong
   /** where it is in its own song */
   where: string; isrc: string; film: string
   /** it is its own song's Original (a song Not in the LNV itself): its Orginal Title names only the songs linked */
@@ -105,6 +108,12 @@ export function linkedTo(me: string, skip: string | null, families: Family[], vo
       if (has(keys)) out.push({ key: `${x.id}|m${r.id}`, keys, from: x, r, x: s, rows: [], title: value(r.fields.Title),
         where: s?.cls ? SECTION[s.cls] : s ? 'To check' : 'Beside no LNV row', isrc: list(r.fields.ISRC)[0] ?? '', film: value(r.fields['Film / album']),
         own: !orig && !!s && (s.key === x.solos.find((y) => y.cls === 'exact')?.key || s.key === x.mainSolo?.key) })
+    }
+    // v2.5.17: the songs typed by a reviewer into it, as Other versions (a row of their own each)
+    for (const t of x.typed ?? []) {
+      const keys = [typedLinkKey(t)]
+      if (typedPlace(t) === 'version' && has(keys)) out.push({ key: `${x.id}|${t.key}`, keys, from: x, t, rows: [], title: t.data.title,
+        where: 'Other version · added by a reviewer', isrc: list(t.record.fields.ISRC)[0] ?? '', film: t.data.album, own: false })
     }
   }
   // the songs Not in the LNV and sent to a new row: each its own Original, linked by its main recording

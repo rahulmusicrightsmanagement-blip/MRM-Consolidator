@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Check, CircleCheckBig, Eye, Flag, RotateCcw, Search, X } from 'lucide-react'
-import { Button, ConfirmDialog, Dropdown, FileButton, InfoTip } from '../../components/ui'
+import { Button, ConfirmDialog, Dropdown, FileButton, InfoTip, onBackdrop, usePopup } from '../../components/ui'
 import { api } from '../../lib/api'
 import type { LnvOrder, LnvPreviewT, LnvRows } from '../../lib/api'
 import { fmtDate } from '../../lib/client'
@@ -91,11 +91,7 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
     })()
     return () => { live = false }
   }, [key])   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [close])
+  usePopup(true, close)
   const ready = got?.key === key ? got : null
   const data = ready?.data
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -112,7 +108,7 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
   }
   const wide = (c: string) => ['Work*', 'Alternate Work', 'Movie Name *', 'Alternate Movie Name', 'Orginal Title', 'Singer', 'Composer', 'Lyricist', 'Publisher', 'Remark'].includes(c)
   return createPortal(
-    <div className="modal-backdrop" onClick={close}>
+    <div className="modal-backdrop" onClick={onBackdrop(close)}>
       <div className="modal lp lpa" role="dialog" aria-modal="true" aria-label="The stage 1 LNV before downloading it" onClick={(e) => e.stopPropagation()}>
         <header className="lp-head">
           <div className="modal-icon primary"><Eye size={20} /></div>

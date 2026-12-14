@@ -107,11 +107,14 @@ test('a typed song is checked, and listed under New row', () => {
 
 test('a song typed: what is required', () => {
   const t = blankSong('A', 'Alpha')
-  assert.deepEqual(Object.keys(problems(t)).sort(), ['album', 'composers', 'isrc', 'links', 'title'])
-  const ok = { ...t, title: 'T', album: 'A', isrc: 'in-h10-05-10220', links: ['https://open.spotify.com/track/1', ''], people: { ...t.people, composers: [{ name: 'X', ipi: '513185379' }] } }
+  // (v2.5.17: where it goes – Original or Other version – is asked too)
+  assert.deepEqual(Object.keys(problems(t)).sort(), ['album', 'composers', 'isrc', 'links', 'place', 'title'])
+  const ok = { ...t, title: 'T', album: 'A', isrc: 'in-h10-05-10220', links: ['https://open.spotify.com/track/1', ''], people: { ...t.people, composers: [{ name: 'X', ipi: '513185379' }] }, place: 'version' as const }
   assert.deepEqual(problems(ok), {})
   assert.ok(problems({ ...ok, isrc: '12' }).isrc && problems({ ...ok, links: ['spotify'] }).links)
-  assert.match(problems({ ...ok, people: { ...ok.people, authors: [{ name: 'Y', ipi: '' }] } }).authors, /CAE \/ IPI number is required/)
+  // v2.5.17: a CAE / IPI number is optional – when typed it must still be 8 to 11 digits
+  assert.deepEqual(problems({ ...ok, people: { ...ok.people, authors: [{ name: 'Y', ipi: '' }] } }), {})
+  assert.ok(problems({ ...ok, people: { ...ok.people, authors: [{ name: 'Y', ipi: '12' }] } }).authors)
   assert.deepEqual(problems({ ...ok, people: { ...ok.people, singers: [{ name: 'Y', ipi: '' }] } }), {})
   assert.ok(problems({ ...ok, people: { ...ok.people, composers: [{ name: 'X', ipi: '513185379', perf: '120' }] } }).composers)
 })

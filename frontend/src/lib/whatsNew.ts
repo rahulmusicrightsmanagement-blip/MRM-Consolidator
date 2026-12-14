@@ -2,6 +2,19 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.5.18': [
+    'Added by <name> column: every field has its pencil now – like the LNV and Muso columns.',
+    'The same pencils on its card in Added by you – a change shows in both places.',
+    'Language, Type of Work and Work type: picked from the list, like any other version.',
+  ],
+  '2.5.17': [
+    'Add a song → Type all details: asks where it goes – Original, or Other version and its kind.',
+    'A typed song shows in Original / Other version as “Added by <name>”, and in Added by you.',
+    'One song, both places: move it, change its kind, edit or link it from either one.',
+    'Composers and lyricists: the CAE / IPI number is optional now.',
+    'Popups: closing or saving a popup opened from another goes back to that one, not the page.',
+    'Leaving with unsaved changes asks: Save, Discard or Stay – a closed window keeps them 24 h.',
+  ],
   '2.5.16': [
     'Add a song: tick several songs at once – then one click for all of them.',
     '“Add to <song>” (Original named): they go to its To check – Original, Other version or New row.',

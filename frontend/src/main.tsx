@@ -1,6 +1,6 @@
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, Navigate, RouterProvider, useNavigate, useParams } from 'react-router-dom'
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useNavigate, useParams } from 'react-router-dom'
 import './index.css'
 import { api } from './lib/api'
 import { ToastProvider } from './lib/toast'
@@ -11,6 +11,7 @@ import Account from './pages/Account'
 import Tracker from './pages/Tracker'
 import { ErrorPage } from './components/ErrorPage'
 import { HintLayer } from './components/HintLayer'
+import { UnsavedGuard } from './lib/unsaved'
 import ClientLayout from './pages/client/ClientLayout'
 import ClientHome from './pages/client/ClientHome'
 import Consolidate from './pages/client/Consolidate'
@@ -37,7 +38,12 @@ function RunRedirect() {
 // Login → clients → add client (details · the LNV and the Muso export) → the client's flow: 1 files · 2 Muso vs LNV
 // (stage 1 LNV) · 3 LNV vs IPRS (stage 2 LNV; the IPRS report is added there) · 4 final LNV. "LNV vs IPRS" (/iprs)
 // lists the clients whose step 2 is completed. Follow-up tasks, the catalogue and the society workspaces sit beside it.
-const router = createBrowserRouter([{ errorElement: <ErrorPage />, children: [
+/** v2.5.17: every page – and, over it, the question asked before leaving one with changes not saved. */
+function Root() {
+  return <><Outlet /><UnsavedGuard /></>
+}
+
+const router = createBrowserRouter([{ element: <Root />, errorElement: <ErrorPage />, children: [
   { path: '/login', element: <Login /> },
   { element: <RequireAuth />, children: [
     { path: '/', element: <Tracker /> },

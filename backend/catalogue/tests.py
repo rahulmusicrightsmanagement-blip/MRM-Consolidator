@@ -1996,7 +1996,7 @@ class SongWorkTests(TestCase):
         self.assertEqual(set(bad), {"title", "album", "isrc", "links", "composers"})
         bad = self._send("songs/", {"data": {**self.TYPED, "isrc": "123", "links": ["not a link"],
                                             "people": {"composers": [{"name": "X"}], "authors": [{"name": "Y", "ipi": "12"}]}}}, 422)["fields"]
-        self.assertEqual(set(bad), {"isrc", "links", "composers", "authors"})
+        self.assertEqual(set(bad), {"isrc", "links", "authors"})   # (v2.5.17: a CAE / IPI number is optional – a wrong one is not)
         # an ISRC one of the sheets has is chosen from the sheet
         self.assertIn("LNV row 4", self._send("songs/", {"data": {**self.TYPED, "isrc": "INAB12300001"}}, 422)["fields"]["isrc"])
         self.assertIn("Brand New Hit", self._send("songs/", {"data": {**self.TYPED, "isrc": "INXY12300099"}}, 422)["fields"]["isrc"])
