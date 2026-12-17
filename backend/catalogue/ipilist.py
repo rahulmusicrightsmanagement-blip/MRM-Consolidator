@@ -33,10 +33,10 @@ def version():
     return IpiUpload.objects.order_by("-id").values_list("id", flat=True).first() or 0
 
 
-def index():
+def index(v=None):
     """The IPI / CAE list ready for lookups – kept in memory (and in the cache for the other workers) until the list
-    changes. ipi.EMPTY when there is no list."""
-    v = version()
+    changes. ipi.EMPTY when there is no list. v: its version, when it was asked for already."""
+    v = version() if v is None else v
     if _index["version"] == v:
         return _index["index"]
     with _lock:

@@ -7,12 +7,16 @@ import type { ReviewItem } from '../../lib/model'
 import { samePerson } from '../../lib/names'
 import { useRun } from '../../lib/run'
 import { useStored } from '../client/SongReview'
+import { useToast } from '../../lib/toast'
 import { dropDraft, keepDraft, readDraft, useUnsaved } from '../../lib/unsaved'
+import { Busy, SongTaken, useOthers, useWorking } from '../../lib/working'
+import { firstFree, grouped, holdsFor, nextFree, workKey } from '../../lib/workingModel'
 import type { Draft as KeptDraft } from '../../lib/unsaved'
 import type { Candidate, Contributor, IprsWork, MasterPerson, MasterSong } from '../../types'
 
-/** A decision made on screen, sent to the server in batches (one reprocessing instead of one per click). */
-type Pending = { action: 'link'; rows: number[]; alt: boolean } | { action: 'new'; rows: number[] }
+/** A decision made on screen, sent to the server in batches (one reprocessing instead of one per click).
+ *  rev (v2.6.0): the save that was on screen when it was made. */
+type Pending = ({ action: 'link'; rows: number[]; alt: boolean } | { action: 'new'; rows: number[] }) & { rev?: number }
 type Confidence = 'strong' | 'likely' | 'weak'
 type View = 'todo' | 'ready'
 const AUTO_SAVE = 20
@@ -134,7 +138,8 @@ function Comparison({ work, song, option }: { work: IprsWork; song: MasterSong; 
 
 /** Step "Map with master": the IPRS works that wait for a person, one at a time, side by side with our master. */
 export function SuggestionReview() {
-  const { model, payload, saveDecisions, busy, decide } = useRun()
+  const { model, payload, saveDecisions, busy, decide, reload } = useRun()
+  const toast = useToast()
   const items = useMemo(() => model?.review ?? [], [model])
   const songs = useMemo(() => new Map((payload?.result.master?.songs ?? []).map((s) => [s.row, s])), [payload])
   const [pending, setPending] = useState<Record<string, Pending>>({})
@@ -153,7 +158,16 @@ export function SuggestionReview() {
   const q = norm(query)
   const visible = (view === 'todo' ? todo : ready).filter((i) => !q || norm(i.title).includes(q)
     || norm(songs.get(suggestedRow(i) ?? 0)?.title).includes(q) || i.id.includes(query.trim()))
-  const item = items.find((i) => i.id === cursor) ?? visible[0] ?? null
+  // v2.6.0: one song, one person – the song on screen and those answered here but not saved yet are kept for this user
+  const runId = payload?.run.id
+  const { heldBy } = useOthers()
+  const takenBy = (i: ReviewItem) => heldBy(workKey(runId ?? 0, i.id))
+  const free = (i: ReviewItem) => !takenBy(i)
+  const opened = useRef({ list: '', id: '' })
+  const item = items.find((i) => i.id === cursor) ?? firstFree(visible, `${view} ${q}`, (i) => !free(i), opened)
+  const holds = holdsFor(...[item, ...ready].map((i) => i && { key: workKey(runId ?? 0, i.id), title: i.title }))
+  const { stale } = useWorking({ holds, rev: payload?.rev, stage: 2, reload, ready: !busy })
+  const taken = item ? takenBy(item) : undefined
   const options = item ? optionsOf(item) : []
   const row = item ? picked[item.id] ?? suggestedRow(item) : null
   const option = options.find((c) => c.row === row)
@@ -181,13 +195,17 @@ export function SuggestionReview() {
   const save = useCallback(async (which = pendingRef.current) => {
     const entries = Object.entries(which)
     if (!entries.length) return true
-    const decisions: DecisionItem[] = entries.map(([id, p]) => p.action === 'link'
-      ? { internal_no: id, master_row: p.rows[0], also_rows: p.rows.slice(1) } : { internal_no: id, action: 'new', rejected_rows: p.rows })
-    const edits: MasterEditIn[] = entries.flatMap(([id, p]) => p.action === 'link' && p.alt
-      ? p.rows.filter((r) => needsAlt(model?.works.get(id), r)).map((r) => ({ master_row: r, field: 'Alternate title', internal_no: id, choice: 'iprs' as const })) : [])
-    const ok = !!(await saveDecisions(decisions, edits))
-    if (ok) setPending((cur) => Object.fromEntries(Object.entries(cur).filter(([id]) => !(id in which))))
-    return ok
+    // those made on the same save together – one request, nearly always
+    for (const [rev, group] of grouped(entries, ([, p]) => p.rev)) {
+      const decisions: DecisionItem[] = group.map(([id, p]) => p.action === 'link'
+        ? { internal_no: id, master_row: p.rows[0], also_rows: p.rows.slice(1) } : { internal_no: id, action: 'new', rejected_rows: p.rows })
+      const edits: MasterEditIn[] = group.flatMap(([id, p]) => p.action === 'link' && p.alt
+        ? p.rows.filter((r) => needsAlt(model?.works.get(id), r)).map((r) => ({ master_row: r, field: 'Alternate title', internal_no: id, choice: 'iprs' as const })) : [])
+      if (!(await saveDecisions(decisions, edits, rev))) return false
+      const sent = new Map(group)
+      setPending((cur) => Object.fromEntries(Object.entries(cur).filter(([id, p]) => sent.get(id) !== p)))
+    }
+    return true
   }, [saveDecisions]) // eslint-disable-line react-hooks/exhaustive-deps
   // Leaving the step (or the page) never loses decisions.
   const saveRef = useRef(save)
@@ -196,7 +214,6 @@ export function SuggestionReview() {
   useEffect(() => () => { if (Object.keys(pendingRef.current).length && !discarded.current) void saveRef.current(pendingRef.current) }, [])
   // v2.5.17: answers not saved yet – asked before the page is left (the window: the browser asks), and kept in this
   // browser for 24 hours meanwhile (closed by mistake: offered back next time)
-  const runId = payload?.run.id
   const draftId = runId != null ? `iprs:${runId}` : null
   const [kept, setKept] = useState<KeptDraft<Record<string, Pending>> | null>(null)
   useEffect(() => { if (draftId) { const x = readDraft<Record<string, Pending>>(draftId); setKept(x && Object.keys(x.data).length ? x : null) } }, [draftId])
@@ -210,12 +227,12 @@ export function SuggestionReview() {
     discard: () => { discarded.current = true; setPending({}); if (draftId) dropDraft(draftId) } })
 
   const nextAfter = (id: string, remaining: ReviewItem[]) => {
-    const list = remaining.filter((i) => i.id !== id)
+    const list = remaining.filter((i) => i.id !== id && free(i))
     const at = visible.findIndex((i) => i.id === id)
     return (visible.slice(at + 1).find((i) => list.includes(i)) ?? list[0])?.id ?? null
   }
   const record = (patch: Record<string, Pending>) => {
-    const next = { ...pending, ...patch }
+    const next = { ...pending, ...Object.fromEntries(Object.entries(patch).map(([id, p]) => [id, { ...p, rev: payload?.rev }])) }
     setPending(next)
     if (Object.keys(next).length >= AUTO_SAVE && !busy) void save(next)
   }
@@ -239,28 +256,33 @@ export function SuggestionReview() {
   const undo = (id: string) => setPending((cur) => { const n = { ...cur }; delete n[id]; return n })
   const move = (d: number) => {
     const at = visible.findIndex((i) => i.id === item?.id)
-    const n = visible[Math.min(Math.max(at + d, 0), visible.length - 1)]
+    const n = visible[nextFree(visible, at, d, (i) => !free(i))]
     if (n) setCursor(n.id)
   }
 
   const bulk = (mode: 'accept' | 'new', ids: string[]) => {
     const patch: Record<string, Pending> = {}
+    let left = 0
     for (const id of ids) {
       const i = items.find((x) => x.id === id)
       if (!i) continue
+      if (!free(i)) { left += 1; continue }
       const rows = sameRows(i)
       if (mode === 'new') patch[id] = newPatch(i)
       else if (rows.length) patch[id] = linkPatch(rows, rows.some((r) => needsAlt(model?.works.get(id), r)))
     }
     record(patch)
     setSelected(new Set())
+    if (left) toast(`${left} song${left === 1 ? ' is' : 's are'} left out – somebody is working on ${left === 1 ? 'it' : 'them'}`, 'info')
   }
-  const strong = todo.filter((i) => conf.get(i.id) === 'strong')
+  const strong = todo.filter((i) => conf.get(i.id) === 'strong' && free(i))
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (asking || (e.target as HTMLElement).closest('input, select, textarea, .drawer') || e.metaKey || e.ctrlKey || e.altKey) return
       const k = e.key.toLowerCase()
+      // somebody else's song: only on to another one
+      if (taken && !['s', 'j', 'k', '?', 'arrowdown', 'arrowup'].includes(k)) return
       if (k === 'a' || k === 'enter') { e.preventDefault(); if (decided) return; accept() }
       else if (k === 'n') { e.preventDefault(); if (!decided) markNew() }
       else if (k === 's') { e.preventDefault(); skip() }
@@ -347,6 +369,7 @@ export function SuggestionReview() {
                   <div className="grow">
                     <strong>{i.title}</strong>
                     <span className="sg-sub">{p?.action === 'new' ? 'New song – not in our master' : <>{norm(target) !== norm(i.title) && <><ChevronRight size={11} />{target ?? 'no suggestion'}{r ? ' · ' : ''}</>}{r ? `row ${r}` : ''}{rs.length > 1 ? ` + ${rs.length - 1} more` : ''}</>}</span>
+                    {takenBy(i) && <Busy who={takenBy(i)!} />}
                   </div>
                   {p ? <span className={`sg-done ${p.action}`}>{p.action === 'link' ? <><Check size={11} />Same</> : <><FilePlus2 size={11} />New</>}</span>
                     : <span className={`conf ${c}`}>{CONF_LABEL[c]}</span>}
@@ -358,7 +381,9 @@ export function SuggestionReview() {
         </aside>
 
         <div className="sg-panel">
-          {item && work ? (
+          {item && taken ? <SongTaken who={taken} title={item.title} next={nextAfter(item.id, visible) ? skip : null} />
+            : item && stale ? <div className="x-loading" role="status"><span className="spinner" />{stale.by || 'Somebody'} changed this song – their answer is loading…</div>
+            : item && work ? (
             <>
               <div className="sg-panel-head">
                 <h3>{item.title}</h3>

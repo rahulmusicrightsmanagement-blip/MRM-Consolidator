@@ -1,14 +1,20 @@
 import type {
-  ChangeT, CleanChoice, CompletedCount, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
+  ChangeT, CleanChoice, CompletedCount, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, PersonT, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
 } from '../types'
 import { noteServerVersion } from './release'
+import { askAgain, noteTrouble } from './server'
+import { PAGE } from './page'
+import type { BlockedT, ChangedT, SongHold, WorkerT } from './workingModel'
 
 export class ApiError extends Error {
   checks?: { label: string; passed: boolean; detail: string }[]
   /** what is wrong, per field of the form that was sent */
   fields?: Record<string, string>
-  constructor(message: string, checks?: ApiError['checks'], fields?: ApiError['fields']) {
+  /** the server's answer (409: somebody else's work is in the way) – none when it did not answer */
+  status?: number
+  constructor(message: string, checks?: ApiError['checks'], fields?: ApiError['fields'], status?: number) {
     super(message)
+    this.status = status
     this.checks = checks
     this.fields = fields
   }
@@ -21,7 +27,12 @@ function csrfToken() {
   return document.cookie.split('; ').find((c) => c.startsWith('csrftoken='))?.slice('csrftoken='.length) ?? ''
 }
 
-async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+/** v2.7.0: the database did not answer – loading is tried again by itself (a save is not: the person decides). */
+const noDatabase = (e: unknown) => e instanceof ApiError && e.status === 503
+const request = <T,>(url: string, init: RequestInit = {}): Promise<T> =>
+  (init.method ?? 'GET').toUpperCase() === 'GET' ? askAgain(url, () => ask<T>(url, init), noDatabase) : ask<T>(url, init)
+
+async function ask<T>(url: string, init: RequestInit): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
   const headers = new Headers(init.headers)
   if (method !== 'GET' && method !== 'HEAD') headers.set('X-CSRFToken', decodeURIComponent(csrfToken()))
@@ -33,9 +44,10 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   }
   noteServerVersion(res.headers.get('X-MRM-Version'))
   const data = await res.json().catch(() => ({}))
+  noteTrouble(res.status === 503 && data.database === 'down' ? data.error : '')
   if (res.status === 401 && data.auth === 'required') window.dispatchEvent(new Event(SIGNED_OUT_EVENT))
   if (res.status === 403 && !data.error) throw new ApiError('This page was open too long – reload it and try again.')
-  if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, data.checks, data.fields)
+  if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, data.checks, data.fields, res.status)
   return data as T
 }
 
@@ -57,6 +69,11 @@ export type CleanDecisionIn = {
 export type ChangeLog = { group?: string; songs?: { key: string; title: string }[]; text: string; minor?: boolean }
 export type ListSheet = { name: string; header: string[]; rows: (string | number)[][] }
 
+/** v2.6.0: what a save goes by – the page it comes from, and the client's save that page had loaded (the answers on a song
+ *  saved by somebody else since are not written). */
+export type Stamp = { page: string; rev?: number }
+const stamp = (s?: Stamp | number): Stamp => typeof s === 'object' ? s : { page: PAGE, rev: s }
+
 export interface TaskPatch { state?: TaskState; owner?: string; due_date?: string | null; note?: string }
 
 export const api = {
@@ -70,10 +87,16 @@ export const api = {
   deleteUser: (id: number) => request(`/api/users/${id}/`, { method: 'DELETE' }),
   clients: () => request<{ clients: ClientRow[]; stages: string[] }>('/api/clients/'),
   client: (id: number) => request<ClientDetail>(`/api/clients/${id}/`),
-  updateClient: (id: number, patch: Partial<Pick<ClientRef, 'name' | 'owner' | 'due_date'>>) =>
+  updateClient: (id: number, patch: Partial<Pick<ClientRef, 'name' | 'due_date'>>) =>
     request<ClientDetail>(`/api/clients/${id}/`, send(patch, 'PATCH')),
-  createClient: (body: { name: string; ipi?: string; owner?: string; due_date?: string | null; home_society?: string }) =>
+  createClient: (body: { name: string; ipi?: string; assignees?: number[]; due_date?: string | null; home_society?: string }) =>
     request<ClientRef>('/api/clients/', send(body)),
+  assignees: (id: number) => request<{ assignees: PersonT[] }>(`/api/clients/${id}/assignees/`).then((d) => d.assignees),
+  /** v2.6.0: who the client is assigned to – exactly these users from now on (admins). */
+  assign: (id: number, users: number[]) => request<{ assignees: PersonT[]; max: number }>(`/api/clients/${id}/assignees/`, send({ users })).then((d) => d.assignees),
+  /** v2.6.0: the songs this page has open – and who works on what, and what others saved since rev. last: the page is being closed. */
+  working: (id: number, body: { page: string; hold: SongHold[]; rev?: number; stage?: 1 | 2 }, last = false) =>
+    request<{ now: WorkerT[]; changed: ChangedT[]; files: boolean; rev: number }>(`/api/clients/${id}/working/`, { ...send(body), keepalive: last }),
   uploadMaster: (id: number, file: File) => {
     const form = new FormData()
     form.append('file', file)
@@ -102,15 +125,15 @@ export const api = {
     form.append('file', file)
     return request<RunPayload & { detected: FileKind }>(`/api/runs/${id}/files/${kind}/`, { method: 'POST', body: form })
   },
-  decide: (id: number, internal_no: string, action: 'link' | 'reject' | 'clear', master_row?: number | null) =>
-    request<RunPayload>(`/api/runs/${id}/decisions/`, send({ internal_no, action, master_row })),
-  masterEdits: (id: number, edits: { master_row: number; field: string; internal_no: string; choice: EditChoice | null }[]) =>
-    request<RunPayload>(`/api/runs/${id}/master-edits/`, send({ edits })),
-  confirmAll: (id: number, items: { internal_no: string; master_row: number }[]) =>
-    request<RunPayload>(`/api/runs/${id}/decisions/`, send({ items })),
+  decide: (id: number, internal_no: string, action: 'link' | 'reject' | 'clear', master_row?: number | null, rev?: number) =>
+    request<RunPayload>(`/api/runs/${id}/decisions/`, send({ internal_no, action, master_row, stamp: stamp(rev) })),
+  masterEdits: (id: number, edits: { master_row: number; field: string; internal_no: string; choice: EditChoice | null }[], rev?: number) =>
+    request<RunPayload>(`/api/runs/${id}/master-edits/`, send({ edits, stamp: stamp(rev) })),
+  confirmAll: (id: number, items: { internal_no: string; master_row: number }[], rev?: number) =>
+    request<RunPayload>(`/api/runs/${id}/decisions/`, send({ items, stamp: stamp(rev) })),
   /** Many review decisions in one request: links, and "new song" (every suggestion rejected). */
-  decideMany: (id: number, items: DecisionItem[]) => request<RunPayload>(`/api/runs/${id}/decisions/`, send({ items })),
-  flagSongs: (id: number, keys: string[], on: boolean) => request<RunPayload>(`/api/runs/${id}/song-flags/`, send({ keys, on })),
+  decideMany: (id: number, items: DecisionItem[], rev?: number) => request<RunPayload>(`/api/runs/${id}/decisions/`, send({ items, stamp: stamp(rev) })),
+  flagSongs: (id: number, keys: string[], on: boolean, rev?: number) => request<RunPayload>(`/api/runs/${id}/song-flags/`, send({ keys, on, stamp: stamp(rev) })),
   verify: (id: number) => request<VerifyResult>(`/api/runs/${id}/verify/`),
   pair: (id: number, work?: string | null, row?: number | null) =>
     request<PairResult>(`/api/runs/${id}/pair/?${new URLSearchParams({ work: work ?? '', row: row ? String(row) : '' })}`),
@@ -133,8 +156,8 @@ export const api = {
   cleanRows: (clientId: number, rows: number[]) => request<{ rows: { row: number; fields: { name: string; value: string }[] }[] }>(`/api/clients/${clientId}/clean/rows/?rows=${rows.join(',')}`),
   cleanExportUrl: (clientId: number) => `/api/clients/${clientId}/clean/export/`,
   /** Save step 1 decisions without rebuilding the result (step 1 keeps its own state while the reviewer works). */
-  mergeSave: (clientId: number, items: CleanDecisionIn[], hold?: Record<string, { rows: Record<string, string>; vers: Record<string, number> }>) =>
-    request<{ saved: number }>(`/api/clients/${clientId}/clean/decisions/`, send({ items, quiet: true, hold })),
+  mergeSave: (clientId: number, items: CleanDecisionIn[], hold?: Record<string, { rows: Record<string, string>; vers: Record<string, number> }>, from?: Stamp | number) =>
+    request<{ saved: number; blocked: BlockedT[] }>(`/api/clients/${clientId}/clean/decisions/`, send({ items, quiet: true, hold, stamp: stamp(from) })),
   mergeExportUrl: (clientId: number) => `/api/clients/${clientId}/steps/merged/`,
   /** The final LNV: the stage 2 LNV with step 3's (IPRS) answers. */
   lnvUpdateUrl: (clientId: number) => `/api/clients/${clientId}/steps/lnv/`,
@@ -158,11 +181,11 @@ export const api = {
   },
   /** The Undo section: every change made to a song in Muso vs LNV; undone (with the later ones on the same decisions), or made again. */
   changes: (clientId: number) => request<{ changes: ChangeT[] }>(`/api/clients/${clientId}/changes/`).then((d) => d.changes),
-  undo: (clientId: number, ids: number[]) => request<{ undone: number[]; changes: ChangeT[] }>(`/api/clients/${clientId}/changes/`, send({ undo: ids })),
-  redo: (clientId: number, id: number) => request<{ changes: ChangeT[] }>(`/api/clients/${clientId}/changes/`, send({ redo: id })),
+  undo: (clientId: number, ids: number[]) => request<{ undone: number[]; changes: ChangeT[] }>(`/api/clients/${clientId}/changes/`, send({ undo: ids, stamp: stamp() })),
+  redo: (clientId: number, id: number) => request<{ changes: ChangeT[] }>(`/api/clients/${clientId}/changes/`, send({ redo: id, stamp: stamp() })),
   /** Add a song by typing it: the LNV's fields, and the song saved (key: an earlier one corrected). */
   songForm: (clientId: number) => request<SongForm>(`/api/clients/${clientId}/songs/`),
-  saveSong: (clientId: number, data: TypedData, log: ChangeLog, key?: string) => request<{ key: string }>(`/api/clients/${clientId}/songs/`, send({ data, log, key })),
+  saveSong: (clientId: number, data: TypedData, log: ChangeLog, key?: string, rev?: number) => request<{ key: string }>(`/api/clients/${clientId}/songs/`, send({ data, log, key, stamp: stamp(rev) })),
   /** How the IPI / CAE list has a name. */
   /** v2.3.0: the members a name typed may be – the very name (PA or PP) first, then names like it. */
   ipiSuggest: (q: string) => request<{ list: boolean; exact: IpiHit[]; similar: IpiHit[] }>(`/api/ipi/suggest/?${new URLSearchParams({ q })}`),

@@ -4,6 +4,8 @@ import { Plus, Undo2 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { samePerson } from '../../lib/names'
 import { useRun } from '../../lib/run'
+import { Face, useOthers, useWorking } from '../../lib/working'
+import { holdsFor, workKey } from '../../lib/workingModel'
 import type { EditChoice, FieldCompare, Link as MapLink, PairPerson, PairResult, PairRow, PairStatus } from '../../types'
 
 /** Fields where the reviewer can pick which value our master keeps. */
@@ -48,7 +50,12 @@ const personReason = (p: PairPerson) => (p.diffs.includes('perf') && p.diffs.inc
 /** One song, both files, one Excel-like table: what IPRS says next to what our master says. */
 /** focus: the amendment reasons this song was opened for – shown first, in plain words, with where to look. */
 export function PairPanel({ work, row, rowNote, link, focus }: { work: string | null; row: number | null; rowNote?: string; link?: MapLink; focus?: string[] }) {
-  const { runId, payload, editMaster, busy } = useRun()
+  const { runId, payload, editMaster, busy: saving, reload } = useRun()
+  // v2.6.0: open here, the song is this user's; somebody else has it – to read only, until they finish
+  const song = workKey(runId, link?.internal_no ?? work ?? `M${row}`)
+  const taken = useOthers().heldBy(song)
+  useWorking({ holds: holdsFor({ key: song, title: link?.title || link?.master_title || '' }), rev: payload?.rev, stage: 2, reload, ready: !saving })
+  const busy = saving || !!taken
   const [data, setData] = useState<PairResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [onlyDiff, setOnlyDiff] = useState(false)
@@ -131,6 +138,7 @@ export function PairPanel({ work, row, rowNote, link, focus }: { work: string | 
 
   return (
     <div className="x-pair">
+      {taken && <div className="taken-line" role="status"><Face name={taken.name} /><span><b>{taken.name} is working on this song.</b> You can read it – change it after they finish.</span></div>}
       {(!!focus?.length || masterIssues.length > 0) && (
         <div className="x-focus">
           <b className="x-focus-title">What to look at</b>

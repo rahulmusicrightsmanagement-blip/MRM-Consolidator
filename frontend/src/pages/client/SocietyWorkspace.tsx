@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, ArrowRight, CalendarDays, Check, CircleCheckBig, Download, FileSpreadsheet, Plus, RotateCcw, Trash2, UploadCloud, XCircle } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -18,7 +18,8 @@ import { VerifyAndPreview } from './Verify'
 /** /clients/:id/societies/:society – one society's own space: its steps, its tasks, its reports. */
 export default function SocietyWorkspace() {
   const { society = '' } = useParams()
-  const { detail, refresh, clientId } = useClient()
+  const { detail, refresh, refreshSoon, clientId } = useClient()
+  const changed = useCallback((files?: boolean) => { if (files) void refresh(); else refreshSoon() }, [refresh, refreshSoon])
   const [params] = useSearchParams()
   const s = detail?.societies.find((x) => x.code === society)
   if (!detail) return null
@@ -27,7 +28,7 @@ export default function SocietyWorkspace() {
   const runId = Number(params.get('report')) || s.report?.id
   if (!runId) return <StartReport s={s} clientId={clientId} onDone={refresh} />
   return (
-    <RunProvider key={runId} runId={runId} onChange={refresh}>
+    <RunProvider key={runId} runId={runId} onChange={changed}>
       <Workspace s={s} reports={reports} />
     </RunProvider>
   )

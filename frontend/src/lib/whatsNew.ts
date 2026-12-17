@@ -2,6 +2,20 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '2.7.0': [
+    'Assign a client: it is prepared right away, so it opens at once for the people assigned to it.',
+    'Open a client again: no new calculation as long as nothing in it changed.',
+    'Saving an answer loads only what changed – less waiting, also when several people work.',
+    'The database server does not answer? The app says so, keeps trying and opens by itself.',
+    'You stay signed in, and your screen stays as it is, while the server is away.',
+  ],
+  '2.6.0': [
+    'Assign: opens the list of users – an admin ticks who works on the client, up to 3 people.',
+    'Only the people assigned to a client and the admins see it.',
+    'One song, one person: a song somebody has open shows “<name> is working” – check it after.',
+    'It opens by itself when they finish; until then “Next free song” takes you on.',
+    'Two people on one client never write over each other: the app says what was not saved, and why.',
+  ],
   '2.5.18': [
     'Added by <name> column: every field has its pencil now – like the LNV and Muso columns.',
     'The same pencils on its card in Added by you – a change shows in both places.',

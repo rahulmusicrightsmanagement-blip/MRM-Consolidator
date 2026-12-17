@@ -808,7 +808,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const { clientId } = useClient()
   const typedSave = async (t: TypedSong, patch: Partial<TypedData>, text: string) => {
     setBusy(true)
-    const ok = await commit([]) && await act(() => api.saveSong(clientId, { ...t.data, ...patch }, { songs: [{ key: f.id, title: f.title }], text }, t.key))
+    const ok = await commit([]) && await act(() => api.saveSong(clientId, { ...t.data, ...patch }, { songs: [{ key: f.id, title: f.title }], text }, t.key, d.rev))
     setBusy(false)
     if (ok) toast(text, 'good')
   }

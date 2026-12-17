@@ -1,5 +1,11 @@
 # MRM changelog
 
+## 2.7.0 – 2026-12-17 (minor)
+- Faster: a client is prepared as soon as it is assigned, so it opens at once; saving and waiting for others ask the server much less; when the database server does not answer the app says so, keeps trying and opens by itself
+
+## 2.6.0 – 2026-12-16 (minor)
+- Assign a client from the list of users (admin, up to 3 people); only they and the admins see it; several people on one client: a song somebody has open shows who is working on it, and nobody's work is written over
+
 ## 2.5.18 – 2026-12-14 (patch)
 - Added by you songs: pencil edit on each field, in the Other version / Original column and on the Added by you card
 

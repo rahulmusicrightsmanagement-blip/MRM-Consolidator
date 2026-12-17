@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ArrowRight, CalendarDays, Check, Hash, ListChecks, Lock, UserRound, Users } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, CalendarDays, Check, Hash, ListChecks, Lock, UserRound } from 'lucide-react'
 import { AppShell } from '../components/AppShell'
 import { Button } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtDate } from '../lib/client'
 import type { ClientDetail, ClientRef, ClientRow, DspInfo } from '../types'
 import { FileCard } from './client/Consolidate'
-import { hue, initials } from './Tracker'
+import { PeoplePicker, usePeople } from '../components/Assign'
+import { useAuth } from '../lib/auth'
+import { hue, initials } from '../lib/people'
+import { MAX_ASSIGNEES } from '../lib/assignModel'
 
 const STEPS = ['Client details', 'The files']
 
@@ -33,7 +36,7 @@ export function Stepper({ steps, current, confirmed, onPick }: { steps: string[]
 }
 
 const STEP_INFO = [
-  'Name, IPI number, owner and due date',
+  'Name, IPI number, who works on it, due date',
   'The LNV and the Muso export',
 ]
 
@@ -52,7 +55,12 @@ export default function NewClient() {
   const [step, setStep] = useState(1)
   const [client, setClient] = useState<ClientRef | null>(null)
   const [, setDetail] = useState<ClientDetail | null>(null)
-  const [form, setForm] = useState({ name: '', ipi: '', owner: '', due_date: '', home_society: 'IPRS' })
+  const [form, setForm] = useState({ name: '', ipi: '', due_date: '', home_society: 'IPRS' })
+  // v2.6.0: an admin picks who works on it, from the list of users; a member who adds a client works on it
+  const { user } = useAuth()
+  const { people, error: noPeople } = usePeople(!!user?.is_admin, client?.assignees)
+  const [team, setTeam] = useState<number[]>([])
+  const teamNames = user?.is_admin ? (people ?? []).filter((p) => team.includes(p.id)).map((p) => p.name) : [user?.name || user?.email || 'You']
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [slots, setSlots] = useState<Partial<Record<Slot, { busy?: boolean; error?: string; name?: string; text?: string }>>>({})
@@ -76,7 +84,8 @@ export default function NewClient() {
     if (!id || client) { setResuming(false); return }
     api.client(id).then((d) => {
       setClient(d.client); setDetail(d); fromDetail(d)
-      setForm({ name: d.client.name, ipi: d.client.ipi ?? '', owner: d.client.owner ?? '', due_date: d.client.due_date ?? '', home_society: d.client.home_society })
+      setTeam((d.client.assignees ?? []).map((p) => p.id))
+      setForm({ name: d.client.name, ipi: d.client.ipi ?? '', due_date: d.client.due_date ?? '', home_society: d.client.home_society })
       setStep(2)
     }).catch(() => setParams({}, { replace: true })).finally(() => setResuming(false))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -88,16 +97,16 @@ export default function NewClient() {
   const sameIpi = ipi ? others.find((c) => c.ipi && c.ipi.replace(/^0+/, '') === ipi.replace(/^0+/, '')) : undefined
   const sameName = form.name.trim() ? others.find((c) => c.name.trim().toLowerCase() === form.name.trim().toLowerCase()) : undefined
   const duplicate = sameIpi ?? sameName
-  const owners = [...new Set(existing.map((c) => c.owner).filter(Boolean))]
 
   const saveDetails = async (e?: FormEvent) => {
     e?.preventDefault()
     if (!form.name.trim() || busy) return
     setError(null); setBusy(true)
     try {
-      const c = client
-        ? (await api.updateClient(client.id, { name: form.name.trim(), owner: form.owner, due_date: form.due_date || null })).client
-        : await api.createClient({ ...form, name: form.name.trim(), ipi, due_date: form.due_date || null })
+      let c = client
+        ? (await api.updateClient(client.id, { name: form.name.trim(), due_date: form.due_date || null })).client
+        : await api.createClient({ ...form, name: form.name.trim(), ipi, due_date: form.due_date || null, ...(user?.is_admin ? { assignees: team } : {}) })
+      if (client && user?.is_admin) c = { ...c, assignees: await api.assign(client.id, team) }
       setClient(c)
       setParams({ client: String(c.id) }, { replace: true })
       setStep(2)
@@ -195,11 +204,13 @@ export default function NewClient() {
 
               <fieldset className="wizard-section two">
                 <legend>Who handles it</legend>
-                <label className="field">Owner
-                  <span className="field-box"><Users size={16} />
-                    <input list="owner-list" value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })} placeholder="Team member" /></span>
-                  <datalist id="owner-list">{owners.map((o) => <option key={o} value={o} />)}</datalist>
-                </label>
+                <div className="field">Assigned to
+                  {!user?.is_admin ? <span className="field-hint">You – a client you add is assigned to you. An admin can add others.</span>
+                    : noPeople ? <span className="field-hint warn">{noPeople}</span>
+                      : !people ? <span className="field-hint">Loading the users…</span>
+                        : <><PeoplePicker people={people} value={team} set={setTeam} />
+                          <span className="field-hint">Up to {MAX_ASSIGNEES}. Only they and the admins see this client – you can change it any time.</span></>}
+                </div>
                 <label className="field">Due date
                   <span className="field-box"><CalendarDays size={16} />
                     <input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} /></span>
@@ -253,7 +264,7 @@ export default function NewClient() {
               <span className="mono small muted block">IPI {ipi || '—'}</span></div>
           </div>
           <dl className="preview-list">
-            <div><dt>Owner</dt><dd className={form.owner ? '' : 'muted'}>{form.owner || 'Unassigned'}</dd></div>
+            <div><dt>Assigned to</dt><dd className={teamNames.length ? '' : 'muted'}>{teamNames.join(', ') || 'Nobody yet'}</dd></div>
             <div><dt>Due</dt><dd className={form.due_date ? '' : 'muted'}>{form.due_date ? fmtDate(form.due_date) : 'No date'}</dd></div>
             <div><dt>LNV</dt><dd className={has('lnv') ? '' : 'muted'}>{has('lnv') ? slots.lnv!.text : 'Not added'}</dd></div>
             <div><dt>Export</dt><dd className={has('dsp') ? '' : 'muted'}>{has('dsp') ? slots.dsp!.text : 'Not added'}</dd></div>

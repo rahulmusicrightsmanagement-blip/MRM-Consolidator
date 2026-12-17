@@ -5,8 +5,11 @@ import type { CSSProperties } from 'react'
 import { AppShell } from '../components/AppShell'
 import { Button, ConfirmDialog, DataTable, Empty, Guide } from '../components/ui'
 import type { Filter } from '../components/ui'
+import { AssignDialog, AssignedTo } from '../components/Assign'
 import { api } from '../lib/api'
+import { onSignOut, useAuth } from '../lib/auth'
 import { fmtDate, pct, today } from '../lib/client'
+import { hue, initials } from '../lib/people'
 import { useToast } from '../lib/toast'
 import type { ClientMetrics, ClientRow, SocietySummary } from '../types'
 import { whenText } from './client/when'
@@ -66,27 +69,12 @@ export function SocietyCell({ s, code }: { s?: SocietySummary; code?: string }) 
   )
 }
 
-export const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
-/** A steady hue per name, so each client keeps its avatar colour. */
-export const hue = (name: string) => [...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7)
 const daysUntil = (d: string) => Math.round((new Date(d + 'T00:00:00').getTime() - new Date(today() + 'T00:00:00').getTime()) / 86400000)
 
 function ago(d?: string | null) {
   if (!d) return 'No report'
   const n = -daysUntil(d.slice(0, 10))
   return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 30 ? `${n} days ago` : fmtDate(d)
-}
-
-
-function InlineOwner({ value, onSave }: { value: string; onSave: (v: string) => void }) {
-  const [v, setV] = useState(value)
-  return (
-    <label className={`owner-chip ${v ? '' : 'unset'}`} onClick={(e) => e.stopPropagation()}>
-      <span className="owner-dot" style={{ '--h': hue(v || '?') } as CSSProperties}>{v ? initials(v) : <UserPlus size={12} />}</span>
-      <input value={v} placeholder="Assign" size={Math.max(v.length, 6)} onChange={(e) => setV(e.target.value)}
-        onBlur={() => v !== value && onSave(v)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} aria-label="Owner" />
-    </label>
-  )
 }
 
 /** Due date as a pill ("Due in 3 days", "5 days overdue"); clicking opens the date picker. */
@@ -110,12 +98,15 @@ function DuePill({ value, done, onSave }: { value: string | null; done: boolean;
 
 /** The last list loaded, shown at once when the tracker is opened again while a fresh copy loads. */
 let lastClients: ClientRow[] | null = null
+onSignOut(() => { lastClients = null })   // (the next user sees their own clients only)
 
 export default function Tracker() {
   const [clients, setClients] = useState<ClientRow[] | null>(lastClients)
   const [error, setError] = useState<string | null>(null)
   const [stage, setStage] = useState<number | null>(null)
   const [ask, setAsk] = useState<ClientRow | null>(null)
+  const [assigning, setAssigning] = useState<ClientRow | null>(null)   // v2.6.0: its list of users is open
+  const { user } = useAuth()
   const navigate = useNavigate()
   const toast = useToast()
   const load = useCallback(() => {
@@ -126,7 +117,7 @@ export default function Tracker() {
   useEffect(() => { if (clients) lastClients = clients }, [clients])
   const loading = clients === null
 
-  const patch = async (c: ClientRow, p: { owner?: string; due_date?: string | null }) => {
+  const patch = async (c: ClientRow, p: { due_date?: string | null }) => {
     await api.updateClient(c.id, p)
     setClients((cs) => (cs ?? []).map((x) => x.id === c.id ? { ...x, ...p } : x))
     toast('Saved', 'good')
@@ -144,9 +135,10 @@ export default function Tracker() {
 
   const rows = (clients ?? []).filter((c) => stage === null || at(c) === stage)
   const societyCodes = [...new Set((clients ?? []).flatMap((c) => c.societies.map((s) => s.code)))]
-  const owners = [...new Set((clients ?? []).map((c) => c.owner).filter(Boolean))]
+  const people = [...new Map((clients ?? []).flatMap((c) => c.assignees ?? []).map((p) => [p.id, p])).values()].sort((a, b) => a.name.localeCompare(b.name))
   const filters: Filter<ClientRow>[] = [
-    { label: 'Owner', options: [...owners.map((o) => ({ id: o, label: o })), { id: '__none', label: 'Unassigned' }], test: (c, v) => v === '__none' ? !c.owner : c.owner === v },
+    { label: 'Assigned to', options: [...people.map((p) => ({ id: String(p.id), label: p.name })), ...(user?.is_admin ? [{ id: '__none', label: 'Unassigned' }] : [])],
+      test: (c, v) => v === '__none' ? !c.assignees?.length : !!c.assignees?.some((p) => String(p.id) === v) },
     { label: 'Due', options: [{ id: 'overdue', label: 'Overdue' }, { id: 'none', label: 'No due date' }], test: (c, v) =>
       v === 'none' ? !c.due_date : (!!c.due_date && c.due_date < today() && at(c) < 3) },
   ]
@@ -161,7 +153,7 @@ export default function Tracker() {
       </header>
 
       <Guide id="clients" title="Getting started" steps={[
-        <><b>Add client</b> (top right): the client's name, then drop their two files – the LNV and the Muso export.</>,
+        <><b>Add client</b> (top right): the client's name, who works on it, then their two files – the LNV and the Muso export.</>,
         <>Open a client: its <b>two stages</b> are in the sidebar – Stage 1 (files, Muso vs LNV) and Stage 2 (the stage 2 LNV, LNV vs IPRS, the final LNV). The sidebar closes by itself; the lock keeps it open.</>,
         <>Mark <b>Muso vs LNV</b> completed and the client moves to <b>LNV vs IPRS</b> (sidebar): there its stage 2 LNV is checked against the IPRS report, added then.</>,
       ]} />
@@ -181,13 +173,17 @@ export default function Tracker() {
             action={<Button icon={<RefreshCw size={14} />} onClick={load}>Try again</Button>}>{error}</Empty>
         ) : (
           <div className="loading"><span className="spinner" />Loading clients…</div>
-        )) : clients.length === 0 ? (
+        )) : clients.length === 0 && !user?.is_admin ? (
+          <Empty icon={<Users size={22} />} title="No client is assigned to you yet" action={<Button variant="primary" onClick={() => navigate('/clients/new')}>Add a client</Button>}>
+            Ask an admin to assign you one – it shows here then. A client you add yourself is assigned to you.
+          </Empty>
+        ) : clients.length === 0 ? (
           <Empty icon={<Users size={22} />} title="No clients yet" action={<Button variant="primary" onClick={() => navigate('/clients/new')}>Add the first client</Button>}>
             Add a client with its two files – the LNV and the Muso export – then go through the four steps. The IPRS report comes in step 3.
           </Empty>
         ) : (
           <DataTable<ClientRow> rows={rows} rowKey={(c) => String(c.id)} filters={filters}
-            search={(c) => `${c.name} ${c.ipi} ${c.owner}`} onRowClick={(c) => navigate(`/clients/${c.id}`)}
+            search={(c) => `${c.name} ${c.ipi} ${c.owner} ${(c.assignees ?? []).map((p) => p.email).join(' ')}`} onRowClick={(c) => navigate(`/clients/${c.id}`)}
             empty="No clients at this stage."
             columns={[
               { key: 'client', header: 'Client', sort: (c) => c.name, render: (c) => (
@@ -211,7 +207,7 @@ export default function Tracker() {
               { key: 'societies', header: 'Societies', render: (c) => (
                 <div className="soc-row">{societyCodes.map((code) => <SocietyCell key={code} code={code} s={c.societies.find((s) => s.code === code)} />)}</div>
               ) },
-              { key: 'owner', header: 'Owner', sort: (c) => c.owner || '~', render: (c) => <InlineOwner value={c.owner} onSave={(v) => patch(c, { owner: v })} /> },
+              { key: 'owner', header: 'Assigned to', sort: (c) => c.assignees?.map((p) => p.name).join(', ') || '~', render: (c) => <AssignedTo people={c.assignees ?? []} before={c.owner} open={() => setAssigning(c)} /> },
               { key: 'due', header: 'Due', sort: (c) => c.due_date ?? '9999', render: (c) => (
                 <DuePill value={c.due_date ?? null} done={at(c) >= 3} onSave={(v) => patch(c, { due_date: v })} />
               ) },
@@ -230,6 +226,8 @@ export default function Tracker() {
         )}
       </section>
 
+      {assigning && <AssignDialog client={assigning} close={() => setAssigning(null)}
+        saved={(ps) => setClients((cs) => (cs ?? []).map((x) => x.id === assigning.id ? { ...x, assignees: ps, owner: ps.map((p) => p.name).join(', ') } : x))} />}
       <ConfirmDialog open={!!ask} title={`Delete ${ask?.name}?`} confirmLabel="Delete client" onCancel={() => setAsk(null)}
         onConfirm={async () => {
           await api.deleteClient(ask!.id)

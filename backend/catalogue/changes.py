@@ -84,7 +84,7 @@ def _songs(raw):
 def save(client, items, user, by, global_prefixes):
     """items: {key: (choice | None, data, log)} – written, and the ones that really changed kept as changes: one per
     log.group (a song's answer, one value, one title …), with the lines the screen gave them."""
-    with transaction.atomic():
+    with transaction.atomic(savepoint=False):   # (in the save's own transaction: no savepoint – two trips less)
         before = current(client, items, global_prefixes)
         target = {k: None if c is None else _state(c, data) for k, (c, data, _) in items.items()}
         diff = {k: v for k, v in target.items() if before.get(k) != v}
@@ -146,13 +146,17 @@ def listing(client):
 TRACKED, NAMED = 5000, 10
 
 
-def updates(client):
+def updates(client, mark=None):
     """Last updated: the songs changed last, newest first ("last": their names, when, by whom, what), and when each song
-    was last changed ("songs": {song key: ISO time}). A change undone counts as one too. Kept until the next change."""
-    mark = client.clean_changes.aggregate(n=Count("id"), last=Max("id"), undone=Max("undone_at"))
-    if not mark["n"]:
+    was last changed ("songs": {song key: ISO time}). A change undone counts as one too. Kept until the next change.
+    mark: (how many changes, the newest, the last undone), when it was read already (ready.mark)."""
+    if mark is None:
+        found = client.clean_changes.aggregate(n=Count("id"), last=Max("id"), undone=Max("undone_at"))
+        mark = found["n"], found["last"], found["undone"]
+    n, last, undone = mark
+    if not n:
         return {"last": [], "songs": {}}
-    key = f"updates-{client.id}-{mark['n']}-{mark['last']}-{mark['undone'].timestamp() if mark['undone'] else 0}"
+    key = f"updates-{client.id}-{n}-{last}-{undone.timestamp() if undone else 0}"
     out = cache.get(key)
     if out is None:
         seen = {}
@@ -181,7 +185,8 @@ class Conflict(Exception):
     pass
 
 
-def undo(client, ids, user, by, global_prefixes):
+def undo(client, ids, user, by, global_prefixes, check=None):
+    """check(songs): raises Conflict when one of the songs it would change is somebody else's now (v2.6.0)."""
     with transaction.atomic():
         rows = list(client.clean_changes.select_for_update().filter(closed=False, undone_at__isnull=True).order_by("id"))
         later = _with([{"id": r.id, "keys": r.keys, "undone_at": None, "closed": False} for r in rows])
@@ -191,6 +196,8 @@ def undo(client, ids, user, by, global_prefixes):
         for i in list(want):
             want.update(later[i])
         chosen = [r for r in rows if r.id in want]
+        if check:
+            check([s for r in chosen for s in r.songs])
         now = current(client, {k for r in chosen for k in r.keys}, global_prefixes)
         target, seen = {}, set()
         for r in reversed(chosen):   # the newest first: each decision must still be as it left it
@@ -205,11 +212,13 @@ def undo(client, ids, user, by, global_prefixes):
     return sorted(want)
 
 
-def redo(client, change_id, user, by, global_prefixes):
+def redo(client, change_id, user, by, global_prefixes, check=None):
     with transaction.atomic():
         r = client.clean_changes.select_for_update().filter(id=change_id, closed=False, undone_at__isnull=False).first()
         if not r:
             raise Conflict("This change cannot be made again.")
+        if check:
+            check(r.songs)
         now = current(client, r.keys, global_prefixes)
         if any(now.get(i["key"]) != i["before"] for i in r.items):
             raise Conflict("The song was changed since, so this cannot be made again by itself.")

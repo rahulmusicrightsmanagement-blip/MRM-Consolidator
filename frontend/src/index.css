@@ -1143,6 +1143,10 @@ button.ms-title:hover { color: var(--text); }
 
 /* ---------- sign in & users ---------- */
 .auth-loading { min-height: 100vh; display: grid; place-items: center; }
+.away { display: grid; justify-items: center; gap: 10px; max-width: 440px; padding: 0 20px; text-align: center; }
+.away h1 { margin: 6px 0 0; font-size: 1.25rem; }
+.away p { margin: 0; }
+.away small { color: var(--muted); }
 .login-page { min-height: 100vh; display: grid; grid-template-columns: minmax(420px, 1fr) minmax(0, 1.1fr); background: var(--bg); }
 .login-hero { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; gap: 40px; padding: 40px 48px; color: #e6f4ef;
   background: radial-gradient(600px 400px at 85% 10%, rgb(79 195 161 / 28%), transparent 70%), radial-gradient(500px 500px at 0% 100%, rgb(38 85 165 / 30%), transparent 70%), linear-gradient(160deg, #0f3d32, #082119 70%); }
@@ -1259,14 +1263,6 @@ button.ms-title:hover { color: var(--text); }
 .soc-nums { display: flex; gap: 8px; font-size: 0.875rem; color: var(--muted); white-space: nowrap; }
 .soc-nums b { color: var(--text); font-variant-numeric: tabular-nums; }
 
-.owner-chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 3px; border-radius: 99px; border: 1px solid transparent; cursor: text; }
-.owner-chip:hover, .owner-chip:focus-within { border-color: var(--border); background: var(--surface); }
-.owner-chip.unset { border: 1px dashed var(--border-strong); }
-.owner-dot { --h: 160; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 0.78125rem; font-weight: 700;
-  background: color-mix(in srgb, hsl(var(--h) 60% 50%) 18%, var(--surface)); color: color-mix(in srgb, hsl(var(--h) 65% 45%) 75%, var(--text)); }
-.owner-chip.unset .owner-dot { background: var(--surface-3); color: var(--muted); }
-.owner-chip input { border: 0; padding: 0; background: none; font: inherit; font-size: 0.9375rem; font-weight: 550; color: var(--text); width: auto; min-width: 0; outline: none; box-shadow: none; }
-.owner-chip input::placeholder { color: var(--muted); }
 
 .due-wrap { position: relative; display: inline-flex; }
 .due-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: 0.90625rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
@@ -4182,3 +4178,53 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* (the card's dl div rule is for its pairs – not the pencil's own boxes) */
 .ty-card dl.ty-edit dd .lv { display: block; }
 .ty-card dl.ty-edit dd .fe { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 8px; align-items: start; }
+
+/* ============ v2.6.0: several people on one client ============ */
+/* a person: their initials in their colour */
+.face { --h: 160; flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 0.6875rem; font-weight: 700; line-height: 1;
+  background: color-mix(in srgb, hsl(var(--h) 60% 50%) 18%, var(--surface)); color: color-mix(in srgb, hsl(var(--h) 65% 45%) 75%, var(--text)); }
+
+/* assigned to: the people on a client – for an admin the button that opens the list of users */
+.asg-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 300px; padding: 3px 10px 3px 4px; border-radius: 99px; border: 1px solid transparent; background: none; color: var(--text); font: inherit; font-size: 0.9375rem; font-weight: 550; text-align: left; }
+button.asg-chip { cursor: pointer; }
+button.asg-chip:hover { border-color: var(--border); background: var(--surface); }
+button.asg-chip.unset { border: 1px dashed var(--border-strong); color: var(--text-2); }
+.asg-chip.read { padding-left: 0; }
+.asg-chip small { display: block; font-size: 0.75rem; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.asg-faces { display: inline-flex; flex: none; gap: 3px; }
+.asg-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asg-plus { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3); color: var(--muted); }
+.modal.asg-dlg { width: min(520px, 100%); max-height: calc(100vh - 32px); }
+.asg-say { margin: 0; }
+.asg { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+.asg-top { display: flex; align-items: center; gap: 12px; } .asg-top .cs-search { flex: 1; min-width: 0; } .asg-top .cs-search input { padding: 0; height: auto; font-size: 0.9375rem; font-weight: 400; }
+.asg-n { flex: none; font-size: 0.875rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; } .asg-n.full { color: var(--brand); }
+.asg-list { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: var(--r); overflow-y: auto; max-height: min(46vh, 380px); background: var(--surface); }
+.asg-user { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-sm); cursor: pointer; font-weight: 400; font-size: 0.9375rem; }
+.asg-user:hover { background: var(--surface-2); } .asg-user.on { background: var(--brand-soft); } .asg-user.off { opacity: .5; cursor: not-allowed; }
+.asg-user:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.asg-user input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--brand); }
+.asg-user .grow { min-width: 0; } .asg-user b { display: block; font-weight: 600; } .asg-user .grow small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.asg-role { flex: none; max-width: 40%; color: var(--muted); text-align: right; }
+.asg-none { padding: 12px; }
+.wizard-section.two legend { grid-column: 1 / -1; margin-bottom: 0; } .field .asg-list { max-height: 250px; }
+
+/* who is on this client now, one chip each */
+.working { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; font-size: 0.875rem; color: var(--text-2); }
+.working-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--st-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-good) 22%, transparent); }
+.working-who { display: inline-flex; align-items: center; gap: 6px; max-width: 340px; padding: 2px 10px 2px 3px; border: 1px solid var(--border); border-radius: 99px; background: var(--surface); color: var(--text); font: inherit; }
+.working-who .face { width: 22px; height: 22px; } .working-who > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+button.working-who { cursor: pointer; } button.working-who:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.li-busy { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 0.78125rem; font-weight: 600; color: var(--warn); }
+.li-busy .face { width: 18px; height: 18px; font-size: 0.5625rem; }
+
+/* (flush under the tabs of the song review, where nothing has a margin of its own) */
+.rv .working { margin-left: 16px; }
+/* what was not saved, and why, is read over an open popup too */
+.toasts { z-index: 95; }
+
+/* a song somebody else has open */
+.taken { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 320px; padding: 40px 24px; text-align: center; }
+.taken .face { width: 56px; height: 56px; font-size: 1.125rem; } .taken h3 { margin: 4px 0 0; font-size: 1.1875rem; overflow-wrap: anywhere; } .taken p { margin: 0; max-width: 46ch; color: var(--text-2); }
+.taken small { display: inline-flex; align-items: center; gap: 5px; }
+.taken-line { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 8px 12px; border-radius: var(--r); background: var(--warn-bg); color: var(--text); font-size: 0.9375rem; }

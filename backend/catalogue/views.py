@@ -21,7 +21,8 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import require_http_methods
 
-from . import changes, ipilist, kinds, remarks, songlists
+from . import changes, ipilist, kinds, ready, remarks, songlists, team
+from .accounts import is_admin
 from .drive import DriveError
 from .engine import dataclean, export, ipi, review, songmerge, steps, typed
 from .engine.fill import fill_iprs_columns
@@ -33,7 +34,7 @@ from .engine.master import MasterFormatError, parse_master
 from .engine.xlsx import read_rows
 from .engine.pipeline import run_pipeline
 from .engine.prs import SocietyFormatError, parse_prs
-from .models import NEWEST_FIRST, OLDEST_FIRST, SOCIETIES, SOCIETY_CODES, CleanDecision, Client, ClientSociety, DspFile, LinkDecision, MasterEdit, MasterFile, NameAlias, Registration, Run, SongFlag, SourceFile, Task, TaskEvent, Work
+from .models import NEWEST_FIRST, SOCIETIES, SOCIETY_CODES, CleanDecision, Client, ClientSociety, DspFile, LinkDecision, MasterEdit, MasterFile, NameAlias, Registration, Run, SongFlag, SourceFile, Task, TaskEvent, Work
 from .sync import TASK_LABEL, is_latest, sync_run
 from .timing import measure
 
@@ -133,15 +134,16 @@ def _work_row(work):
 # ---------------------------------------------------------------- processing
 
 def _decisions(run):
-    """Decisions for this report, inheriting the client's earlier decisions (newest wins)."""
+    """Decisions for this report, inheriting the client's earlier decisions (newest wins) – one query, however many
+    reports the client has."""
+    age = lambda day, made: (day is not None, day or date.min, made)   # one without a date is the oldest
+    here = age(run.report_date, run.created_at)
+    of = LinkDecision.objects.filter(run__client=run.client_id) if run.client_id else run.decisions.all()
+    rows = [(age(d.run.report_date, d.run.created_at), d) for d in of.select_related("run").only(
+        "internal_no", "master_row", "master_title", "rejected_rows", "also_rows", "run__report_date", "run__created_at")]
     out = {}
-    runs = list(Run.objects.filter(client=run.client).order_by(*OLDEST_FIRST)) if run.client else []
-    if run not in runs:
-        runs.append(run)
-    for r in runs:
-        if r.id != run.id and (r.report_date, r.created_at) > (run.report_date, run.created_at):
-            continue
-        for d in r.decisions.all():
+    for at, d in sorted(rows, key=lambda x: (x[0], x[1].run_id, x[1].id)):
+        if d.run_id == run.id or at <= here:
             out[d.internal_no] = {"master_row": d.master_row, "master_title": d.master_title, "rejected_rows": d.rejected_rows,
                                   "also_rows": d.also_rows}
     return out
@@ -185,15 +187,16 @@ def _inputs(run):
         inputs[run.society.lower()] = own.get(run.society.lower())
         if run.client:
             iprs_run = next((r for r in run.client.runs.filter(society="IPRS").order_by(*NEWEST_FIRST).prefetch_related("files")
-                             if r.active_file("iprs")), None)
-            inputs["iprs"] = iprs_run.active_file("iprs") if iprs_run else None
+                             if r.active_files()["iprs"]), None)
+            inputs["iprs"] = iprs_run.active_files()["iprs"] if iprs_run else None
     return inputs
 
 
-def compute(run):
-    """Process a report (cached until its files or decisions change) and write it into the catalogue."""
+def compute(run, decisions=None):
+    """Process a report (cached until its files or decisions change) and write it into the catalogue. decisions:
+    _decisions(run), when they were read already."""
     paths = _inputs(run)
-    decisions = _decisions(run)
+    decisions = _decisions(run) if decisions is None else decisions
     stamp = (run.created_at.isoformat(), tuple((k, f.id if f else 0, f.file.name if f else "") for k, f in paths.items()),
              json.dumps(decisions, sort_keys=True), run.report_date,
              (run.client.name, run.client.ipi) if run.client else None, ENGINE_VERSION)
@@ -233,16 +236,20 @@ def _not_our_work(client):
     return set(client.song_flags.filter(flag=SongFlag.NOT_OUR_WORK).values_list("key", flat=True)) if client else set()
 
 
-def fill_plan(run, result):
+def fill_plan(run, result, not_ours=None):
     """What goes into the master's IPRS columns (IPRS reports only; cheap, so not cached)."""
     if run.society != "IPRS" or not result.get("final") or not result.get("iprs"):
         return None
     slots = sum(1 for b in result["master"]["layout"]["blocks"] if b["society"] == "IPRS")
     return fill_iprs_columns(result["iprs"], result["master"], result["mapping"], result["final"],
-                             result["iprs"]["client"], _not_our_work(run.client), slots=slots)
+                             result["iprs"]["client"], _not_our_work(run.client) if not_ours is None else not_ours, slots=slots)
 
 
-def _payload(run):
+def _payload(run, blocked=None):
+    """blocked: the answers of a save that were not written, and why (team.screen)."""
+    rev = team.rev(run.client) if run.client else 0   # before anything else is read
+    if run.client:
+        run.client.hold_masters()
     result = dict(compute(run))
     result["fill"] = fill_plan(run, result)
     if result.get("master"):
@@ -254,7 +261,20 @@ def _payload(run):
             if key:
                 work_ids[key] = wid
     return {"run": _run_json(run), "result": result, "latest": is_latest(run) if run.client else True, "work_ids": work_ids,
-            "master_edits": _master_edits(run.client)}
+            "master_edits": _master_edits(run.client), "rev": rev, "blocked": blocked or []}
+
+
+def _run_guard(request, run, body, keys):
+    """Step 3's answers (a work's number, or a song's row "M12") in next_rev's transaction: those on a song somebody else
+    has open, or saved since the page loaded it, are not written. Returns (the keys to leave out, why)."""
+    if not run.client:
+        return set(), []
+    stamp = team.stamp_of(body)
+    about = {k: {f"r{run.id}:{k}"[:200]: ""} for k in keys}
+    number = team.next_rev(run.client)
+    stopped, blocked = team.screen(request, run.client, about, stamp, "stage2_rev")
+    team.touch(run.client, number, (s for k in keys if k not in stopped for s in about[k]), stamp["page"], _who(request))
+    return stopped, blocked
 
 
 def _master_edits(client):
@@ -457,47 +477,92 @@ def clients(request):
         if not name:
             return JsonResponse({"error": "Client name is required"}, status=400)
         ipi = (data.get("ipi") or "").strip()[:20]
-        if ipi and Client.objects.filter(ipi=norm_ipi(ipi)).exists():
-            return JsonResponse({"error": f"A client with IPI {ipi} already exists"}, status=409)
+        if ipi and (have := Client.objects.filter(ipi=norm_ipi(ipi)).first()):
+            theirs = team.can_open(request.user, have.id)
+            return JsonResponse({"error": f"A client with IPI {ipi} already exists" + ("" if theirs else " – ask an admin to assign it to you")}, status=409)
         client = Client.objects.create(name=name[:200], ipi=norm_ipi(ipi) if ipi else "", owner=(data.get("owner") or "").strip()[:100],
                                        due_date=parse_date(data.get("due_date") or "") or None,
                                        home_society=data.get("home_society") or "IPRS")
-        return JsonResponse(_client_json(client), status=201)
-    everyone = list(Client.objects.all())
-    _load(everyone)
-    for c in everyone:
-        _refresh_soon(c)
-    numbers = metrics(everyone)
+        # v2.6.0: an admin says who works on it; a member who adds a client works on it
+        try:
+            if not is_admin(request.user):
+                team.assign(client, [request.user.id], _who(request))
+            elif data.get("assignees"):
+                team.assign(client, data["assignees"], _who(request))
+        except team.BadTeam as e:
+            client.delete()
+            return JsonResponse({"error": str(e)}, status=400)
+        client.refresh_from_db(fields=["owner"])
+        return JsonResponse({**_client_json(client), "assignees": team.assignees([client.id])[client.id]}, status=201)
+    everyone = list(team.visible_clients(request.user))
     last = changes.last_songs([c.id for c in everyone])
-    out = [{**_client_json(c), **numbers[c.id], "report_count": len(_runs(c)), "last_song": last.get(c.id)} for c in everyone]
+    people = team.assignees([c.id for c in everyone])
+    # v2.7.0: the clients this user works on are made ready while they look at the list – those worked on last, first
+    mine = sorted((c for c in everyone if any(p["id"] == request.user.id for p in people[c.id])),
+                  key=lambda c: (last.get(c.id) or {}).get("at") or "", reverse=True)[:PREPARE]
+    for c in mine + [c for c in everyone if c not in mine]:
+        _refresh_soon(c.id, c in mine)
+    _load(everyone)
+    numbers = metrics(everyone)
+    out = [{**_client_json(c), **numbers[c.id], "report_count": len(_runs(c)), "last_song": last.get(c.id), "assignees": people[c.id]} for c in everyone]
     return JsonResponse({"clients": out, "stages": STAGES})
 
 
 # Pages show what is in the database straight away; re-processing the latest reports (which may download them from
-# Google Drive) runs after the response, at most every REFRESH_EVERY seconds per client. Uploads and the report
-# screens still process their report before answering. Tests set this off to get the old, synchronous behaviour.
+# Google Drive) runs after the response, at most every REFRESH_EVERY seconds per client – one client after another
+# (ready.later), and only a client something changed on since. Uploads and the report screens still process their report
+# before answering. Tests set this off to get the old, synchronous behaviour.
 REFRESH_IN_BACKGROUND = "test" not in __import__("sys").argv[1:2]
 REFRESH_EVERY = 5 * 60
+PREPARE = 5   # how many of their clients are made ready for a user who opens the list
 
 
-def _refresh_soon(client):
+def _refresh_soon(client_id, prepared=False):
     if not REFRESH_IN_BACKGROUND:
-        _refresh(client)
+        _refresh(Client.objects.get(pk=client_id))
         return
-    if not cache.add(f"refresh-client-{client.id}", 1, REFRESH_EVERY):
-        return   # done (or tried) recently, by this or another worker
-    threading.Thread(target=_refresh_in_background, args=(client.id,), name=f"refresh client {client.id}", daemon=True).start()
+    if cache.add(f"refresh-client-{client_id}", 1, REFRESH_EVERY):   # else done (or tried) recently, by this or another worker
+        ready.later(f"refresh client {client_id}", lambda: _refresh_in_background(client_id))
+    if prepared:
+        prepare_soon(client_id)
 
 
 def _refresh_in_background(client_id):
-    try:
-        client = Client.objects.filter(pk=client_id).first()
-        if client:
-            _refresh(client)
-    except Exception:
-        logger.exception("Background refresh of client %s failed", client_id)
-    finally:
-        connection.close()   # this thread's own database connection
+    state = ready.mark(client_id)
+    if not state or cache.get(f"refreshed-{client_id}") == state.steps:
+        return
+    client = Client.objects.filter(pk=client_id).first()
+    if client:
+        _refresh(client)
+        cache.set(f"refreshed-{client_id}", state.steps, RESULT_TTL)
+
+
+def prepare_soon(client_id):
+    """v2.7.0: a client somebody was assigned to, or is about to open: its step worked out before they do."""
+    if REFRESH_IN_BACKGROUND and cache.add(f"prepare-client-{client_id}", 1, 60):
+        ready.later(f"prepare client {client_id}", lambda: prepare(client_id))
+
+
+def prepare(client_id):
+    """The answers the client's page starts with, kept ready (ready.py) for everyone who may open it. One that is ready
+    already costs one query."""
+    client = Client.objects.filter(pk=client_id).first()
+    if not client:
+        return
+    step = ("0" if client.stage1_done_at else "1") if client.masters.exists() and client.dsp_files.exists() else None
+    run = _iprs_run(client) if client.stage1_done_at else None
+    state = ready.mark(client_id, page=True)
+    for _ in range(2):   # a report processed for the first time changes the client itself: then once more, from what is kept now
+        if not state:
+            return
+        if step:
+            ready.made(f"steps{step}-{client_id}", state.steps, lambda: _steps(Client.objects.get(pk=client_id), state, step))
+        if run:
+            _run_ready(run.id, state)
+        ready.made(f"client-{client_id}", state.page, lambda: _client_page(Client.objects.get(pk=client_id)))
+        before, state = state, ready.mark(client_id, page=True)
+        if state == before:
+            return
 
 
 def _refresh(client):
@@ -526,8 +591,17 @@ def _delete_run(run):
 
 @require_http_methods(["GET", "PATCH", "DELETE"])
 def client_detail(request, client_id):
+    if request.method == "GET":   # v2.7.0: kept ready, like the steps
+        if not (state := ready.mark(client_id, page=True)):
+            raise Http404("No such client")
+        _refresh_soon(client_id)
+        if not REFRESH_IN_BACKGROUND:
+            state = ready.mark(client_id, page=True)
+        return ready.answer(request, f"client-{client_id}", state.page, lambda: _client_page(Client.objects.get(pk=client_id)))
     client = get_object_or_404(Client, pk=client_id)
     if request.method == "DELETE":
+        if busy := team.in_the_way(request, client, "Delete the client"):
+            return busy
         # Everything of the client goes, all or nothing: its reports (and their decisions), master, societies,
         # works with their registrations, tasks and history, master edits and song flags; then its files.
         with transaction.atomic():
@@ -545,8 +619,12 @@ def client_detail(request, client_id):
             client.owner = (data["owner"] or "").strip()[:100]
         if "due_date" in data:
             client.due_date = parse_date(data["due_date"]) if data["due_date"] else None
-        client.save()
-    _refresh_soon(client)
+        client.save(update_fields=["name", "owner", "due_date"])
+    _refresh_soon(client_id)
+    return _client_page(client)
+
+
+def _client_page(client):
     run = latest_run(client)
     changes = (run.summary.get("changes") if run else None) or {}
     task_titles = {t.id: t for t in Task.objects.filter(id__in=changes.get("verified", []) + changes.get("reopened", []) + changes.get("new_tasks", []))
@@ -555,7 +633,7 @@ def client_detail(request, client_id):
         return [{"id": i, "title": task_titles[i].work.title, "label": f"{TASK_LABEL[task_titles[i].type]} · {task_titles[i].society}"}
                 for i in ids if i in task_titles]
     return JsonResponse({
-        "client": _client_json(client), **client_metrics(client),
+        "client": {**_client_json(client), "assignees": team.assignees([client.id])[client.id]}, **client_metrics(client),
         "reports": [_run_json(r) for r in _runs(client)],
         "clean": _dsp_json(client.dsp_files.order_by("-uploaded_at").first()),
         "available_societies": [{**s, "added": s["code"] in {cs.society for cs in _societies(client)}} for s in SOCIETIES],
@@ -570,8 +648,11 @@ def client_master(request, client_id):
     """Upload (or replace) our master for this client. Every society check is compared against it.
     DELETE removes the master (all versions); the societies wait for a new one."""
     client = get_object_or_404(Client, pk=client_id)
+    if busy := team.in_the_way(request, client, "Replace or remove the LNV"):
+        return busy
     if request.method == "DELETE":
         with transaction.atomic():
+            team.next_rev(client, "files_rev")
             masters = list(client.masters.filter(stage=MasterFile.STAGE1))
             _delete_files_after_commit([m.file for m in masters])
             client.masters.filter(stage=MasterFile.STAGE1).delete()
@@ -598,22 +679,24 @@ def client_master(request, client_id):
         master.file.save(uploaded.name, uploaded, save=False)   # store the file (Google Drive) before the database row
     except DriveError as e:
         return JsonResponse({"error": f"The file could not be saved: {e}"}, status=502)
-    master.save()
-    # Only once the new master is safely stored: choices that point at rows of the old master go – step 3's too while
-    # IPRS is checked against this LNV (no stage 2 LNV yet). A new LNV is a new Muso vs LNV: it is open again.
-    if not client.stage2_master():
-        client.master_edits.all().delete()
-        client.song_flags.filter(key__startswith="M").delete()
-    _drop_row_decisions(client)
-    # a recording mapped away says which rows of the old LNV it stood beside
-    mapped = [d for d in client.clean_decisions.filter(key__startswith="map:") if (d.data or {}).get("was")]
-    for d in mapped:
-        d.data = {k: v for k, v in d.data.items() if k not in ("was", "family")}
-    CleanDecision.objects.bulk_update(mapped, ["data"])
-    changes.close(client)
-    if client.stage1_done_at:
-        client.stage1_done_at, client.stage1_done_by = None, ""
-        client.save(update_fields=["stage1_done_at", "stage1_done_by"])
+    with transaction.atomic():
+        team.next_rev(client, "files_rev")   # a save made meanwhile waits, then finds its rows are the old LNV's
+        master.save()
+        # Only once the new master is safely stored: choices that point at rows of the old master go – step 3's too while
+        # IPRS is checked against this LNV (no stage 2 LNV yet). A new LNV is a new Muso vs LNV: it is open again.
+        if not client.stage2_master():
+            client.master_edits.all().delete()
+            client.song_flags.filter(key__startswith="M").delete()
+        _drop_row_decisions(client)
+        # a recording mapped away says which rows of the old LNV it stood beside
+        mapped = [d for d in client.clean_decisions.filter(key__startswith="map:") if (d.data or {}).get("was")]
+        for d in mapped:
+            d.data = {k: v for k, v in d.data.items() if k not in ("was", "family")}
+        CleanDecision.objects.bulk_update(mapped, ["data"])
+        changes.close(client)
+        if client.stage1_done_at:
+            client.stage1_done_at, client.stage1_done_by = None, ""
+            client.save(update_fields=["stage1_done_at", "stage1_done_by"])
     return client_detail(_as_get(request), client_id)
 
 
@@ -650,6 +733,7 @@ def _save_stage2(client, data, name, origin, by):
     except DriveError as e:
         return JsonResponse({"error": f"The file could not be saved: {e}"}, status=502)
     with transaction.atomic():
+        team.next_rev(client, "stage2_rev")
         lnv2.save()
         client.master_edits.all().delete()
         client.song_flags.filter(key__startswith="M").delete()
@@ -685,9 +769,9 @@ def client_progress(request, client_id):
     """v2.5.11: {"completed": {"songs": n, "versions": n}} – step 2's completed songs and the matches (versions) checked
     in them, as the step page counts them (its song names are worked out there): the client list shows them without
     building the step."""
-    client = get_object_or_404(Client, pk=client_id)
-    dsp = _dsp(client)
+    dsp = DspFile.objects.filter(client_id=client_id).order_by("-uploaded_at").first()
     if not dsp:
+        get_object_or_404(Client, pk=client_id)
         return JsonResponse({"error": "Upload the Muso export first"}, status=409)
     got = _body(request).get("completed")
     ok = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10_000_000
@@ -717,6 +801,8 @@ def client_stage2(request, client_id):
     uploaded = request.FILES.get("file")
     if not uploaded:
         return JsonResponse({"error": "No file was sent"}, status=400)
+    if busy := team.in_the_way(request, client, "Replace the stage 2 LNV"):
+        return busy
     error = _save_stage2(client, uploaded.read(), uploaded.name, MasterFile.UPLOAD, _who(request))
     return error or client_detail(_as_get(request), client_id)
 
@@ -899,10 +985,16 @@ def _hold(client, holds):
     CleanDecision.objects.bulk_update(more, ["data"])
 
 
-def _clean_decisions(client):
-    """The client's step 1 answers, with the "same person" answers every client shares."""
-    out = {d.key: {"choice": d.choice, "data": d.data} for d in client.clean_decisions.all() if not d.key.startswith(GLOBAL_DECISIONS)}
-    out.update({a.key: {"choice": a.choice, "data": a.data} for a in NameAlias.objects.all()})
+def _name_answers():
+    """The "same person" answers every client shares."""
+    return {a.key: {"choice": a.choice, "data": a.data} for a in NameAlias.objects.all()}
+
+
+def _clean_decisions(client, rows=None, names=None):
+    """The client's step 1 answers, with the "same person" answers every client shares. rows / names: the client's
+    CleanDecisions and _name_answers(), when they were read already."""
+    out = {d.key: {"choice": d.choice, "data": d.data} for d in (client.clean_decisions.all() if rows is None else rows) if not d.key.startswith(GLOBAL_DECISIONS)}
+    out.update(_name_answers() if names is None else names)
     return out
 
 
@@ -938,16 +1030,18 @@ def _cached(key, build):
     return value
 
 
-def _clean_result(client, decisions):
+def _clean_result(client, decisions, dsp=None, index=None):
     """The match of the client's LNV with its newest DSP sheet (cached until a file or a learning decision changes),
-    with every reviewer decision laid over it."""
-    master, dsp = client.active_master(), client.dsp_files.order_by("-uploaded_at").first()
+    with every reviewer decision laid over it. dsp / index: the sheet and the IPI list, when they were read already –
+    the sheet's headline numbers are then only set on it, not saved."""
+    later = dsp is not None
+    master, dsp = client.active_master(), dsp or client.dsp_files.order_by("-uploaded_at").first()
     if not master or not dsp:
         return master, dsp, None
     aliases, links = dataclean.learned(decisions)
     merges = {k: {"choice": d["choice"], "data": d["data"]} for k, d in decisions.items() if k.startswith(("merge:", "map:", "muso:"))}
     rules = dataclean.rules_of(decisions)
-    index = ipilist.index()   # the IPI / CAE list: a member's pseudonyms and spellings are the member
+    index = ipilist.index() if index is None else index   # the IPI / CAE list: a member's pseudonyms and spellings are the member
     holds = dataclean.holds_of(decisions)
     stamp = (master.id, master.file.name, dsp.id, dsp.sheet, client.name, json.dumps([aliases, links, merges, rules, holds], sort_keys=True),
              index.version, ENGINE_VERSION)
@@ -963,7 +1057,8 @@ def _clean_result(client, decisions):
     result = dataclean.apply_decisions(_cached(key, build), decisions)
     summary = {**dataclean.summary_counts(result), **({"flow": dsp.summary["flow"]} if (dsp.summary or {}).get("flow") else {})}
     if summary != dsp.summary:
-        DspFile.objects.filter(pk=dsp.pk).update(summary=summary)
+        if not later:
+            DspFile.objects.filter(pk=dsp.pk).update(summary=summary)
         dsp.summary = summary
     return master, dsp, result
 
@@ -1007,8 +1102,11 @@ def client_clean(request, client_id):
     """GET: the Data clean result. POST: upload a DSP sheet (file), or pick another sheet of the current one (sheet).
     DELETE: remove the DSP sheets."""
     client = get_object_or_404(Client, pk=client_id)
+    if request.method != "GET" and (busy := team.in_the_way(request, client, "Replace or remove the Muso sheet")):
+        return busy
     if request.method == "DELETE":
         with transaction.atomic():
+            team.next_rev(client, "files_rev")
             _delete_files_after_commit([f.file for f in client.dsp_files.all()])
             client.dsp_files.all().delete()
         return _clean_payload(client)
@@ -1024,7 +1122,9 @@ def client_clean(request, client_id):
             except dataclean.DspFormatError as e:
                 return JsonResponse({"error": str(e)}, status=422)
             dsp.sheet, dsp.source, dsp.stats = parsed["sheet"], parsed["source"], {**parsed["stats"], "sheets": parsed["sheets"]}
-            dsp.save()
+            with transaction.atomic():
+                team.next_rev(client, "files_rev")
+                dsp.save()
             cache.set(_dsp_key(dsp), parsed, RESULT_TTL)
             return _clean_payload(client)
         with tempfile.NamedTemporaryFile(suffix=Path(uploaded.name).suffix) as tmp:
@@ -1045,9 +1145,10 @@ def client_clean(request, client_id):
             dsp.file.save(uploaded.name, uploaded, save=False)   # store the file (Google Drive) before the database row
         except DriveError as e:
             return JsonResponse({"error": f"The file could not be saved: {e}"}, status=502)
-        dsp.save()
         # Step 1 choices name rows of the old sheet; a new export has other rows.
         with transaction.atomic():
+            team.next_rev(client, "files_rev")
+            dsp.save()
             client.clean_decisions.filter(Q(key__startswith="merge:") | Q(key__startswith="type:") | Q(key__startswith="remark:#") | Q(key__startswith="hold:")).delete()
             _follow(client, follow)
             changes.close(client)
@@ -1060,7 +1161,9 @@ def client_clean(request, client_id):
 def clean_decisions(request, client_id):
     """Many review decisions in one go: {items: [{key, choice, data?}], quiet?, hold?}; choice null clears a decision.
     hold: the matches on screen of the songs these answers concern ({song key: {rows: {LNV row: exact | possible}, vers:
-    {version key: LNV row}}}) – they stay until each is answered. quiet: answer only {saved} (step 1 saves as the reviewer goes; the result is rebuilt when it is next asked for)."""
+    {version key: LNV row}}}) – they stay until each is answered. stamp: the page it comes
+    from and the save that page had loaded (team.py) – the answers on a song somebody else has open, or saved since, are not
+    written. quiet: answer only {saved, blocked: [why]} (step 1 saves as the reviewer goes; the result is rebuilt when it is next asked for)."""
     client = get_object_or_404(Client, pk=client_id)
     body = _body(request)
     items = {}
@@ -1083,11 +1186,20 @@ def clean_decisions(request, client_id):
         holds = _holds(body.get("hold"))
     except BadDecision as e:
         return JsonResponse({"error": str(e)}, status=400)
-    saved = len(items)
-    _hold(client, holds)
-    changes.save(client, items, request.user, _who(request), GLOBAL_DECISIONS)
+    stamp = team.stamp_of(body)
+    # what each answer is about: the songs it names, else the question itself (a name, a writer, a publisher)
+    about = {k: team.songs_in((log or {}).get("songs") if isinstance(log, dict) else None) or {k[:200]: ""} for k, (_, _, log) in items.items()}
+    with transaction.atomic():
+        number = team.next_rev(client)
+        stopped, blocked = team.screen(request, client, about, stamp)
+        items = {k: v for k, v in items.items() if k not in stopped}
+        saved = len(items)
+        if not stopped or items:
+            _hold(client, holds)
+        if changes.save(client, items, request.user, _who(request), GLOBAL_DECISIONS):
+            team.touch(client, number, (s for k in items for s in about[k]), stamp["page"], _who(request))
     if body.get("quiet"):
-        return JsonResponse({"saved": saved})
+        return JsonResponse({"saved": saved, "blocked": blocked})
     return _clean_payload(client)
 
 
@@ -1099,12 +1211,21 @@ def client_changes(request, client_id):
     if request.method == "POST":
         body = _body(request)
         ids = [int(i) for i in body.get("undo") or [] if str(i).isdigit()]
+        page = team.stamp_of(body)["page"]
+
+        def check(songs):
+            """Not on a song somebody else has open; the pages that have it loaded are told it changed."""
+            songs, number = team.songs_in(songs), team.next_rev(client)
+            _, why = team.screen(request, client, {"undo": songs}, {"page": page, "rev": None})
+            if why:
+                raise changes.Conflict(f"{team.sentence(why)}.")   # (the page says "Not saved:" before it)
+            team.touch(client, number, songs, page, _who(request))
         try:
             if ids:
-                undone = changes.undo(client, ids, request.user, _who(request), GLOBAL_DECISIONS)
+                undone = changes.undo(client, ids, request.user, _who(request), GLOBAL_DECISIONS, check)
             elif str(body.get("redo") or "").isdigit():
                 undone = []
-                changes.redo(client, int(body["redo"]), request.user, _who(request), GLOBAL_DECISIONS)
+                changes.redo(client, int(body["redo"]), request.user, _who(request), GLOBAL_DECISIONS, check)
             else:
                 return JsonResponse({"error": "Nothing to undo was sent"}, status=400)
         except changes.Conflict as e:
@@ -1158,7 +1279,15 @@ def client_songs(request, client_id):
     was = client.clean_decisions.filter(key=key).first() if key else None
     data["by"] = str(((was.data or {}).get("by") if was else "") or _who(request))[:120]
     key = key or changes.new_key()
-    changes.save(client, {key: ("typed", data, body.get("log"))}, request.user, _who(request), GLOBAL_DECISIONS)
+    stamp = team.stamp_of(body)
+    about = team.songs_in((body.get("log") or {}).get("songs") if isinstance(body.get("log"), dict) else None) or {key: data.get("title") or ""}
+    with transaction.atomic():
+        number = team.next_rev(client)
+        _, blocked = team.screen(request, client, {key: about}, stamp)
+        if blocked:
+            return JsonResponse({"error": team.sentence(blocked)}, status=409)
+        changes.save(client, {key: ("typed", data, body.get("log"))}, request.user, _who(request), GLOBAL_DECISIONS)
+        team.touch(client, number, about, stamp["page"], _who(request))
     return JsonResponse({"key": key})
 
 
@@ -1184,75 +1313,92 @@ def client_lists(request, client_id):
 def _iprs_run(client):
     """The client's newest IPRS report that has its file."""
     return next((r for r in client.runs.filter(society="IPRS").order_by(*NEWEST_FIRST).prefetch_related("files")
-                 if r.active_file("iprs")), None)
+                 if r.active_files()["iprs"]), None)
 
 
-@gzip_page
 @require_http_methods(["GET"])
 def client_steps(request, client_id):
     """The consolidate flow: ?step=1 the DSP sheet and the LNV, one case per song (review.py) · 3 the LNV against the
-    IPRS report. Every answer carries the files and each step's counts; ?row=N instead returns
-    what the three files hold for that one LNV row."""
-    client = get_object_or_404(Client, pk=client_id)
+    IPRS report. Every answer carries the files and each step's counts (step 1: its own – the IPRS report is not
+    worked out with every answer saved in step 2); ?row=N instead returns
+    what the three files hold for that one LNV row. v2.7.0: kept ready for everyone on the client until something of it
+    changes (ready.py)."""
+    state = ready.mark(client_id)   # before anything else is read
+    if state is None:
+        raise Http404("No such client")
+    step, row = request.GET.get("step", ""), request.GET.get("row")
+    build = lambda: _steps(Client.objects.get(pk=client_id), state, step, row)
+    return build() if row or step not in ("0", "1", "3") else ready.answer(request, f"steps{step}-{client_id}", state.steps, build)
+
+
+def _steps(client, state, step, row=None):
+    client.hold_masters()
     master = client.active_master()
     run = _iprs_run(client)
     dsp = client.dsp_files.order_by("-uploaded_at").first()
+    answers = list(client.clean_decisions.all())
     files = {"lnv": _master_json(master), "dsp": _dsp_json(dsp), "iprs": None}
     if run:
-        f = run.active_file("iprs")
+        f = run.active_files()["iprs"]
         files["iprs"] = {"name": f.original_name, "uploaded_at": f.uploaded_at.isoformat(), "run": run.id,
                          "report_date": run.report_date.isoformat() if run.report_date else None, "works": None}
     lnv2 = client.stage2_master()
     files["lnv2"] = _master_json(lnv2)
     stage1 = _stage1_json(client)
     if stage1:   # answers changed after it was completed: the stage 2 LNV does not have them
-        stage1["changed"] = client.clean_decisions.filter(updated_at__gt=client.stage1_done_at).exists()
-    out = {"files": files, "run": run.id if run else None, "source": dsp.source if dsp else "Muso",
+        stage1["changed"] = any(d.updated_at > client.stage1_done_at for d in answers)
+    out = {"files": files, "run": run.id if run else None, "source": dsp.source if dsp else "Muso", "rev": state.rev,
            "counts": {"1": None, "3": None}, "step": None, "stage1": stage1}
     if not master:
         return JsonResponse(out)
-    decisions = _clean_decisions(client)
+    decisions = _clean_decisions(client, answers, ready.shared("names", state, _name_answers))
+    index = ipilist.index(state.ipi)
+    saved = dsp.summary if dsp else None
+    clean = None
     try:
-        _, dsp, clean = _clean_result(client, decisions)
-        result = compute(run) if run else None
+        if dsp:
+            _, dsp, clean = _clean_result(client, decisions, dsp, index)
+        links = _decisions(run) if run and step != "1" else None
+        result = compute(run, links) if run and step != "1" else None
         # step 2 reads the LNV as uploaded (stage 1); step 3 the one IPRS is checked against (stage 2, once there is one)
         parsed = _cached(f"master-parsed-{master.id}-{ENGINE_VERSION}", lambda: parse_master(master.file.path))
         compared = result["master"] if result and result.get("master") else parsed
         sheet, merge = _dsp_sheet(dsp) if dsp else (None, None)
     except (FileNotFoundError, DriveError) as e:
         return JsonResponse({"error": f"A spreadsheet could not be opened: {e}"}, status=502)
-    if request.GET.get("row"):   # an LNV row of step 2: IPRS only where it is checked against this same LNV
-        if not request.GET["row"].isdigit():
+    if row:   # an LNV row of step 2: IPRS only where it is checked against this same LNV
+        if not row.isdigit():
             return JsonResponse({"error": "row must be a row number"}, status=400)
-        return JsonResponse({"records": steps.records_for_row(parsed, clean, None if lnv2 else result, int(request.GET["row"]), out["source"])})
+        return JsonResponse({"records": steps.records_for_row(parsed, clean, None if lnv2 else result, int(row), out["source"])})
     built = {}
-    index = ipilist.index()
     if clean:
         built["1"] = review.build(sheet, merge, decisions, clean, parsed)
-        if request.GET.get("step") == "1":
-            built["1"]["remarks"], built["1"]["remark_list"] = remarks.of(decisions), remarks.offered()
-            built["1"]["version_kinds"] = kinds.added()   # the kinds of version reviewers added, for everyone
-            built["1"]["song_lists"] = songlists.added()   # v2.5.6: the languages, Types of Work, Work types added, for everyone
-            built["1"]["updates"] = changes.updates(client)   # last updated: the song to go on from
+        if step == "1":
+            known = ready.shared("remarks", state, remarks.rows)
+            built["1"]["remarks"], built["1"]["remark_list"] = remarks.of(decisions, known), remarks.offered(known)
+            built["1"]["version_kinds"] = ready.shared("kinds", state, kinds.added)   # the kinds of version reviewers added, for everyone
+            built["1"]["song_lists"] = ready.shared("lists", state, songlists.added)   # v2.5.6: the languages, Types of Work, Work types added, for everyone
+            built["1"]["updates"] = changes.updates(client, state.changes)   # last updated: the song to go on from
             # v2.5.4: when each song name was marked completed (the "Completed today" list)
-            built["1"]["completed_at"] = {k[9:]: at.isoformat() for k, at in client.clean_decisions.filter(
-                key__startswith="complete:", choice="yes").values_list("key", "updated_at")}
+            built["1"]["completed_at"] = {d.key[9:]: d.updated_at.isoformat() for d in answers if d.key.startswith("complete:") and d.choice == "yes"}
             # the names as the IPI / CAE list has them, for the review screens
             ipi.annotate_step(built["1"], index)
         # (v2.5.11: with the completed songs and their matches the step page counted)
         flow = {**((dsp.summary or {}).get("flow") or {}), "needs": built["1"]["counts"]["needs"], "songs": built["1"]["counts"]["songs"]}
         built["1"]["completed_count"] = flow.get("completed")
-        if (dsp.summary or {}).get("flow") != flow:   # the client list shows where the client is without computing
-            dsp.summary = {**(dsp.summary or {}), "flow": flow}
+        dsp.summary = {**(dsp.summary or {}), "flow": flow}
+        if dsp.summary != saved:   # the client list shows where the client is without computing
             DspFile.objects.filter(pk=dsp.pk).update(summary=dsp.summary)
+        files["dsp"] = _dsp_json(dsp)
     if result and result.get("tunecodes"):
         aliases, _ = dataclean.learned(decisions)
         aliases = {**ipi.aliases(index, compared, []), **aliases}
         people = dataclean.People(aliases, dataclean._client_keys(compared["songs"], client.name), dataclean.rules_of(decisions))
-        built["3"] = steps.step3(compared, result, _decisions(run), _not_our_work(client), people, fill_plan(run, result)["summary"])
+        not_ours = _not_our_work(client)
+        built["3"] = steps.step3(compared, result, links, not_ours, people, fill_plan(run, result, not_ours)["summary"])
         files["iprs"]["works"] = result["iprs"]["stats"]["works"]
     out["counts"] = {k: (built[k]["counts"] if k in built else None) for k in ("1", "3")}
-    out["step"] = built.get(request.GET.get("step", ""))
+    out["step"] = built.get(step)
     return JsonResponse(out)
 
 
@@ -1727,17 +1873,21 @@ def work_detail(request, work_id):
 def runs(request):
     if request.method == "POST":
         data = _body(request)
-        client = Client.objects.filter(pk=data.get("client_id")).first() if data.get("client_id") else None
+        client = team.visible_clients(request.user).filter(pk=data.get("client_id")).first() if data.get("client_id") else None
+        if client is None and not is_admin(request.user):   # a report of no client is nobody's: only the admins see it
+            return JsonResponse({"error": "Choose one of your clients"}, status=400)
         name = (data.get("name") or "").strip() or (f"{client.name} – report" if client else "New report")
         run = Run.objects.create(name=name[:200], client=client, client_name=client.name if client else "",
                                  client_ipi=client.ipi if client else "",
                                  report_date=parse_date(data.get("report_date") or "") or date.today())
         return JsonResponse(_run_json(run), status=201)
-    return JsonResponse({"runs": [_run_json(r) for r in Run.objects.select_related("client")]})
+    return JsonResponse({"runs": [_run_json(r) for r in (Run.objects.all() if is_admin(request.user) else Run.objects.filter(client__in=team.visible_clients(request.user))).select_related("client")]})
 
 
 @require_http_methods(["GET", "PATCH", "DELETE"])
 def run_detail(request, run_id):
+    if request.method == "GET" and (state := ready.mark(run_id=run_id)):   # v2.7.0: kept ready, like the steps
+        return _run_ready(run_id, state, request)
     run = get_object_or_404(Run, pk=run_id)
     if request.method == "DELETE":
         _delete_run(run)
@@ -1756,6 +1906,13 @@ def run_detail(request, run_id):
     return JsonResponse(_payload(run))
 
 
+def _run_ready(run_id, state, request=None):
+    """The report's answer, kept ready for everyone on its client (ready.py). Without a request: only made."""
+    build = lambda: JsonResponse(_payload(Run.objects.select_related("client").prefetch_related("files").get(pk=run_id)))
+    slot = f"run-{run_id}"
+    return ready.answer(request, slot, state.run, build) if request else ready.made(slot, state.run, build)
+
+
 def _try_parse(path, kind):
     parser, error_type = PARSERS[kind]
     try:
@@ -1772,6 +1929,8 @@ def upload(request, run_id, kind):
     run = get_object_or_404(Run, pk=run_id)
     if kind not in PARSERS and kind != "auto":
         raise Http404("Unknown file type")
+    if run.client and (busy := team.in_the_way(request, run.client, "Replace the report")):
+        return busy
     uploaded = request.FILES.get("file")
     if not uploaded:
         return JsonResponse({"error": "No file was sent"}, status=400)
@@ -1808,7 +1967,10 @@ def upload(request, run_id, kind):
         source.file.save(uploaded.name, uploaded, save=False)   # store the file (Google Drive) before the database row
     except DriveError as e:
         return JsonResponse({"error": f"The file could not be saved: {e}"}, status=502)
-    source.save()
+    with transaction.atomic():
+        if run.client:
+            team.next_rev(run.client, "stage2_rev")
+        source.save()
     if run.client and not run.client.ipi and kind == SourceFile.IPRS:
         Client.objects.filter(pk=run.client_id).update(ipi=parsed["client"]["ipi_name_no"])
     if kind == SourceFile.IPRS:
@@ -1836,43 +1998,50 @@ def decide(request, run_id):
         #   {internal_no, action: "new", rejected_rows}    none of the suggestions – the IPRS work is a new song
         titles = {s["row"]: s["title"] for s in compute(run)["master"]["songs"]}
         items = {str(i["internal_no"]): i for i in data["items"]}
-        existing = {d.internal_no: d for d in LinkDecision.objects.filter(run=run, internal_no__in=items)}
-        for internal_no, item in items.items():
-            decision = existing.get(internal_no) or LinkDecision(run=run, internal_no=internal_no)
-            if item.get("action") == "new":
-                rows = [int(r) for r in item.get("rejected_rows") or []]
-                decision.master_row, decision.master_title, decision.also_rows = None, "", []
-                decision.rejected_rows = list(dict.fromkeys(decision.rejected_rows + rows))
-            else:
-                row = int(item["master_row"])
-                also = [int(r) for r in item.get("also_rows") or [] if int(r) != row]
-                decision.master_row, decision.master_title, decision.also_rows = row, titles.get(row, ""), also
-                decision.rejected_rows = [r for r in decision.rejected_rows if r != row and r not in also]
-            decision.updated_at = timezone.now()
-            existing[internal_no] = decision
-        LinkDecision.objects.bulk_create([d for d in existing.values() if d.pk is None])
-        LinkDecision.objects.bulk_update([d for d in existing.values() if d.pk is not None],
-                                         ["master_row", "master_title", "rejected_rows", "also_rows", "updated_at"])
+        with transaction.atomic():
+            stopped, blocked = _run_guard(request, run, data, items)
+            items = {k: v for k, v in items.items() if k not in stopped}
+            existing = {d.internal_no: d for d in LinkDecision.objects.filter(run=run, internal_no__in=items)}
+            for internal_no, item in items.items():
+                decision = existing.get(internal_no) or LinkDecision(run=run, internal_no=internal_no)
+                if item.get("action") == "new":
+                    rows = [int(r) for r in item.get("rejected_rows") or []]
+                    decision.master_row, decision.master_title, decision.also_rows = None, "", []
+                    decision.rejected_rows = list(dict.fromkeys(decision.rejected_rows + rows))
+                else:
+                    row = int(item["master_row"])
+                    also = [int(r) for r in item.get("also_rows") or [] if int(r) != row]
+                    decision.master_row, decision.master_title, decision.also_rows = row, titles.get(row, ""), also
+                    decision.rejected_rows = [r for r in decision.rejected_rows if r != row and r not in also]
+                decision.updated_at = timezone.now()
+                existing[internal_no] = decision
+            LinkDecision.objects.bulk_create([d for d in existing.values() if d.pk is None])
+            LinkDecision.objects.bulk_update([d for d in existing.values() if d.pk is not None],
+                                             ["master_row", "master_title", "rejected_rows", "also_rows", "updated_at"])
         run.save()
-        return JsonResponse(_payload(run))
+        return JsonResponse(_payload(run, blocked))
     internal_no = str(data.get("internal_no") or "")
     action = data.get("action")
     if not internal_no or action not in ("link", "reject", "clear"):
         return JsonResponse({"error": "internal_no and action (link / reject / clear) are required"}, status=400)
-    if action == "clear":
-        LinkDecision.objects.filter(run=run, internal_no=internal_no).delete()
-    else:
-        decision, _ = LinkDecision.objects.get_or_create(run=run, internal_no=internal_no)
-        row = int(data["master_row"]) if data.get("master_row") is not None else None
-        title = next((s["title"] for s in compute(run)["master"]["songs"] if s["row"] == row), "") if row else ""
-        if action == "link":
-            decision.master_row, decision.master_title, decision.also_rows = row, title, []
-            decision.rejected_rows = [r for r in decision.rejected_rows if r != row]
+    row = int(data["master_row"]) if data.get("master_row") is not None else None
+    title = next((s["title"] for s in compute(run)["master"]["songs"] if s["row"] == row), "") if row and action == "link" else ""
+    with transaction.atomic():
+        _, blocked = _run_guard(request, run, data, [internal_no])
+        if blocked:
+            return JsonResponse({"error": f"Not saved: {team.sentence(blocked)}"}, status=409)
+        if action == "clear":
+            LinkDecision.objects.filter(run=run, internal_no=internal_no).delete()
         else:
-            decision.master_row, decision.master_title, decision.also_rows = None, "", []
-            if row is not None and row not in decision.rejected_rows:
-                decision.rejected_rows = decision.rejected_rows + [row]
-        decision.save()
+            decision, _ = LinkDecision.objects.get_or_create(run=run, internal_no=internal_no)
+            if action == "link":
+                decision.master_row, decision.master_title, decision.also_rows = row, title, []
+                decision.rejected_rows = [r for r in decision.rejected_rows if r != row]
+            else:
+                decision.master_row, decision.master_title, decision.also_rows = None, "", []
+                if row is not None and row not in decision.rejected_rows:
+                    decision.rejected_rows = decision.rejected_rows + [row]
+            decision.save()
     run.save()
     return JsonResponse(_payload(run))
 
@@ -1884,18 +2053,24 @@ def master_edits(request, run_id):
     run = get_object_or_404(Run, pk=run_id)
     if not run.client:
         return JsonResponse({"error": "This report has no client"}, status=409)
-    edits = _body(request).get("edits") or []
+    body = _body(request)
+    edits = body.get("edits") or []
     for e in edits:
         if e.get("field") not in MasterEdit.FIELDS or e.get("choice") not in (MasterEdit.IPRS, MasterEdit.MASTER, None) \
                 or not isinstance(e.get("master_row"), int):
             return JsonResponse({"error": "Each edit needs master_row, field and choice (iprs / master / null)"}, status=400)
-    for e in edits:
-        key = {"client": run.client, "master_row": e["master_row"], "field": e["field"]}
-        if e["choice"] is None:
-            MasterEdit.objects.filter(**key).delete()
-        else:
-            MasterEdit.objects.update_or_create(**key, defaults={"choice": e["choice"], "internal_no": str(e.get("internal_no") or "")})
-    return JsonResponse(_payload(run))
+    about = lambda e: str(e.get("internal_no") or f"M{e['master_row']}")
+    with transaction.atomic():
+        stopped, blocked = _run_guard(request, run, body, list(dict.fromkeys(map(about, edits))))
+        for e in edits:
+            if about(e) in stopped:
+                continue
+            key = {"client": run.client, "master_row": e["master_row"], "field": e["field"]}
+            if e["choice"] is None:
+                MasterEdit.objects.filter(**key).delete()
+            else:
+                MasterEdit.objects.update_or_create(**key, defaults={"choice": e["choice"], "internal_no": str(e.get("internal_no") or "")})
+    return JsonResponse(_payload(run, blocked))
 
 
 @require_http_methods(["POST"])
@@ -1906,14 +2081,19 @@ def song_flags(request, run_id):
         return JsonResponse({"error": "This report has no client"}, status=409)
     data = _body(request)
     keys = [str(k) for k in data.get("keys") or []]
-    if data.get("on"):
-        titles = {r["key"]: r["title"] for r in (compute(run).get("final") or {}).get("rows", [])}
-        for key in keys:
-            SongFlag.objects.update_or_create(client=run.client, key=key, flag=SongFlag.NOT_OUR_WORK,
-                                              defaults={"title": titles.get(key, "")[:300]})
-    else:
-        SongFlag.objects.filter(client=run.client, key__in=keys, flag=SongFlag.NOT_OUR_WORK).delete()
-    return JsonResponse(_payload(run))
+    titles = {r["key"]: r["title"] for r in (compute(run).get("final") or {}).get("rows", [])} if data.get("on") else {}
+    # a song only IPRS has ("I2158…") is that work; the others are their LNV row
+    about = {k: k[1:] if k[:1] == "I" and k[1:].isdigit() else k for k in keys}
+    with transaction.atomic():
+        stopped, blocked = _run_guard(request, run, data, list(dict.fromkeys(about.values())))
+        keys = [k for k in keys if about[k] not in stopped]
+        if data.get("on"):
+            for key in keys:
+                SongFlag.objects.update_or_create(client=run.client, key=key, flag=SongFlag.NOT_OUR_WORK,
+                                                  defaults={"title": titles.get(key, "")[:300]})
+        else:
+            SongFlag.objects.filter(client=run.client, key__in=keys, flag=SongFlag.NOT_OUR_WORK).delete()
+    return JsonResponse(_payload(run, blocked))
 
 
 # ---------------------------------------------------------------- exports

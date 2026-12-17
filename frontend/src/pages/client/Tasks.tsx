@@ -4,7 +4,7 @@ import { ArrowUpRight, CheckCircle2, Circle, PartyPopper } from 'lucide-react'
 import { Badge, Button, Card, DataTable, Drawer, Empty, Mono, Tabs } from '../../components/ui'
 import type { Filter } from '../../components/ui'
 import { api } from '../../lib/api'
-import { TASK_STATES, TASK_TYPE, TASK_TYPES, fmtDate, isClosed, today, useClient } from '../../lib/client'
+import { TASK_STATES, TASK_TYPE, TASK_TYPES, fmtDate, isClosed, today, useClient, useClientList } from '../../lib/client'
 import type { TaskState, TaskT } from '../../types'
 
 type View = 'active' | 'open' | 'in_progress' | 'submitted' | 'closed' | 'all'
@@ -24,7 +24,8 @@ export function StateSelect({ task, onChange, disabled }: { task: TaskT; onChang
 }
 
 export default function Tasks({ society }: { society?: string } = {}) {
-  const { tasks, updateTasks, clientId } = useClient()
+  const { updateTasks, clientId } = useClient()
+  const tasks = useClientList('tasks')
   const [params, setParams] = useSearchParams()
   const view = (params.get('view') as View) || 'active'
   const set = (k: string, v: string | null) => { const n = new URLSearchParams(params); if (v) n.set(k, v); else n.delete(k); setParams(n, { replace: true }) }

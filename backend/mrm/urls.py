@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import path, re_path
 
-from catalogue import accounts, ipilist, kinds, remarks, songlists, views
+from catalogue import accounts, ipilist, kinds, remarks, songlists, team, views
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -20,6 +20,8 @@ urlpatterns = [
     path("api/song-lists/", songlists.song_lists),
     path("api/clients/", views.clients),
     path("api/clients/<int:client_id>/", views.client_detail),
+    path("api/clients/<int:client_id>/assignees/", team.client_assignees),
+    path("api/clients/<int:client_id>/working/", team.client_working),
     path("api/clients/<int:client_id>/master/", views.client_master),
     path("api/clients/<int:client_id>/steps/", views.client_steps),
     path("api/clients/<int:client_id>/steps/merged/", views.merge_export),

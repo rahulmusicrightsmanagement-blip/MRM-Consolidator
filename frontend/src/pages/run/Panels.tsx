@@ -9,6 +9,8 @@ import {
   Badge, Button, Card, DataTable, Mono, StatusBadge, Tabs,
 } from '../../components/ui'
 import { useRun } from '../../lib/run'
+import { useOthers } from '../../lib/working'
+import { workKey } from '../../lib/workingModel'
 import { songForWork } from '../../lib/model'
 import { PairPanel, editable } from './PairPanel'
 import type { Song } from '../../lib/model'
@@ -70,7 +72,8 @@ export function TunecodeTab() {
 }
 
 function Candidates({ link }: { link: MapLink }) {
-  const { decide, busy, payload } = useRun()
+  const { decide, busy: saving, payload, runId } = useRun()
+  const busy = !!useOthers().heldBy(workKey(runId, link.internal_no)) || !!saving   // (v2.6.0: the notice is in the comparison above)
   const [manual, setManual] = useState('')
   return (
     <>

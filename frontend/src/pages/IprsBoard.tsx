@@ -10,7 +10,7 @@ import { useToast } from '../lib/toast'
 import type { ClientRow } from '../types'
 import { FileCard } from './client/Consolidate'
 import { Stage1Download } from './client/LnvStages'
-import { hue, initials } from './Tracker'
+import { hue, initials } from '../lib/people'
 
 /** LNV vs IPRS: every client whose Muso vs LNV is completed. Each one's stage 1 LNV (step 2's result, to download A–Z by
  *  song or by album), its stage 2 LNV (that result kept, or a corrected one uploaded in its place) and its IPRS report
@@ -76,7 +76,7 @@ export default function IprsBoard() {
         <div className="rv-tabs" role="tablist" aria-label="Where the client is">
           {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{label}<span>{fmt(count(id))}</span></button>)}
         </div>
-        <label className="cs-search ib-search"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a client: name, IPI, owner…" /></label>
+        <label className="cs-search ib-search"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a client: name, IPI, who it is assigned to…" /></label>
       </div>
 
       {clients === null ? (error
