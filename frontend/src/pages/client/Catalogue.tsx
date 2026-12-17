@@ -2,7 +2,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
 import { Badge, Card, DataTable, Mono } from '../../components/ui'
 import type { Filter } from '../../components/ui'
-import { REG_LABEL, TASK_TYPE, useClient } from '../../lib/client'
+import { REG_LABEL, TASK_TYPE, useClient, useClientList } from '../../lib/client'
 import type { RegStatus, WorkRow } from '../../types'
 
 export function RegBadge({ status }: { status?: RegStatus }) {
@@ -12,7 +12,8 @@ export function RegBadge({ status }: { status?: RegStatus }) {
 }
 
 export default function Catalogue() {
-  const { works, detail, clientId } = useClient()
+  const { detail, clientId } = useClient()
+  const works = useClientList('works')
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const societies = Object.keys(detail?.coverage ?? {})

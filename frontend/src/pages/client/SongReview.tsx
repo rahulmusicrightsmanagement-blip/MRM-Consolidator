@@ -3,14 +3,18 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type { ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Eye, Link2, Lock, LockOpen, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { ConfirmDialog, Dropdown, Guide, InfoTip, LockToggle, ResizeHandle } from '../../components/ui'
+import { ConfirmDialog, Dropdown, Guide, InfoTip, LockToggle, ResizeHandle, popupsOpen } from '../../components/ui'
 import { LIST_W, SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../../lib/peek'
-import type { CleanDecisionIn } from '../../lib/api'
+import type { CleanDecisionIn, Stamp } from '../../lib/api'
 import { useClient } from '../../lib/client'
 import { useToast } from '../../lib/toast'
 import { dropDraft, keepDraft, readDraft, useUnsaved } from '../../lib/unsaved'
 import type { Draft as KeptDraft } from '../../lib/unsaved'
 import { api } from '../../lib/api'
+import { PAGE } from '../../lib/page'
+import { Busy, SongTaken, WorkingNow, useOthers, useWorking } from '../../lib/working'
+import { firstFree, holdsFor, nextFree } from '../../lib/workingModel'
+import type { WorkerT } from '../../lib/workingModel'
 import type { CaseKind, CaseRecord, ReviewCase, Stage1Done, Step1, TitleMode, TypedSong } from '../../types'
 import { list, n, norm } from './Block'
 import { Act, Block, Compare, Kbd, Legend, LnvCard, LnvRowDetails, MainCard, MapDialog, Part, SHOW, TitleSection, VersionDetails, VersionList,
@@ -105,8 +109,15 @@ const mergePending = (a: Pending, b: Pending): Pending => ({
   link: { ...a.link, ...b.link }, picks: { ...a.picks, ...b.picks }, titles: { ...a.titles, ...b.titles }, vers: { ...a.vers, ...b.vers },
   cls: { ...a.cls, ...b.cls }, at: { ...a.at, ...b.at }, vtype: { ...a.vtype, ...b.vtype }, tags: { ...a.tags, ...b.tags } })
 
-export default function SongReview({ d, save: rawSave, act, stage1, complete }: {
-  d: Step1; save: (items: CleanDecisionIn[], hold?: Holds) => Promise<boolean>
+/** v2.6.0: changes waiting, with the save they were made on (a draft brought back later is checked against it). */
+type Waiting = Pending & { from?: Stamp }
+
+export default function SongReview({ d, save: rawSave, act, reload, stage1, complete }: {
+  /** blocked: some answers are on a song somebody else has open or changed meanwhile – those are not written, the rest is.
+   *  from: the save the answers were made on */
+  d: Step1; save: (items: CleanDecisionIn[], hold?: Holds, from?: Stamp) => Promise<'saved' | 'blocked' | 'failed'>
+  /** the step loaded again: somebody else saved answers */
+  reload: () => Promise<void>
   /** a save of another kind (a typed song, an undo), then the step loaded again */
   act: (work: () => Promise<unknown>) => Promise<boolean>
   /** step 2 marked completed (its LNV is the stage 2 LNV) – and marking it so, or opening it again */
@@ -160,22 +171,33 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
   const famRef = useRef(families)
   famRef.current = families
   // (with the matches on screen of the songs answered: they stay until each of them is answered)
-  const save = useCallback((items: CleanDecisionIn[]) => rawRef.current(withLog(items, ctxRef.current), holdsOf(items, famRef.current)), [])
+  const send = useCallback((items: CleanDecisionIn[], from?: Stamp) => rawRef.current(withLog(items, ctxRef.current), holdsOf(items, famRef.current), from), [])
+  const save = useCallback(async (items: CleanDecisionIn[]) => (await send(items)) === 'saved', [send])
   const [flushing, setFlushing] = useState(false)
-  const live = useRef({ pending, d, save })
-  live.current = { pending, d, save }
-  /** Save the queue now, with these decisions after it (a later decision on the same key wins). */
+  const live = useRef({ pending, d, send })
+  live.current = { pending, d, send }
+  const count = pendingCount(pending)
+  // v2.6.0: the save the waiting changes were made on (the first of them) – an answer somebody else gave since is never
+  // written over, also when the step was loaded again before these are sent
+  const madeOn = useRef<Stamp | null>(null)
+  if (!count) madeOn.current = null
+  else madeOn.current ??= { page: PAGE, rev: d.rev }
+  /** Save the queue now, with these decisions after it (a later decision on the same key wins). True: every one is in. */
   const commit = async (extra: CleanDecisionIn[] = []) => {
-    const { pending: snap, d: now, save: send } = live.current
+    const { pending: snap, d: now, send } = live.current
     const items = [...pendingItems(snap, now), ...extra]
     if (!items.length) return true
+    const from = madeOn.current ?? undefined
+    // (what is changed while this is on its way was made on the step as it is now)
+    madeOn.current = { page: PAGE, rev: now.rev }
     setFlushing(true)
-    const ok = await send(items)
+    const got = await send(items, from)
     setFlushing(false)
-    if (ok) setPending((x) => stripSaved(x, snap))
-    return ok
+    // (blocked: the other person's answer stands and is on screen now – sending ours again would write over it)
+    if (got === 'failed') madeOn.current = from ?? madeOn.current
+    else setPending((x) => stripSaved(x, snap))
+    return got === 'saved'
   }
-  const count = pendingCount(pending)
   useEffect(() => {
     if (!count || flushing) return
     const t = window.setTimeout(() => { void commit() }, 2500)
@@ -185,22 +207,30 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
   // in this browser for 24 hours (closed by mistake: offered back here next time)
   const draftId = `review:${clientId}`
   const discarded = useRef(false)
-  const [kept, setKept] = useState<KeptDraft<Pending> | null>(() => { const x = readDraft<Pending>(draftId); return x && pendingCount(x.data) ? x : null })
+  const [kept, setKept] = useState<KeptDraft<Waiting> | null>(() => { const x = readDraft<Waiting>(draftId); return x && pendingCount(x.data) ? x : null })
   useEffect(() => {
     if (kept) return   // (the draft of before stays until it is restored or discarded)
-    if (count) keepDraft(draftId, `${count} change${count > 1 ? 's' : ''} to the song review`, pending)
+    if (count) keepDraft(draftId, `${count} change${count > 1 ? 's' : ''} to the song review`, { ...pending, from: madeOn.current } as Waiting)
     else dropDraft(draftId)
   }, [pending, kept])   // eslint-disable-line react-hooks/exhaustive-deps
   useUnsaved({ label: `${n(count)} change${count > 1 ? 's' : ''} to the song review`, count, save: () => commit(),
     discard: () => { discarded.current = true; setPending(NO_PENDING); dropDraft(draftId) } })
   useEffect(() => () => {
     // leaving the step saves what waits (not when it was thrown away on purpose)
-    const { pending: snap, d: now, save: send } = live.current
+    const { pending: snap, d: now, send } = live.current, from = madeOn.current ?? undefined
     if (!pendingCount(snap) || discarded.current) return
     dropDraft(draftId)
-    void send(pendingItems(snap, now)).then((ok) => { if (!ok) keepDraft(draftId, `${pendingCount(snap)} changes to the song review`, snap) })
+    void send(pendingItems(snap, now), from).then((got) => { if (got === 'failed') keepDraft(draftId, `${pendingCount(snap)} changes to the song review`, { ...snap, from } as Waiting) })
   }, [])   // eslint-disable-line react-hooks/exhaustive-deps
-  const restoreKept = () => { if (kept) { setPending((x) => mergePending(kept.data, x)); toast(`${n(pendingCount(kept.data))} changes brought back – they save in a moment`, 'good') } setKept(null) }
+  const restoreKept = async () => {
+    if (!kept) return
+    const { from, ...was } = kept.data
+    await commit()   // what was changed since is saved first: it was made on another save than these
+    setKept(null)
+    madeOn.current = from ?? null
+    setPending((x) => mergePending(was, x))
+    toast(`${n(pendingCount(was))} changes brought back – they save in a moment`, 'good')
+  }
 
   const typed = useMemo(() => d.typed ?? [], [d])
   const loose = useMemo(() => d.cases.filter((c) => c.kind !== 'names' && c.kind !== 'twice' && !inFamilies(c) && !isNewRow(c) && !isDeleted(c)), [d])
@@ -275,13 +305,31 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
     return [...cs.map((c): Item => ({ id: c.id, c })), ...(!s && show === 'all' && d.lnv_only.length ? [{ id: 'lnv_only', lnvOnly: true }] : [])]
   }, [d, q, section, show, sort, selectedId, done, pending, families, loose, others, newRows, deleted, typed, fact, factsBy, today])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sel = shown.find((x) => x.id === selectedId) ?? shown[0] ?? null
+  // ---- v2.6.0: one song, one person. The song on screen (and those with changes not saved yet) is kept for this user;
+  // a song somebody else has open shows who has it, and the arrows go past it
+  /** The song an item is for the server: its song name, the song itself, or the question. */
+  const songOf = (x: Item) => x.f ? { key: x.f.id, title: x.f.title }
+    : x.t ? ctx.typed.get(x.t.key)?.s ?? { key: x.t.key, title: x.t.data.title }
+      : x.c ? (x.c.kind === 'names' && x.c.answer.key ? { key: x.c.answer.key, title: x.c.title } : songRef(x.c, familyOf.get(x.c.id))) : null
+  const { heldBy } = useOthers()
+  const takenBy = (x: Item) => heldBy(songOf(x)?.key)
+  // with no song picked the list opens at its first free one – and stays there while the list is the same
+  const first = useRef({ list: '', id: '' })
+  const sel = shown.find((x) => x.id === selectedId) ?? firstFree(shown, JSON.stringify([section, show, sort, fact, q]), (x) => !!takenBy(x), first)
   const at = sel ? shown.indexOf(sel) : -1
-  const go = (delta: number) => { const x = shown[at + delta]; if (x) leave(() => setSelectedId(x.id)) }
+  const go = (delta: number) => { const x = shown[nextFree(shown, at, delta, (y) => !!takenBy(y))]; if (x && x !== sel) leave(() => setSelectedId(x.id)) }
+  const waiting = useMemo(() => count ? withLog(pendingItems(pending, d), ctx).flatMap((it) => it.log?.songs ?? []) : [], [pending, d, ctx, count])
+  const { others: people, stale } = useWorking({ holds: holdsFor(view === 'review' && sel ? songOf(sel) : null, ...waiting), rev: d.rev, reload, ready: !count && !flushing })
+  const taken = sel ? takenBy(sel) : undefined
+  /** The next song nobody has open: one left to check first. */
+  const freeSong = () => {
+    const after = shown.slice(at + 1).concat(shown.slice(0, Math.max(0, at))).filter((x) => !x.lnvOnly && !takenBy(x))
+    return after.find(open) ?? after[0]
+  }
   const open = (x: Item) => !x.lnvOnly && !x.t && (x.f ? left(x.f) > 0 : !isDone(x.c!))
   const next = (from: ReviewCase) => {
     const after = shown.slice(at + 1).concat(shown.slice(0, at))
-    const x = after.find((y) => y.c?.id !== from.id && open(y))
+    const x = after.find((y) => y.c?.id !== from.id && open(y) && !takenBy(y))
     if (x) setSelectedId(x.id)
   }
   useEffect(() => { if (sel) refs.current[sel.id]?.scrollIntoView({ block: 'nearest' }) }, [sel])
@@ -303,7 +351,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
     }
   }
   /** Confirm the app's answer on every song shown that has one. */
-  const cases = shown.flatMap((x) => x.c ? [x.c] : [])
+  const cases = shown.flatMap((x) => x.c && !takenBy(x) ? [x.c] : [])
   const confirmable = cases.filter((c) => !isDone(c) && ready(c, draftOf(c))).length
   const confirmShown = () => {
     const todo = cases.filter((c) => !isDone(c) && ready(c, draftOf(c)))
@@ -441,11 +489,12 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
         <button ref={moreBtn} type="button" className={`rv-more-btn ${more ? 'on' : ''} ${stage1?.changed ? 'warn' : ''}`} onClick={() => setMore(!more)} aria-expanded={more} aria-haspopup="dialog"
           aria-label="Stage 1 LNV, summary and layout" title={`${stage1?.changed ? 'Answers changed since the step was completed – complete it again. ' : ''}Mark as completed, Download stage 1 LNV, which list, Download Excel, progress, the last updated song – and the layout: lock the song list or the sidebar, their width (H)`}><Ellipsis size={18} /></button>
       </div>
+      <WorkingNow others={people} open={whereIs} />
       {/* v2.5.17: changes the window was closed on before they were saved – kept in this browser for 24 hours */}
       {kept && (
         <div className="draft-bar" role="status">
           <Clock size={16} /><span><b>{n(pendingCount(kept.data))} change{pendingCount(kept.data) > 1 ? 's were' : ' was'} not saved</b> when this page was closed ({new Date(kept.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}). Kept in this browser for 24 hours.</span>
-          <button type="button" className="btn sm primary" onClick={restoreKept}><Undo2 size={14} />Bring them back</button>
+          <button type="button" className="btn sm primary" onClick={() => void restoreKept()}><Undo2 size={14} />Bring them back</button>
           <button type="button" className="btn sm ghost" onClick={() => { dropDraft(draftId); setKept(null) }}>Discard</button>
         </div>
       )}
@@ -583,7 +632,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
                 : section === 'deleted' ? <>No song deleted.<br /><small>“Delete” on a song in Songs or Not in the LNV puts it here.</small></>
                   : show === 'todo' ? 'Nothing left to check here.' : show === 'today' ? 'No song completed today yet.' : 'Nothing here.'}</p>
               : shown.map((x, i) => {
-                const on = sel?.id === x.id
+                const on = sel?.id === x.id, who = takenBy(x)
                 if (x.lnvOnly) return (
                   <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
                     <span className="sm-item-text"><b>Only in the LNV</b><small>{n(d.lnv_only.length)} LNV songs {d.source} does not have</small></span>
@@ -600,13 +649,14 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
                           {pr.left > 0 && <span className="rv-verdict">{n(pr.left)} to check</span>}</small>
                         <span className="li-st"><StatusChip small status={pr.status} done={pr.done} total={pr.total} />
                           {upd && <span className={`li-upd ${updates.last[0]?.key === f.id ? 'last' : ''}`} title={`Last updated ${whenText(upd, true)}`}><Clock size={11} />{updates.last[0]?.key === f.id ? 'Last updated · ' : ''}{whenText(upd)}</span>}</span>
+                        {who && <Busy who={who} />}
                       </span>
                     </button>
                   )
                 }
                 if (x.t) return (
                   <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
-                    <span className="sm-item-text"><b>{x.t.data.title}</b><small>Added by {typedBy(x.t)} · {typedPlace(x.t) === 'original' ? 'Original' : `Other version · ${typedKind(x.t)}`} · in “{x.t.to_title}”</small></span><Check size={15} strokeWidth={2.5} className="rv-done" />
+                    <span className="sm-item-text"><b>{x.t.data.title}</b><small>Added by {typedBy(x.t)} · {typedPlace(x.t) === 'original' ? 'Original' : `Other version · ${typedKind(x.t)}`} · in “{x.t.to_title}”</small>{who && <Busy who={who} />}</span><Check size={15} strokeWidth={2.5} className="rv-done" />
                   </button>
                 )
                 const c = x.c!
@@ -620,6 +670,7 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
                         {section === 'newrow' || section === 'deleted'
                           ? <small>{c.was?.length ? <>Was LNV row {c.was.map((r) => r.row).join(', ')}</> : 'Not in the LNV'}{c.muso.length > 1 ? ` · ${c.muso.length} versions` : ''}</small>
                           : <small>{c.answer.recheck && !isDone(c) && <span className="rv-recheck">Check again · </span>}{c.kind === 'versions' ? '' : `${KIND[c.kind].label}${c.muso.length > 1 ? ' · ' : ''}`}{c.muso.length > 1 ? `${c.muso.length} versions` : ''}{v !== 'Needs you' && <> · <span className="rv-verdict">{v}</span></>}</small>}
+                        {who && <Busy who={who} />}
                       </span>
                       {section === 'deleted' ? <Trash2 size={15} className="rv-gone" /> : isDone(c) && <Check size={15} strokeWidth={2.5} className="rv-done" />}
                     </button>
@@ -630,6 +681,8 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
         </div>
         </div>
         {sel?.lnvOnly ? <LnvOnly d={d} />
+          : sel && taken ? <Taken who={taken} title={songOf(sel)?.title ?? ''} go={go} next={(() => { const x = freeSong(); return x ? () => leave(() => setSelectedId(x.id)) : null })()} />
+          : sel && stale && !popupsOpen() ? <div className="sm-detail sm-detail-none muted" role="status"><span><span className="spinner small-dark" /> {stale.by || 'Somebody'} changed this song – their answers are loading…</span></div>
           : sel?.t ? <div className="sm-detail rv-case"><div className="sm-detail-top"><div className="sm-detail-nav"><h3>{sel.t.data.title}</h3><span className="grow" /></div>
             <p className="rv-why">A song typed with Add a song, in “{sel.t.to_title}” – {typedPlace(sel.t) === 'original' ? 'its Original (merged into the song’s row)' : `an Other version (${typedKind(sel.t)}) – a new LNV row`}. Open the song to move it or link it.</p></div>
             <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}
@@ -654,6 +707,12 @@ export default function SongReview({ d, save: rawSave, act, stage1, complete }: 
       </ConfirmDialog>
     </section>
   )
+}
+
+/** v2.6.0: the song on screen is open on somebody else's: who has it – the arrows still go to the songs around it. */
+function Taken({ who, title, go, next }: { who: WorkerT; title: string; go: (delta: number) => void; next: (() => void) | null }) {
+  useKeys({ arrowdown: () => go(1), j: () => go(1), arrowup: () => go(-1), k: () => go(-1), ...(next ? { enter: next } : {}) })
+  return <div className="sm-detail rv-case"><SongTaken who={who} title={title} next={next} /></div>
 }
 
 /** One panel in the ⋯ menu's layout: locked open or closing by itself, and – locked – its width. */

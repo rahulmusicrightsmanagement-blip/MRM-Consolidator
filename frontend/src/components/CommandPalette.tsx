@@ -25,6 +25,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     api.clients().then((d) => setClients(d.clients)).catch(() => {})
   }, [open])
 
+  const need = client?.need
+  useEffect(() => open && need ? need('works') : undefined, [open, need])   // the works are only loaded for a search
+
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [{ id: 'home', label: 'Client tracker', hint: 'all clients', kind: 'page', go: () => navigate('/') },
       { id: 'new', label: 'Add client', hint: '', kind: 'page', go: () => navigate('/clients/new') },

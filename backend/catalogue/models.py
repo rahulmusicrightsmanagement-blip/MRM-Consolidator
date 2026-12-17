@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -10,7 +11,8 @@ class Client(models.Model):
     """A rightsholder MRM manages, identified by their IPI name number."""
     name = models.CharField(max_length=200)
     ipi = models.CharField(max_length=20, blank=True, db_index=True)
-    owner = models.CharField(max_length=100, blank=True)  # team member handling the client
+    # who handles the client, as text: since v2.6.0 the names of the users assigned to it (ClientAssignment)
+    owner = models.CharField(max_length=100, blank=True)
     due_date = models.DateField(null=True, blank=True)
     home_society = models.CharField(max_length=20, default="IPRS")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -24,17 +26,80 @@ class Client(models.Model):
     def __str__(self):
         return self.name
 
+    _held = None
+
+    def hold_masters(self):
+        """Read all its LNVs at once: the ones below are then taken from these, not asked for one by one. For an answer
+        that only reads – an LNV uploaded after this is not seen by this object."""
+        self._held = list(self.masters.order_by("-uploaded_at"))
+        return self
+
+    def _newest(self, stage):
+        if self._held is not None:
+            return next((m for m in self._held if m.stage == stage), None)
+        return self.masters.filter(stage=stage).order_by("-uploaded_at").first()
+
     def active_master(self):
         """The LNV as uploaded – the stage 1 LNV step 2 checks against the Muso export."""
-        return self.masters.filter(stage=MasterFile.STAGE1).order_by("-uploaded_at").first()
+        return self._newest(MasterFile.STAGE1)
 
     def stage2_master(self):
         """The stage 2 LNV: step 2's result (made when step 2 is completed) or the corrected one uploaded in its place."""
-        return self.masters.filter(stage=MasterFile.STAGE2).order_by("-uploaded_at").first()
+        return self._newest(MasterFile.STAGE2)
 
     def compare_master(self):
         """The LNV the societies are checked against: the stage 2 LNV, else (a client from before stages) the uploaded one."""
         return self.stage2_master() or self.active_master()
+
+
+class ClientAssignment(models.Model):
+    """v2.6.0: a user who works on the client. Only they – and the admins – see it; at most team.MAX_ASSIGNEES of them."""
+    client = models.ForeignKey(Client, related_name="assignments", on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="client_assignments", on_delete=models.CASCADE)
+    assigned_by = models.CharField(max_length=254, blank=True)
+    assigned_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("client", "user")]
+        ordering = ["id"]
+
+
+class SongLock(models.Model):
+    """v2.6.0: the song a user has open now – nobody else can check it meanwhile. The page says so again every few
+    seconds; a lock not renewed for team.LIVE_SECONDS (window closed, computer asleep) is nobody's any more."""
+    client = models.ForeignKey(Client, related_name="song_locks", on_delete=models.CASCADE)
+    song = models.CharField(max_length=200)                     # the song's key, as the Undo section lists it · "r<run>:<work>" in step 3
+    title = models.CharField(max_length=200, blank=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="+", on_delete=models.CASCADE)
+    page = models.CharField(max_length=40, blank=True)          # the browser tab that holds it
+    since = models.DateTimeField()
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        unique_together = [("client", "song")]
+        ordering = ["since", "id"]
+
+
+class SongTouch(models.Model):
+    """v2.6.0: the last save on a song: its number in the client's order of saves, and the page that made it. A page
+    that loaded the song before another one's save cannot write over it (team.screen)."""
+    client = models.ForeignKey(Client, related_name="song_touches", on_delete=models.CASCADE)
+    song = models.CharField(max_length=200)
+    rev = models.BigIntegerField()
+    page = models.CharField(max_length=40, blank=True)
+    by = models.CharField(max_length=254, blank=True)
+
+    class Meta:
+        unique_together = [("client", "song")]
+
+
+class ReviewState(models.Model):
+    """v2.6.0: the client's saves, numbered one after another. files_rev: the save count when the LNV or Muso sheet was
+    last replaced (step 2's rows are other ones since); stage2_rev: the same for the stage 2 LNV and the IPRS report."""
+    client = models.OneToOneField(Client, primary_key=True, related_name="review_state", on_delete=models.CASCADE)
+    rev = models.BigIntegerField(default=0)
+    files_rev = models.BigIntegerField(default=0)
+    stage2_rev = models.BigIntegerField(default=0)
 
 
 def master_path(instance, filename):

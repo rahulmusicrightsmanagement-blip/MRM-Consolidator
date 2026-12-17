@@ -30,6 +30,7 @@ COPY backend/ ./
 COPY VERSION /app/VERSION
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 COPY docker/entrypoint.sh /entrypoint.sh
+COPY docker/waiting.py /waiting.py
 
 # collectstatic only needs throwaway settings at build time (it does not touch the database).
 RUN MRM_SECRET_KEY=build-only MRM_DATABASE_URL=postgresql://build@localhost/build python manage.py collectstatic --noinput -v 0 \

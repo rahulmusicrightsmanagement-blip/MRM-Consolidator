@@ -116,8 +116,13 @@ MIDDLEWARE = [
     'catalogue.timing.TimingMiddleware',
     # v2.5.8: the version this server runs on every response (X-MRM-Version) – an open page on an older one offers a reload
     'catalogue.release.VersionMiddleware',
+    # v2.7.0: the database server does not answer -> says so (503) at once, instead of every page waiting and failing
+    'catalogue.dbdown.DatabaseDownMiddleware',
     # Compress responses: client pages send ~1 MB of JSON, ~10x smaller gzipped (Django adds BREACH padding).
     'django.middleware.gzip.GZipMiddleware',
+    # v2.7.0: a browser that has this very answer already gets "not changed" (304) instead of the whole of it again
+    'catalogue.ready.AskAgainMiddleware',
+    'django.middleware.http.ConditionalGetMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
@@ -127,6 +132,8 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'catalogue.accounts.LoginRequiredMiddleware',
+    # v2.6.0: a member opens only the clients assigned to them
+    'catalogue.team.ClientAccessMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -158,7 +165,7 @@ def database_from_url(url):
     """postgresql://user:pass@host:port/name?sslmode=require  ->  Django DATABASES entry."""
     parts = urlsplit(url)
     return {
-        'ENGINE': 'django.db.backends.postgresql',
+        'ENGINE': 'mrm.postgres',   # Django's, which leaves a server that does not answer alone for a moment
         'NAME': unquote(parts.path.lstrip('/')),
         'USER': unquote(parts.username or ''),
         'PASSWORD': unquote(parts.password or ''),

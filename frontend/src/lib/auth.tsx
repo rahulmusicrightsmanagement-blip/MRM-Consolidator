@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
-import { api, SIGNED_OUT_EVENT } from './api'
+import { api, ApiError, SIGNED_OUT_EVENT } from './api'
+import { SERVER_STATE_EVENT, serverTrouble } from './server'
 import type { User } from '../types'
 
 interface Auth {
@@ -15,15 +16,31 @@ interface Auth {
 
 const AuthContext = createContext<Auth>(null!)
 
+/** v2.6.0: what a page remembers of the last user's clients goes when they sign out – the next one may not see them. */
+const forget: (() => void)[] = []
+export const onSignOut = (f: () => void) => { forget.push(f) }
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [ready, setReady] = useState(false)
+  const [away, setAway] = useState('')   // v2.7.0: the server cannot say who is signed in: why
 
   useEffect(() => {
-    api.me().then(setUser).catch(() => setUser(null)).finally(() => setReady(true))
-    const onSignedOut = () => setUser(null)
+    // no answer is not "signed out": the sign-in page would not work either. Asked again until there is one.
+    let timer = 0, left = false
+    const who = () => void api.me().then((u) => { setUser(u); setAway(''); setReady(true) }).catch((e) => {
+      if (left) return
+      if (e instanceof ApiError && e.status && e.status < 500) { setUser(null); setReady(true); return }
+      setAway((e as Error).message)
+      timer = window.setTimeout(who, 5000)
+    })
+    // said at the first try that fails, not after the last one
+    const onState = () => { if (serverTrouble()) setAway(serverTrouble()) }
+    window.addEventListener(SERVER_STATE_EVENT, onState)
+    who()
+    const onSignedOut = () => { forget.forEach((f) => f()); setUser(null) }
     window.addEventListener(SIGNED_OUT_EVENT, onSignedOut)
-    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut)
+    return () => { left = true; window.clearTimeout(timer); window.removeEventListener(SERVER_STATE_EVENT, onState); window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut) }
   }, [])
 
   const signIn = useCallback(async (email: string, password: string) => {
@@ -34,9 +51,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signOut = useCallback(async () => {
-    try { await api.logout() } finally { setUser(null); await api.me().catch(() => null) }
+    try { await api.logout() } finally { forget.forEach((f) => f()); setUser(null); await api.me().catch(() => null) }
   }, [])
 
+  if (!ready && away) return (
+    <div className="auth-loading"><div className="away" role="status"><span className="spinner" /><h1>Waiting for the server</h1><p>{away}</p>
+      <small>This page opens by itself as soon as it answers.</small></div></div>
+  )
   return <AuthContext.Provider value={{ user, ready, signIn, signOut, setUser }}>{children}</AuthContext.Provider>
 }
 

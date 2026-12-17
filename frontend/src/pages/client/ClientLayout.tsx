@@ -8,24 +8,31 @@ import { api } from '../../lib/api'
 import { ClientProvider, fmtDate, today, useClient } from '../../lib/client'
 import { useToast } from '../../lib/toast'
 import { useFlag } from '../../lib/peek'
-import { STAGES, hue, initials, journeyNote } from '../Tracker'
+import { AssignDialog, AssignedTo } from '../../components/Assign'
+import { hue, initials } from '../../lib/people'
+import { WorkingProvider } from '../../lib/working'
+import { STAGES, journeyNote } from '../Tracker'
 import type { ClientMetrics } from '../../types'
 
 export default function ClientLayout() {
   const { clientId } = useParams()
   return (
     <ClientProvider clientId={Number(clientId)}>
-      <ClientFrame />
+      <WorkingProvider key={clientId} clientId={Number(clientId)}>
+        <ClientFrame />
+      </WorkingProvider>
     </ClientProvider>
   )
 }
 
 function ClientFrame() {
-  const { detail, error, saveClient, clientId } = useClient()
+  const { detail, error, refresh, saveClient, setAssignees, clientId } = useClient()
   const navigate = useNavigate()
   const toast = useToast()
   const [confirm, setConfirm] = useState(false)
-  if (error) return <AppShell><Empty title="Client not found">{error}</Empty></AppShell>
+  const [assigning, setAssigning] = useState(false)   // v2.6.0: the list of users is open
+  if (error?.gone) return <AppShell><Empty title="Client not found">{error.text}</Empty></AppShell>
+  if (error && !detail) return <AppShell><Empty title="The client could not be loaded" action={<Button onClick={() => void refresh()}>Try again</Button>}>{error.text}</Empty></AppShell>
   if (!detail) return <AppShell><div className="loading"><span className="spinner" />Loading…</div></AppShell>
   const c = detail.client
   const overdue = !!c.due_date && c.due_date < today() && detail.journey.step < 4
@@ -39,8 +46,7 @@ function ClientFrame() {
           <dl className="client-props">
             <div><dt>IPI</dt><dd><Mono>{c.ipi || '—'}</Mono></dd></div>
             <div><dt>Catalogue</dt><dd>{detail.works.toLocaleString('en-IN')} works</dd></div>
-            <div><dt>Owner</dt><dd><input key={c.owner} className="inline-input" defaultValue={c.owner} placeholder="Assign…"
-              onBlur={(e) => e.target.value !== c.owner && saveClient({ owner: e.target.value })} /></dd></div>
+            <div><dt>Assigned to</dt><dd><AssignedTo people={c.assignees ?? []} before={c.owner} open={() => setAssigning(true)} /></dd></div>
             <div><dt>Due</dt><dd><input type="date" className={`inline-input date ${overdue ? 'overdue' : ''}`} value={c.due_date ?? ''}
               onChange={(e) => saveClient({ due_date: e.target.value || null })} /></dd></div>
             <div><dt>Status</dt><dd><span className={`status-pill p${detail.journey.step - 1}`}>Step {detail.journey.step} · {STAGES[detail.journey.step - 1]}</span>
@@ -52,6 +58,7 @@ function ClientFrame() {
 
       <Outlet />
 
+      {assigning && <AssignDialog client={c} close={() => setAssigning(false)} saved={setAssignees} />}
       <ConfirmDialog open={confirm} title={`Delete ${c.name}?`} confirmLabel="Delete client" onCancel={() => setConfirm(false)}
         onConfirm={async () => { await api.deleteClient(c.id); toast(`${c.name} deleted`, 'good'); navigate('/') }}>
         <p>This removes the client, our master, every society's reports and their history. This cannot be undone.</p>

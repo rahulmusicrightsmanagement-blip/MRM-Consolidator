@@ -1,16 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronsUpDown, GitCompareArrows, IdCard, KeyRound, LayoutGrid, LogOut, Menu, Moon, Plus, RefreshCw, Search, Settings, Sun, SunMoon, Users, X } from 'lucide-react'
+import { ChevronsUpDown, DatabaseZap, GitCompareArrows, IdCard, KeyRound, LayoutGrid, LogOut, Menu, Moon, Plus, RefreshCw, Search, Settings, Sun, SunMoon, Users, X } from 'lucide-react'
 import { CommandPalette } from './CommandPalette'
 import { Kbd, LockToggle, ResizeHandle } from './ui'
 import { WhatsNew } from './WhatsNew'
 import { useAuth } from '../lib/auth'
 import { SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../lib/peek'
 import { reloadFor, SERVER_VERSION_EVENT, serverVersion } from '../lib/release'
+import { SERVER_STATE_EVENT, serverTrouble } from '../lib/server'
 import versionFile from '../../../VERSION?raw'
 
 const VERSION = versionFile.trim()
+
+const onServerState = (tell: () => void) => {
+  window.addEventListener(SERVER_STATE_EVENT, tell)
+  return () => window.removeEventListener(SERVER_STATE_EVENT, tell)
+}
 
 type Theme = 'light' | 'dark' | 'system'
 const NEXT: Record<Theme, Theme> = { system: 'dark', dark: 'light', light: 'system' }
@@ -54,6 +60,8 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
     window.addEventListener(SERVER_VERSION_EVENT, on)
     return () => window.removeEventListener(SERVER_VERSION_EVENT, on)
   }, [])
+  // v2.7.0: the database server does not answer – said in one line, gone with the next answer
+  const trouble = useSyncExternalStore(onServerState, serverTrouble)
   const [open, setOpen] = useState(false)   // the sidebar on small screens
   const [locked, setLocked] = useFlag('mrm-side-lock', false)
   const [sideW, setSideW] = useWidth(SIDE_W.key, SIDE_W.min, SIDE_W.max)
@@ -115,6 +123,7 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
       <div className="side-scrim" onClick={() => setOpen(false)} aria-hidden />
 
       <div className="main2">
+        {trouble && <div className="new-ver db-away" role="status"><DatabaseZap size={15} aria-hidden /><span className="grow">{trouble}</span></div>}
         {live && <div className="new-ver" role="status">
           <RefreshCw size={15} aria-hidden />
           <span className="grow">MRM-Consolidator <b>v{live}</b> is live – this page is still v{VERSION}. Reload to use the new version.</span>

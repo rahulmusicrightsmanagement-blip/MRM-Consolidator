@@ -4,9 +4,11 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, ListChecks, UploadCloud } from 'lucide-react'
 import { Button, FileButton, Guide } from '../../components/ui'
 import { api } from '../../lib/api'
+import type { CleanDecisionIn, Stamp } from '../../lib/api'
 import { fmtDate, useClient } from '../../lib/client'
 import { RunProvider, useRun } from '../../lib/run'
 import { useToast } from '../../lib/toast'
+import { blockedText } from '../../lib/workingModel'
 import type { Step1, StepsPayload } from '../../types'
 import { IprsMatchStep } from '../run/MatchStep'
 import SongReview, { useStored } from './SongReview'
@@ -32,7 +34,7 @@ const STEPS = [
 ]
 
 export default function Consolidate() {
-  const { clientId, detail, refresh } = useClient()
+  const { clientId, detail, refresh, refreshSoon, noteNeeds } = useClient()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   // a client opens at the step it is at
@@ -53,10 +55,13 @@ export default function Consolidate() {
     const mine = ++seq.current
     try {
       const d = await api.steps(clientId, STEPS[s - 1].api)
-      if (s === want.current && mine === seq.current) { setData(d); setLoaded(s); setError(null) }
+      if (s === want.current && mine === seq.current) { setData(s === 2 && d.step ? { ...d, step: { ...d.step, rev: d.rev } as Step1 } : d); setLoaded(s); setError(null); noteNeeds('2', d.counts['1']?.needs) }
     } catch (e) { if (mine === seq.current) setError((e as Error).message) }
-  }, [clientId])
+  }, [clientId, noteNeeds])
   useEffect(() => { load(step) }, [step, load])
+  // an answer of step 3: the report has it already – the client's numbers follow a moment later (v2.7.0: not five
+  // loads after each answer); a file or the report's date: everything now
+  const reportChanged = useCallback((files?: boolean) => { if (files) { void load(); void refresh() } else refreshSoon() }, [load, refresh, refreshSoon])
 
   /** Save, then show the step again with the change applied everywhere it matters. Answers given one after another
    *  share one reload: it starts once the last save is in. */
@@ -66,9 +71,21 @@ export default function Consolidate() {
     pending.current += 1
     try { await work(); return true } catch (e) { toast(`Not saved: ${(e as Error).message}`, 'bad'); return false } finally {
       pending.current -= 1
-      if (!pending.current) { await load(); void refresh() }
+      if (!pending.current) { await load(); refreshSoon() }
       setSaving((x) => x - 1)
     }
+  }
+
+  /** v2.6.0: step 2's answers. blocked: some were on a song somebody else has open, or changed since it was loaded here –
+   *  those are not written; the step, loaded again, shows the other person's. */
+  const saveReview = async (items: CleanDecisionIn[], hold?: Parameters<typeof api.mergeSave>[2], from?: Stamp): Promise<'saved' | 'blocked' | 'failed'> => {
+    let out: 'saved' | 'blocked' | 'failed' = 'failed'
+    await save(async () => {
+      const { blocked } = await api.mergeSave(clientId, items, hold, from ?? data?.rev)
+      out = blocked.length ? 'blocked' : 'saved'
+      if (blocked.length) toast(blockedText(blocked), 'bad')
+    })
+    return out
   }
 
   const upload = async (slot: 'lnv' | 'dsp' | 'lnv2' | 'iprs', file: File) => {
@@ -132,7 +149,7 @@ export default function Consolidate() {
         <>
           {!f.lnv || !f.dsp ? <Empty>This step needs the LNV and the {src} export – <button type="button" className="rv-link-btn" onClick={() => go(1)}>add them in step 1</button>.</Empty>
             : !shown ? <Wait />
-              : <SongReview d={shown as Step1} save={(items, hold) => save(() => api.mergeSave(clientId, items, hold))} act={save} stage1={data.stage1} complete={complete} />}
+              : <SongReview d={shown as Step1} save={saveReview} act={save} reload={load} stage1={data.stage1} complete={complete} />}
         </>
       )}
       {step === 3 && (
@@ -148,11 +165,11 @@ export default function Consolidate() {
                 <><b>Amend</b>: IPRS has the song with other details – it goes on the amendment list.</>,
                 <><b>Register</b>: IPRS does not have the song yet – it goes on the registration list.</>,
               ]} />
-              <RunProvider key={data.run} runId={data.run!} onChange={() => { load(); refresh() }}><IprsStep /></RunProvider>
+              <RunProvider key={data.run} runId={data.run!} onChange={reportChanged}><IprsStep /></RunProvider>
             </>}
         </>
       )}
-      {step === 4 && <Final data={data} clientId={clientId} go={go} />}
+      {step === 4 && (loaded === 4 ? <Final data={data} clientId={clientId} go={go} /> : <Wait />)}
 
       {(step === 1 || step === 4) && <div className="cs-foot">
         {step > 1 && <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={() => go(step - 1)}>Step {step - 1}: {STEPS[step - 2].title}</Button>}
@@ -209,6 +226,9 @@ function Stage2Files({ data, clientId, busy, upload, go, compact, open }: {
 /** Step 3: the IPRS report's own screen, once the report is open. */
 function IprsStep() {
   const { payload, loading, error } = useRun()
+  const { noteNeeds } = useClient()
+  const needs = (payload?.run.summary as { needs?: number } | undefined)?.needs
+  useEffect(() => noteNeeds('3', needs), [noteNeeds, needs])
   if (loading && !payload) return <Wait />
   if (error || !payload) return <div className="alert bad">{error ?? 'Could not open the IPRS report.'}</div>
   return <IprsMatchStep />

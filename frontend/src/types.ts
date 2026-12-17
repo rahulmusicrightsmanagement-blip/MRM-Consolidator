@@ -5,7 +5,10 @@ export type Status = 'Match' | 'Amend' | 'Registration'
 
 /** Muso vs LNV (step 2) marked completed: when and by whom; changed – answers given since (steps payload only). */
 export interface Stage1Done { done_at: string; by: string; changed?: boolean }
-export interface ClientRef { id: number; name: string; ipi: string; owner: string; due_date: string | null; home_society: string; stage1?: Stage1Done | null }
+/** v2.6.0: a user a client is assigned to. */
+export interface PersonT { id: number; name: string; email: string; role: Role; is_active: boolean }
+/** owner: the names of the users it is assigned to (a client from before v2.6.0: the owner typed then). */
+export interface ClientRef { id: number; name: string; ipi: string; owner: string; due_date: string | null; home_society: string; stage1?: Stage1Done | null; assignees?: PersonT[] }
 
 export interface RunStats {
   stage?: number
@@ -299,7 +302,11 @@ export interface PrsWork {
 export type EditChoice = 'iprs' | 'master'
 export interface MasterEdit { master_row: number; field: string; internal_no: string; choice: EditChoice }
 
-export interface RunPayload { run: RunSummary; result: PipelineResult; latest: boolean; work_ids: Record<string, number>; master_edits: MasterEdit[] }
+export interface RunPayload {
+  run: RunSummary; result: PipelineResult; latest: boolean; work_ids: Record<string, number>; master_edits: MasterEdit[]
+  /** v2.6.0: the client's save these answers include · the answers of the last save that were not written, and why */
+  rev?: number; blocked?: import('./lib/workingModel').BlockedT[]
+}
 
 /* ---------------- persistent catalogue ---------------- */
 
@@ -606,6 +613,8 @@ export type CompletedCount = { songs: number; versions: number }
 
 export interface Step1 {
   source: string
+  /** v2.6.0: the client's save these answers include (put here by the page, from StepsPayload) */
+  rev?: number
   counts: {
     rows: number; recordings: number; songs: number; in_lnv: number; adding: number; not_ours: number; undecided: number
     lnv: number; lnv_only: number; cases: number; open: number; needs: number; kinds: Record<CaseKind, number>; fills: number; filled_rows: number
@@ -674,6 +683,8 @@ export interface StepsPayload {
     iprs: { name: string; uploaded_at: string; run: number; report_date: string | null; works: number | null } | null
   }
   run: number | null; source: string; stage1: Stage1Done | null
+  /** v2.6.0: the client's save these answers include */
+  rev: number
   counts: { '1': Step1['counts'] | null; '3': Step3['counts'] | null }
   step: Step1 | Step3 | null
 }

@@ -89,17 +89,22 @@ def remark(request, remark_id):
     return _list()
 
 
-def offered():
-    """The dropdown's choices."""
-    return [{"id": r.id, "name": r.name, "help": r.help} for r in Remark.objects.filter(active=True)]
+def rows():
+    """Every remark, the removed ones too, for offered() and of()."""
+    return list(Remark.objects.values("id", "name", "help", "active"))
 
 
-def of(decisions):
+def offered(known=None):
+    """The dropdown's choices. known: rows(), when they were read already."""
+    return [{"id": r["id"], "name": r["name"], "help": r["help"]} for r in (rows() if known is None else known) if r["active"]]
+
+
+def of(decisions, known=None):
     """The songs' remarks under their names as they are now: {recording (its ISRC, else "#<sheet row>"): {"id", "name"}}."""
     set_ = {k[7:]: (d.get("data") or {}) for k, d in decisions.items() if k.startswith("remark:") and d.get("choice") == "set"}
     if not set_:
         return {}
-    names = dict(Remark.objects.values_list("id", "name"))
+    names = {r["id"]: r["name"] for r in (rows() if known is None else known)}
     out = {}
     for k, v in set_.items():
         rid = v.get("remark") if isinstance(v.get("remark"), int) else None

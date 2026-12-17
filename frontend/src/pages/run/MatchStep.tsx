@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { StatusBar } from '../../components/StatusBar'
 import { Badge, Button, Card, DataTable, Empty, Mono } from '../../components/ui'
 import { useRun } from '../../lib/run'
+import { WorkingNow, useWorking } from '../../lib/working'
 import { useStored } from '../client/SongReview'
 import { songForWork } from '../../lib/model'
 import type { FillBlock, FillRow } from '../../types'
@@ -230,7 +231,9 @@ function SongsView({ rows, intro, download, sameStatus }: { rows: FillRow[]; int
 }
 
 export function IprsMatchStep() {
-  const { payload, model, exportUrl } = useRun()
+  const { payload, model, exportUrl, reload, busy } = useRun()
+  // v2.6.0: who else is on this client now – and what they save shows here too
+  const { others } = useWorking({ holds: [], rev: payload?.rev, stage: 2, reload, ready: !busy })
   const [params, setParams] = useSearchParams()
   const fill = payload!.result.fill
   const [summaryOpen, setSummaryOpen] = useStored('mrm-iprs-outcome', false)
@@ -272,6 +275,7 @@ export function IprsMatchStep() {
 
   return (
     <div className="stack">
+      <WorkingNow others={others} />
       <section className="card outcome">
         <div className="outcome-head">
           <div className="grow"><h3>How the catalogue came out<span>{rows.length.toLocaleString()} songs · {sm.uploaded.toLocaleString()} with nothing to do</span></h3>

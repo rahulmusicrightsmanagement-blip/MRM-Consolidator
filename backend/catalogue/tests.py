@@ -1427,7 +1427,7 @@ class StepsApiTests(TestCase):
         # Confirm with the lofi unticked and only row 2: the lofi becomes a song of its own.
         lofi = v["muso"][1]["id"]
         self.assertEqual(decide({"key": v["merge"]["key"], "choice": "accepted", "data": {"excluded": [lofi]}},
-                                {"key": "link:" + v["answer"]["song"], "choice": "same", "data": {"rows": [2]}}), {"saved": 2})
+                                {"key": "link:" + v["answer"]["song"], "choice": "same", "data": {"rows": [2]}}), {"saved": 2, "blocked": []})
         one = self.client.get(f"{url}?step=1").json()
         self.assertEqual(one["counts"]["1"]["songs"], 4)
         v = next(x for x in one["step"]["cases"] if x["kind"] == "versions")
@@ -1459,7 +1459,7 @@ class StepsApiTests(TestCase):
         # the lofi's new row names its original, uploaded LNV row 2 – row 4 once sorted; the list's rows are the new ones
         self.assertIn(("Pyaar Ka Geet - Lofi Flip", "Added version", "Lofi of 'Pyaar Ka Geet' (row 4)"), [(r[1], r[2], r[3].split(";")[0]) for r in log.iter_rows(min_row=2, values_only=True)])
         # A value the reviewer took from Muso over the LNV's own goes into that LNV cell
-        self.assertEqual(decide({"key": "pick:4:Title", "choice": "muso", "data": {"value": "Dil Ki Baat (Muso)"}}), {"saved": 1})
+        self.assertEqual(decide({"key": "pick:4:Title", "choice": "muso", "data": {"value": "Dil Ki Baat (Muso)"}}), {"saved": 1, "blocked": []})
         self.assertEqual(self.client.get(f"{url}?step=1").json()["step"]["picks"], {"pick:4:Title": "Dil Ki Baat (Muso)"})
         book = openpyxl.load_workbook(io.BytesIO(self.client.get(f"/api/clients/{cid}/steps/lnv/").content))
         self.assertEqual(book.worksheets[0].cell(2, 2).value, "Dil Ki Baat (Muso)")   # uploaded row 4, first A–Z
@@ -2158,7 +2158,9 @@ class RemarkTests(TestCase):
         self._api("patch", f"/api/remarks/{r['id']}/", {"active": True})
         # every user sees the same list
         from django.contrib.auth import get_user_model
-        self.client.force_login(get_user_model().objects.create_user("b@example.com", "b@example.com", "x"))
+        other = get_user_model().objects.create_user("b@example.com", "b@example.com", "x")
+        Client.objects.get(pk=self.cid).assignments.create(user=other)   # (v2.6.0: a member sees the clients assigned to them)
+        self.client.force_login(other)
         self.assertIn("Sample", [x["name"] for x in self._step()["remark_list"]])
         self.client.logout()
         self.assertEqual(self.client.get("/api/remarks/").status_code, 401)

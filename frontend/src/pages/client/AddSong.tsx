@@ -250,7 +250,7 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
     let fields: Record<string, string> | undefined
     const data = { ...t, isrc: isrcOf(t.isrc), kind: t.place === 'version' ? t.kind || autoKind : '' }
     const ok = await commit([]) && await act(() => api.saveSong(clientId, data,
-      { songs: [{ key: f.id, title: f.title }], text: edit ? `Typed song “${t.title}” corrected` : `Song typed and added: “${t.title}” – ${placeText(data)}` }, edit?.key)
+      { songs: [{ key: f.id, title: f.title }], text: edit ? `Typed song “${t.title}” corrected` : `Song typed and added: “${t.title}” – ${placeText(data)}` }, edit?.key, d.rev)
       .catch((e) => { if (e instanceof ApiError && e.fields) fields = e.fields; throw e }))
     setBusy(false)
     if (ok) {

@@ -53,6 +53,16 @@ Everyone must sign in. The super admin (`rahuljadhav0417@gmail.com`, change with
 manages everyone and decides who is an **Admin** (avatar menu → **Users**). Admins can add, disable, reset
 or remove members, but not other admins. Everyone can change their own password from the same menu.
 
+**Who sees a client.** An admin assigns each client to up to 3 people (Clients → **Assigned to**, the client's header,
+or when adding it). Only they and the admins see it – its page, its reports, its downloads. A member who adds a client
+is assigned to it. A client nobody is assigned to is for admins only.
+
+**Several people on one client** (`backend/catalogue/team.py`). One song, one person: a song somebody has open shows
+"… is working" to the others, who check other songs meanwhile; it opens for them by itself when the first one goes on,
+closes the page, or leaves it alone for 10 minutes. Nothing is written over: each save says which save its page had
+loaded, and an answer on a song somebody else has open or changed since is not written – the page says so and shows
+their answer. Files cannot be replaced, nor the client deleted, while somebody else has a song open.
+
 - Forgotten super admin password: `cd backend && ../.venv/bin/python manage.py superadmin --reset`
   (Docker: `docker compose exec mrm python manage.py superadmin --reset`)
 
@@ -68,6 +78,8 @@ docker compose up -d --build  # → http://localhost:8010
 - Update to new code: `scripts/deploy.sh` – pulls main, rebuilds, waits for the app and checks that the version
   running is the one pulled (it prints the logs and stops with an error when it is not, e.g. a failed build).
   By hand: `git pull && docker compose up -d --build`.
+- "Waiting for the server" / "MRM-Consolidator is starting" in the browser: the database server does not answer (busy
+  or stopped). The app keeps trying and opens by itself; the log says why it waits. If it lasts, look at that server.
 - Logs: `docker compose logs -f`  ·  Stop: `docker compose down`
 - Backup: back up the PostgreSQL database (ask the team how their server is backed up); the spreadsheets are
   already in Google Drive.
