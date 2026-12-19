@@ -2,6 +2,9 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.1.7': [
+    'Version number only – the same as 3.1.6.',
+  ],
   '3.1.6': [
     'LNV duplicates: “Keep both rows” (key B) – one song, both rows stay, none marked a repeat.',
     'LNV duplicates: a pencil on every LNV value – correct it there; “Put back” undoes it.',
