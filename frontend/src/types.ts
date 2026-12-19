@@ -366,6 +366,8 @@ export interface ClientMetrics {
     needs: { '2': number | null; '3': number | null }; source: string
     /** v2.5.11: step 2's completed songs and the matches (versions) checked in them – null until the step is opened */
     completed?: CompletedCount | null
+    /** v3.1.0: what was done on a day, per stage ("1" Muso vs LNV · "2" LNV vs IPRS) – as the step page counted it */
+    today?: Record<string, DayCount> | null
     stage1: Stage1Done | null; lnv2: MasterInfo | null
     iprs: { run: number; name: string; uploaded_at: string; works: number | null } | null }
   review: number
@@ -459,6 +461,10 @@ export interface User {
   is_super_admin: boolean
   /** Admin or super admin: may open the Users page. */
   is_admin: boolean
+  /** v3.1.3: may open Stage 2 (LNV vs IPRS) – every member, or the admins only while it is being built */
+  stage2?: boolean
+  /** v3.1.3: Stage 2 is closed to the members for now (the admins see it marked "Admins") */
+  stage2_admins_only?: boolean
   last_login: string | null
   date_joined: string
 }
@@ -610,6 +616,10 @@ export interface MovedOut { id: number; family: string; title: string; to_title:
 export interface LastUpdate { key: string; title: string; at: string; by: string; what: string }
 /** v2.5.11: songs completed in step 2 and the matches – the versions – checked in them. */
 export type CompletedCount = { songs: number; versions: number }
+/** v3.1.0: one day's work – songs completed, the versions checked in them, songs added by typing (stage 1 | 2) */
+export type DayCount = { date: string; songs: number; versions: number; added: number; stage?: 1 | 2 }
+/** v3.1.0: a person the LNV names, with the numbers it has for them */
+export type LnvPerson = { name: string; ipi: string; joshua: string; role: string }
 
 export interface Step1 {
   source: string
@@ -705,6 +715,8 @@ export interface IpiPayload {
 
 export interface TypedPerson { name: string; ipi: string; joshua?: string; perf?: number | string; mech?: number | string }
 export interface TypedData {
+  /** v3.1.0: when it was added (set by the server) – Added today */
+  at?: string
   title: string; album: string; isrc: string; links: string[]; to: string; to_title: string
   /** v2.5.14: its Alternative work name and Alternate Film / album (optional, "A | B" for several) */
   alt_title?: string; alt_movie?: string

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Check, ChevronRight, ListChecks, Library, Trash2, Wrench } from 'lucide-react'
+import { Check, ChevronRight, ListChecks, Library, Lock, Trash2, Wrench } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { AppShell } from '../../components/AppShell'
 import { Button, ConfirmDialog, Empty, Mono } from '../../components/ui'
@@ -8,6 +8,7 @@ import { api } from '../../lib/api'
 import { ClientProvider, fmtDate, today, useClient } from '../../lib/client'
 import { useToast } from '../../lib/toast'
 import { useFlag } from '../../lib/peek'
+import { useStage2, useStage2AdminsOnly } from '../../lib/auth'
 import { AssignDialog, AssignedTo } from '../../components/Assign'
 import { hue, initials } from '../../lib/people'
 import { WorkingProvider } from '../../lib/working'
@@ -84,14 +85,16 @@ function ClientNav({ base, name, journey }: { base: string; name: string; journe
   type Item = { key: string; n: number; title: string; note: string; to: string; on: boolean; done: boolean; now: boolean; count?: number | null }
   const [open1, setOpen1] = useFlag('mrm-stage-1-open', false)
   const [open2, setOpen2] = useFlag('mrm-stage-2-open', false)
-  const stages: { label: string; open: boolean; toggle: () => void; items: Item[] }[] = [
+  // v3.1.3: Stage 2 – the admins only while it is being built: shut and locked for the members, marked for the admins
+  const stage2 = useStage2(), admins2 = useStage2AdminsOnly()
+  const stages: { label: string; open: boolean; toggle: () => void; items: Item[]; locked?: boolean; admins?: boolean }[] = [
     { label: 'Stage 1 · Muso vs LNV', open: open1, toggle: () => setOpen1(!open1), items: [
       { key: 'files', n: 1, title: 'Files', note: f.lnv && f.dsp ? 'LNV and Muso export in' : 'Add the LNV and the Muso export',
         to: `${base}?step=1`, on: shown === 1, done: f.lnv && f.dsp, now: journey.step === 1 },
       { key: 'muso', n: 2, title: 'Muso vs LNV', note: st1 ? `Completed ${fmtDate(st1.done_at)}` : n2 == null ? 'Not opened yet' : n2 ? `${fmt(n2)} need you` : 'Ready to mark completed',
         to: `${base}?step=2`, on: shown === 2, done: !!st1, now: journey.step === 2, count: !st1 && n2 ? n2 : null },
     ] },
-    { label: 'Stage 2 · LNV vs IPRS', open: open2, toggle: () => setOpen2(!open2), items: [
+    { label: 'Stage 2 · LNV vs IPRS', open: open2 && stage2, toggle: () => { if (stage2) setOpen2(!open2) }, locked: !stage2, admins: admins2, items: [
       { key: 'lnv2', n: 1, title: 'Stage 2 LNV', note: l2 ? (l2.origin === 'stage1' ? 'Extracted from stage 1' : `Uploaded ${fmtDate(l2.uploaded_at)}`)
         : st1 ? 'The LNV as uploaded' : 'After stage 1 – or upload one',
         to: `${base}?step=3&files=1`, on: shown === 3 && (filesShown || !f.iprs), done: lnv3, now: journey.step === 3 && !lnv3 },
@@ -109,12 +112,17 @@ function ClientNav({ base, name, journey }: { base: string; name: string; journe
         const count = st.items.reduce((t, x) => t + (x.count ?? 0), 0)
         const allDone = st.items.every((x) => x.done)
         return (
-        <div key={st.label} className={`side-stage ${st.open ? 'open' : 'shut'}`}>
-          <button type="button" className="side-stage-label side-stage-toggle lbl" onClick={st.toggle} aria-expanded={st.open}
-            title={`${st.open ? 'Hide' : 'Show'} the steps of ${st.label}`}>
+        <div key={st.label} className={`side-stage ${st.open ? 'open' : 'shut'} ${st.locked ? 'locked' : ''}`}>
+          {st.locked ? (
+            <div className="side-stage-label side-stage-toggle lbl side-stage-locked" aria-disabled="true" title={`${st.label} is being worked on – open to the admins only for now`}>
+              <Lock size={13} className="side-stage-chev" aria-hidden /><span className="grow">{st.label}</span><span className="side-admin">Soon</span>
+            </div>
+          ) : <button type="button" className="side-stage-label side-stage-toggle lbl" onClick={st.toggle} aria-expanded={st.open}
+            title={`${st.open ? 'Hide' : 'Show'} the steps of ${st.label}${st.admins ? ' – open to the admins only while it is being built: the members do not see it' : ''}`}>
             <ChevronRight size={13} className="side-stage-chev" aria-hidden /><span className="grow">{st.label}</span>
+            {st.admins && <span className="side-admin">Admins</span>}
             {!st.open && (count ? <span className="side-count">{fmt(count)}</span> : allDone ? <Check size={13} strokeWidth={3} className="side-stage-done" aria-label="Done" /> : null)}
-          </button>
+          </button>}
           {st.open && <ol className="side-steps">
             {st.items.map((x) => (
               <li key={x.key}>

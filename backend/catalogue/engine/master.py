@@ -23,6 +23,9 @@ BLOCK_FIELDS = {
     "ENJWNO": "enjw_no", "ICEWORKKEY": "ice_work_key", "MCPSLASTDISTRIBUTION": "mcps_last_distribution",
 }
 TUNECODE_RE = re.compile(r"^(.*?)\s*TUNECODE\s*(\d+)\s*$", re.I)
+# v3.0.0: the stage 1 LNV's own columns – the song's Original and the kind of version – read for LNV vs IPRS (not layout
+# fields: the exports and the IPRS verify keep treating them as the LNV's other columns)
+TRACK_FIELDS = {"ORGINALTITLE": "original_title", "ORIGINALTITLE": "original_title", "TRACKVERSION": "track_version"}
 
 
 class MasterFormatError(Exception):
@@ -79,6 +82,11 @@ def parse_master(path):
     def get(row, idx):
         return row[idx] if idx is not None and idx < len(row) else None
 
+    track_cols = {}
+    for idx, h in enumerate(header):
+        f = TRACK_FIELDS.get(_key(h))
+        if f and f not in track_cols:
+            track_cols[f] = idx
     songs, issues = [], []
     multiline_cells = 0
     for offset, row in enumerate(rows[1:]):
@@ -92,6 +100,8 @@ def parse_master(path):
                 else show_date(get(row, idx)) if field == "release_date" else clean_text(get(row, idx))
         if not song.get("title"):
             continue
+        for f, idx in track_cols.items():
+            song[f] = clean_text(get(row, idx))
         for kind in SLOT_KINDS.values():
             people = []
             for n, slot in enumerate(layout["slots"].get(kind, []), start=1):
@@ -99,6 +109,8 @@ def parse_master(path):
                 if not name:
                     continue
                 people.append({"slot": n, "name": name, "ipi": norm_ipi(get(row, slot["cae"])),
+                               # v3.1.0: only from a column that is the Joshua ID (an LNV without one has the role there)
+                               "joshua": clean_text(get(row, slot["joshua"])) if "JOSHUA" in _key(header[slot["joshua"]] if slot["joshua"] < len(header) else "") else "",
                                "role": clean_text(get(row, slot["role"])).upper(),
                                "perf": to_number(get(row, slot["perf"])), "mech": to_number(get(row, slot["mech"]))})
             song[kind] = people

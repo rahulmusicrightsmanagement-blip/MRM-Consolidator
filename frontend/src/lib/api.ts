@@ -1,5 +1,5 @@
 import type {
-  ChangeT, CleanChoice, CompletedCount, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, PersonT, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
+  ChangeT, LastUpdate, CleanChoice, CompletedCount, DayCount, LnvPerson, CleanPayload, ClientDetail, IpiPayload, RemarkT, SongForm, VersionKindT, IpiHit, TypedData, SongRecord, StepsPayload, ClientRef, Role, ClientRow, EditChoice, PersonT, FileKind, PairResult, RunPayload, RunSummary, TaskState, TaskT, User, VerifyResult, WorkDetail, WorkRow,
 } from '../types'
 import { noteServerVersion } from './release'
 import { askAgain, noteTrouble } from './server'
@@ -161,6 +161,8 @@ export const api = {
   mergeExportUrl: (clientId: number) => `/api/clients/${clientId}/steps/merged/`,
   /** The final LNV: the stage 2 LNV with step 3's (IPRS) answers. */
   lnvUpdateUrl: (clientId: number) => `/api/clients/${clientId}/steps/lnv/`,
+  /** v3.0.2: step 3's result – the stage 2 LNV with the IPRS answers written in */
+  stage2LnvUrl: (clientId: number) => `/api/clients/${clientId}/steps/lnv/?stage=2`,
   /** The stage 1 LNV: the LNV with step 2's answers, A–Z by song or by album. */
   /** rows: the songs checked in step 2 (the default), only the completed ones (v2.3.0), or every row of the LNV */
   stage1Url: (clientId: number, order: LnvOrder = 'song', rows: LnvRows = 'checked') =>
@@ -171,7 +173,10 @@ export const api = {
   /** Mark Muso vs LNV completed (its result is kept as the stage 2 LNV), or open it again. */
   completeStage1: (clientId: number, done: boolean) => request<ClientDetail>(`/api/clients/${clientId}/stage1/`, send({ done })),
   /** v2.5.11: step 2's completed songs and their checked matches, for the client list */
-  progress: (clientId: number, completed: CompletedCount) => request<{ completed: CompletedCount }>(`/api/clients/${clientId}/progress/`, send({ completed })),
+  progress: (clientId: number, completed: CompletedCount | null, today?: DayCount) =>
+    request<{ completed: CompletedCount }>(`/api/clients/${clientId}/progress/`, send({ ...(completed ? { completed } : {}), ...(today ? { today } : {}) })),
+  /** v3.1.0: the people the client's LNV names with their CAE / IPI and Joshua ID (stage 2: the stage 2 LNV) */
+  lnvPeople: (clientId: number, stage: 1 | 2 = 1) => request<{ people: LnvPerson[] }>(`/api/clients/${clientId}/people/${stage === 2 ? '?stage=2' : ''}`).then((d) => d.people),
   stage2Url: (clientId: number) => `/api/clients/${clientId}/stage2/`,
   /** A corrected stage 2 LNV, in place of the one step 2 made. */
   uploadStage2: (clientId: number, file: File) => {
@@ -218,6 +223,19 @@ export const api = {
     return request<IpiPayload>('/api/ipi/', { method: 'POST', body: form })
   },
   clearIpi: () => request<IpiPayload>('/api/ipi/', { method: 'DELETE' }),
+  /** v3.0.0: LNV vs IPRS in the Muso vs LNV way – the stage 2 LNV's songs with the IPRS works beside them. */
+  iprsReview: (clientId: number) => request<IprsReviewPayload>(`/api/clients/${clientId}/iprs-review/`),
+  /** v3.1.0: Add a song in LNV vs IPRS – the stage 2 LNV's fields */
+  iprsSongForm: (clientId: number) => request<SongForm>(`/api/clients/${clientId}/iprs-review/?form=1`),
+  iprsCounts: (clientId: number) => request<{ ready: boolean; counts?: IprsCounts; why?: string }>(`/api/clients/${clientId}/iprs-review/?counts=1`),
+  iprsSave: (clientId: number, items: IprsItem[], rev?: number) =>
+    request<IprsReviewPayload>(`/api/clients/${clientId}/iprs-review/`, send({ items, stamp: stamp(rev) })),
+  /** v3.0.1: Preview in LNV – the rows one song gets in the final LNV */
+  iprsPreview: (clientId: number, song: string) => request<IprsPreview>(`/api/clients/${clientId}/iprs-review/?preview=${encodeURIComponent(song)}`),
+  /** v3.0.1: the Undo section of step 3 */
+  iprsChanges: (clientId: number) => request<{ changes: ChangeT[] }>(`/api/clients/${clientId}/iprs-review/?changes=1`).then((d) => d.changes),
+  iprsUndo: (clientId: number, ids: number[]) => request<{ changes: ChangeT[] }>(`/api/clients/${clientId}/iprs-review/`, send({ undo: ids })).then((d) => d.changes),
+  iprsRedo: (clientId: number, id: number) => request<{ changes: ChangeT[] }>(`/api/clients/${clientId}/iprs-review/`, send({ redo: id })).then((d) => d.changes),
   /** The IPRS report, added in LNV vs IPRS: the society is added and its report opened when needed. */
   uploadIprs: async (clientId: number, file: File, run?: number | null) => {
     if (!run) {
@@ -239,3 +257,63 @@ export type LnvPreviewT = { columns: string[]; total: number
   /** v2.4.0: what each colour of the file means */
   colours?: { key: string; rgb: string; name: string; means: string }[] }
 export type IpiShow = 'all' | 'new' | 'updated'
+
+/* ---------- v3.0.0: LNV vs IPRS (step 3) ---------- */
+export type IprsPerson = { name: string; ipi: string; role: string; perf: number | null; slot?: number | null }
+export type IprsCode = { slot: number; code: string; isrc: string; client_status: string; general_status: string; purpose: string }
+export type IprsLnvRow = {
+  row: number; role: 'original' | 'version'; title: string; alt_title: string; movie: string; alt_movie: string; isrcs: string[]; isrc_cell: string
+  iswc: string; track: string; original_title: string; language: string; duration: string; year: string
+  composers: IprsPerson[]; authors: IprsPerson[]; publishers: IprsPerson[]; singers: IprsPerson[]; codes: IprsCode[]; family: string | null
+  /** the IPRS works put on this row */
+  works: string[]
+  /** a row with no IPRS work: to register, or (a version with the Original's writers) the Original's tunecode with its ISRC */
+  check: { status: string; text: string; code?: string; isrc?: string } | null
+}
+export type IprsContributor = { role: string; name: string; show: string; ipi: string; society: string; per: number | null; mec: number | null; set: string }
+export type IprsTo = 'original' | 'version' | 'new' | 'not_ours'
+export type IprsPlace = { to: IprsTo; family: string | null; row: number | null; kind: string | null; by?: 'you' | 'app'; sure?: boolean }
+export type IprsTitleQ = { iprs: string; lnv: string; choice: 'iprs' | 'lnv' | 'custom'; text: string; already: boolean; asked: boolean }
+export type IprsCaeQ = { key: string; name: string; iprs_name: string; ipi: string; role: string; group: string; slot: number; lnv_name: string; lnv: boolean; list: boolean; asked: boolean }
+export type IprsChecks = {
+  isrc: { linked: boolean; slot: number | null; block_isrc: string; new_isrc: string; lnv_only: string[]; remark: string }
+  shares: { C: number; A: number; E: number }; standard: boolean
+  client_status: string; general_status: string; client_notes: string[]; general_notes: string[]
+  client_share?: number; client_want?: number | null; version_note: string; version_isrc?: string
+}
+export type IprsWork = {
+  no: string; title: string; alt_title: string; production: string; isrc: string; iswc: string; language: string; duration: string
+  category: string; status: string; performer: string; contributors: IprsContributor[]
+  /** the app's answer (to null: a work the LNV lacks) · where it goes now (the reviewer's answer, else the app's sure one) */
+  suggest: { to: IprsTo | null; family: string | null; row: number | null; kind: string | null; sure: boolean }
+  place: IprsPlace | null; answer: { to?: IprsTo; family?: string; row?: number | null; kind?: string } | null
+  method: string; reason: string; score: number | null; home: string | null
+  checks: IprsChecks
+  questions: { title?: IprsTitleQ; album?: IprsTitleQ; isrc?: { isrc: string; add: boolean; asked: boolean }; caes: IprsCaeQ[] }
+  purpose: string
+  /** v3.0.3: statuses / remark typed by the reviewer – what the checks said before */
+  typed?: Partial<Record<'client_status' | 'general_status' | 'purpose', string>>
+}
+export type IprsFamily = { key: string; title: string; album: string; head: number; rows: IprsLnvRow[]; works: string[]; answered: number; total: number
+  state: 'todo' | 'part' | 'done' | 'complete' | 'lnv_only'
+  /** v3.1.0: the songs typed by the reviewer (Add a song) – key add:<id> */
+  typed?: { key: string; data: TypedData }[] }
+export type IprsCounts = { songs: number; with_iprs: number; works: number; new_works: number; new_open: number; open: number; client_less: number; need_reg: number
+  on_rows: number; new_rows: number; not_ours: number; complete: number; added?: number }
+export type IprsReady = { ready: true; families: IprsFamily[]; works: Record<string, IprsWork>; new: string[]; counts: IprsCounts
+  client: { name: string; ipis: string[] }; who: Record<string, { by: string; at: string }>; rev: number; blocked: BlockedT[]; files: { lnv2: string; iprs: string }
+  /** v3.0.1: the values typed (key e:r<row>:<field> / e:w<work>:<field>) – and what was there before */
+  edits: Record<string, { v: string[]; was: string[] }>
+  /** v3.0.1: Last updated – the songs changed last, and when each song was (key: r<row> or w:<work>) */
+  updates: { last: LastUpdate[]; songs: Record<string, string> } }
+/** v3.0.1: one cell of Preview in LNV – its value, the answer key it is typed with (none: not typed here), what step 3 fills */
+export type IprsPreviewCell = { v: string[]; key: string | null; filled: string[] }
+export type IprsPreviewBlock = { slot: number; code: string; isrc: string; client: string; general: string; purpose: string; new: boolean; filled: string[] }
+export type IprsPreviewRow = { key: string; row: number | null; label: string; tone: 'keep' | 'version' | 'new'; note: string; kind: string; orig: string
+  cells: Record<string, IprsPreviewCell>; blocks: IprsPreviewBlock[]; caes: string[]; notes: string[] }
+export type IprsPreview = { rows: IprsPreviewRow[]; left: string[] }
+export type IprsReviewPayload = IprsReady | { ready: false; why: string; rev: number }
+/** key: w:<work> (where it goes) · t:<work> (title / album) · i:<work> (its ISRC) · c:<work>:<ipi> (a CAE) · done:<song> */
+export type IprsItem = { key: string; data: Record<string, unknown> | null; song?: string; title?: string
+  /** v3.0.1: the Undo section's line for it (one group: one change) */
+  log?: { group?: string; text: string } }

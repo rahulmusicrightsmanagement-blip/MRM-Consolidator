@@ -22,7 +22,7 @@ from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import require_http_methods
 
 from . import changes, ipilist, kinds, ready, remarks, songlists, team
-from .accounts import is_admin
+from .accounts import STAGE2_CLOSED, is_admin, stage2_open
 from .drive import DriveError
 from .engine import dataclean, export, ipi, review, songmerge, steps, typed
 from .engine.fill import fill_iprs_columns
@@ -391,7 +391,8 @@ def _journey(client):
     f = iprs.active_files()["iprs"] if iprs else None
     # v2.5.11: the songs completed in step 2 and the matches (versions) checked in them, as the step page counted them
     completed = ((dsp.summary or {}).get("flow") or {}).get("completed") if dsp else None
-    return {"step": step, "label": JOURNEY[step - 1], "steps": JOURNEY, "files": files, "needs": needs, "completed": completed,
+    today = ((dsp.summary or {}).get("flow") or {}).get("today") if dsp else None
+    return {"step": step, "label": JOURNEY[step - 1], "steps": JOURNEY, "files": files, "needs": needs, "completed": completed, "today": today,
             "source": dsp.source if dsp else "Muso", "stage1": _stage1_json(client), "lnv2": _master_json(lnv2),
             "iprs": {"run": iprs.id, "name": f.original_name, "uploaded_at": f.uploaded_at.isoformat(),
                      "works": (iprs.summary or {}).get("works")} if iprs else None}
@@ -737,6 +738,8 @@ def _save_stage2(client, data, name, origin, by):
         lnv2.save()
         client.master_edits.all().delete()
         client.song_flags.filter(key__startswith="M").delete()
+        client.iprs_answers.all().delete()   # v3.0.0: step 3's answers name rows of the LNV replaced
+        client.iprs_changes.filter(closed=False).update(closed=True)   # v3.0.1: and its changes can no longer be undone
     return None
 
 
@@ -773,22 +776,37 @@ def client_progress(request, client_id):
     if not dsp:
         get_object_or_404(Client, pk=client_id)
         return JsonResponse({"error": "Upload the Muso export first"}, status=409)
-    got = _body(request).get("completed")
+    body = _body(request)
+    got = body.get("completed")
     ok = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10_000_000
-    if not isinstance(got, dict) or not ok(got.get("songs")) or not ok(got.get("versions")):
+    # v3.1.0: what was done on one day (the screen's date): songs completed, their versions, songs added by typing –
+    # from Muso vs LNV ("stage": 1) or LNV vs IPRS (2, sent without "completed")
+    day = body.get("today")
+    today = None
+    if isinstance(day, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(day.get("date") or "")) \
+            and all(ok(day.get(k)) for k in ("songs", "versions", "added")):
+        today = {"date": day["date"], "songs": day["songs"], "versions": day["versions"], "added": day["added"],
+                 "stage": 2 if day.get("stage") == 2 else 1}
+    if (got is not None or not today) and (not isinstance(got, dict) or not ok(got.get("songs")) or not ok(got.get("versions"))):
         return JsonResponse({"error": "completed must be {songs, versions}: two numbers"}, status=400)
-    completed = {"songs": got["songs"], "versions": got["versions"]}
     flow = (dsp.summary or {}).get("flow") or {}
-    if flow.get("completed") != completed:
-        dsp.summary = {**(dsp.summary or {}), "flow": {**flow, "completed": completed}}
+    completed = {"songs": got["songs"], "versions": got["versions"]} if got else flow.get("completed")
+    days = flow.get("today") if isinstance(flow.get("today"), dict) and "date" not in flow.get("today") else {}
+    if today:
+        days = {**days, str(today.pop("stage")): today}
+    if flow.get("completed") != completed or (today and flow.get("today") != days):
+        flow = {**flow, "completed": completed, "today": days}
+        dsp.summary = {**(dsp.summary or {}), "flow": flow}
         DspFile.objects.filter(pk=dsp.pk).update(summary=dsp.summary)
-    return JsonResponse({"completed": completed})
+    return JsonResponse({"completed": completed, **({"today": flow["today"]} if flow.get("today") else {})})
 
 
 @require_http_methods(["GET", "POST"])
 def client_stage2(request, client_id):
     """The stage 2 LNV. GET: the file as kept. POST (file): a corrected stage 2 LNV, uploaded in place of the one step 2
     made – IPRS is checked against it from now on."""
+    if not stage2_open(request.user):
+        return JsonResponse({"error": STAGE2_CLOSED}, status=403)
     client = get_object_or_404(Client, pk=client_id)
     if request.method == "GET":
         lnv2 = client.stage2_master()
@@ -1278,6 +1296,8 @@ def client_songs(request, client_id):
     # v2.5.17: who added it ("Added by …") – the first one, kept when it is corrected
     was = client.clean_decisions.filter(key=key).first() if key else None
     data["by"] = str(((was.data or {}).get("by") if was else "") or _who(request))[:120]
+    # v3.1.0: when it was added (kept when it is corrected) – "Added today" counts it
+    data["at"] = str(((was.data or {}).get("at") if was else "") or timezone.now().isoformat())[:40]
     key = key or changes.new_key()
     stamp = team.stamp_of(body)
     about = team.songs_in((body.get("log") or {}).get("songs") if isinstance(body.get("log"), dict) else None) or {key: data.get("title") or ""}
@@ -1289,6 +1309,43 @@ def client_songs(request, client_id):
         changes.save(client, {key: ("typed", data, body.get("log"))}, request.user, _who(request), GLOBAL_DECISIONS)
         team.touch(client, number, about, stamp["page"], _who(request))
     return JsonResponse({"key": key})
+
+
+def lnv_people(master):
+    """v3.1.0: every person the LNV names, once per name: {name, ipi, joshua, role} – a name typed in Credits brings
+    the Joshua ID (and CAE) the LNV has for it."""
+    out = {}
+    for s in master["songs"]:
+        for g in ("composers", "authors", "publishers", "singers"):
+            for p in s.get(g, []):
+                k = " ".join(p["name"].lower().split())
+                if not k:
+                    continue
+                have = out.setdefault(k, {"name": p["name"], "ipi": "", "joshua": "", "role": p.get("role") or ""})
+                have["ipi"] = have["ipi"] or p.get("ipi") or ""
+                j = p.get("joshua") or ""
+                # (a society or role code written in that column – IPRS, NS, C – is no Joshua ID)
+                have["joshua"] = have["joshua"] or ("" if re.fullmatch(r"[A-Za-z]{1,5}", j) else j)
+    return [x for x in out.values() if x["ipi"] or x["joshua"]]
+
+
+@require_http_methods(["GET"])
+def client_people(request, client_id):
+    """GET /api/clients/<id>/people/?stage=2 – v3.1.0: the people the client's LNV names with their CAE / IPI and Joshua
+    ID (stage=2: the stage 2 LNV, LNV vs IPRS)."""
+    client = get_object_or_404(Client, pk=client_id)
+    if request.GET.get("stage") == "2":
+        client.hold_masters()
+        master = client.compare_master()
+    else:
+        master = client.active_master()
+    if not master:
+        return JsonResponse({"people": []})
+    try:
+        parsed = _cached(f"master-parsed-{master.id}-{ENGINE_VERSION}", lambda: parse_master(master.file.path))
+    except (FileNotFoundError, DriveError, MasterFormatError):
+        return JsonResponse({"people": []})
+    return JsonResponse({"people": _cached(f"lnv-people-{master.id}-{ENGINE_VERSION}", lambda: lnv_people(parsed))})
 
 
 @require_http_methods(["POST"])
@@ -1677,6 +1734,8 @@ def lnv_update_export(request, client_id):
     client = get_object_or_404(Client, pk=client_id)
     order = request.GET.get("order") if request.GET.get("order") in ORDERS else "song"
     name = client.name.replace(" ", "_")
+    if request.GET.get("stage") != "1" and not stage2_open(request.user):   # v3.1.3: the stage 2 / final LNV
+        return JsonResponse({"error": STAGE2_CLOSED}, status=403)
     try:
         if request.GET.get("stage") == "1":
             # the songs checked in step 2 (the default) – or ?rows=all, every row of the LNV
@@ -1690,6 +1749,13 @@ def lnv_update_export(request, client_id):
         run = _iprs_run(client)
         result = compute(run) if run else None
         lnv2 = client.stage2_master()
+        if lnv2 and request.GET.get("classic") != "1":
+            # v3.0.0: LNV vs IPRS as the reviewer answered it on the songs (?classic=1: the earlier match & review's)
+            from .iprs_stage import final_lnv
+            content = final_lnv(client)
+            if content is not None:
+                # v3.0.2: from step 3 (?stage=2) it is the stage 2 LNV – the same file, named so
+                return _xlsx(content, f"{name}_LNV_{'stage2' if request.GET.get('stage') == '2' else 'final'}_{date.today()}")
         if lnv2:   # step 2 is in it already; its change list stays, step 3's goes on a sheet of its own
             if not (result and result.get("final")):
                 return _xlsx(export.names_cased(lnv2.file.path), f"{name}_LNV_final_{date.today()}")

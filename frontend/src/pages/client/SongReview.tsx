@@ -41,7 +41,7 @@ import { UndoView } from './UndoView'
 import { AddSong } from './AddSong'
 import { typedBy, typedKind, typedPlace } from './addSongModel'
 import { saveBlob } from '../../lib/files'
-import { doneToday } from '../../lib/today'
+import { doneToday, isToday, localDay } from '../../lib/today'
 
 export { useStored }
 
@@ -436,15 +436,19 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
     if (x.status === 'complete' && isTodays(f)) { t.today += 1; t.todayV += x.done }
     return t
   }, { todo: 0, part: 0, done: 0, complete: 0, today: 0, completeV: 0, todayV: 0, matches: 0, answered: 0 })
+  // v3.1.0: the songs added today (typed with Add a song)
+  const addedToday = typed.filter((t) => isToday(t.data.at)).length
   // v2.5.11: the completed songs and their versions, told to the server for the client list (when they change)
+  // v3.1.0: with today's – songs completed, their versions, songs added
   const told = useRef<string | null>(null)
   useEffect(() => {
     const now = { songs: states.complete, versions: states.completeV }
-    const key = JSON.stringify(now)
-    if (key === (told.current ?? JSON.stringify(d.completed_count ?? null))) return
+    const day = { date: localDay(), songs: states.today, versions: states.todayV, added: addedToday, stage: 1 as const }
+    const key = JSON.stringify([now, day])
+    if (key === told.current) return
     told.current = key
-    api.progress(clientId, now).catch(() => { told.current = null })
-  }, [states.complete, states.completeV, clientId])   // eslint-disable-line react-hooks/exhaustive-deps
+    api.progress(clientId, now, day).catch(() => { told.current = null })
+  }, [states.complete, states.completeV, states.today, states.todayV, addedToday, clientId])
   /** Songs with exactly k matches left to check: Left to check 1 / 2. */
   const leftCount = (k: number) => families.filter((f) => left(f) === k).length
   const lists: Lists = { families, loose, newRows, deleted, isDone, d, p: pending }
@@ -546,6 +550,10 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
           <span className="pg-bar" role="img" aria-label={`${n(states.answered)} of ${n(states.matches)} matches answered`} title={`${n(states.answered)} of ${n(states.matches)} matches answered`}>
             <i className="done" style={{ width: `${(100 * (states.done + states.complete)) / families.length}%` }} /><i className="part" style={{ width: `${(100 * states.part) / families.length}%` }} /></span>
           <span className="muted pg-note">{n(states.answered)} of {n(states.matches)} matches answered</span>
+          {/* v3.1.0: what was done today – songs completed, their versions, songs added */}
+          <button type="button" className={`pg-today ${show === 'today' ? 'on' : ''}`} aria-pressed={show === 'today'} onClick={() => { setMore(false); setShow(show === 'today' ? 'all' : 'today'); leave(() => setSelectedId(null)) }}
+            title="Today (this computer’s date): songs saved to the LNV, the versions checked in them, and songs added with Add a song – click to list the songs completed today">
+            <b>Today</b><span>{n(states.today)} song{states.today === 1 ? '' : 's'} · {n(states.todayV)} version{states.todayV === 1 ? '' : 's'} completed</span><span>{n(addedToday)} song{addedToday === 1 ? '' : 's'} added</span></button>
         </div>
       )}
       <LastUpdated last={updates.last} has={(k) => !!whereIs(k)} open={(k) => { whereIs(k)?.(); setMore(false) }} nameOf={(k) => families.find((f) => f.id === k)?.title} />
@@ -603,7 +611,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
                 { value: 'done', label: <ListOpt name={section === 'songs' ? 'All checked' : 'Done'} count={showCount('done')} />, hint: section === 'songs' ? 'Every match answered – not saved to the LNV yet' : 'Answered' },
                 // v2.5.11: the completed songs and the versions (matches) checked in them
                 ...(section === 'songs' ? [{ value: 'complete' as const, label: <DoneOpt name="Completed" songs={states.complete} versions={states.completeV} />, hint: 'Saved to the LNV after the preview' },
-                  { value: 'today' as const, label: <DoneOpt name="Completed today" songs={states.today} versions={states.todayV} />, hint: 'Saved to the LNV today (this computer’s date)' }] : []),
+                  { value: 'today' as const, label: <DoneOpt name="Completed today" songs={states.today} versions={states.todayV} />, hint: `Saved to the LNV today (this computer’s date) · ${n(addedToday)} song${addedToday === 1 ? '' : 's'} added today` }] : []),
               ]} />}
               {section === 'songs' && <Dropdown<FactFilter> className="rv-dd rv-fact" label="Match on" value={fact} onChange={(v) => { setFact(v); leave(() => setSelectedId(null)) }}
                 shown={<>{fact === 'all' ? 'Any match' : `${FACT_NAME[fact]} ${n(factCount(fact))}`}</>} options={[
@@ -716,7 +724,7 @@ function Taken({ who, title, go, next }: { who: WorkerT; title: string; go: (del
 }
 
 /** One panel in the ⋯ menu's layout: locked open or closing by itself, and – locked – its width. */
-function LayoutRow({ name, keyName, locked, lock, width, own, min, max, set }: {
+export function LayoutRow({ name, keyName, locked, lock, width, own, min, max, set }: {
   name: string; keyName?: string; locked: boolean; lock: () => void; width: number | null
   /** its width as the screen makes it (read when the menu opens) */
   own: () => number | undefined; min: number; max: number; set: (w: number | null) => void
@@ -740,15 +748,15 @@ function LayoutRow({ name, keyName, locked, lock, width, own, min, max, set }: {
 }
 
 /** A list's name in a dropdown, its count beside it. */
-const ListOpt = ({ name, count }: { name: string; count: number }) => <span className="ls-opt"><span>{name}</span><b>{n(count)}</b></span>
+export const ListOpt = ({ name, count }: { name: string; count: number }) => <span className="ls-opt"><span>{name}</span><b>{n(count)}</b></span>
 /** v2.5.11: completed songs with the versions (matches) checked in them: "5 songs · 20 versions". */
-const DoneOpt = ({ name, songs, versions }: { name: string; songs: number; versions: number }) => (
+export const DoneOpt = ({ name, songs, versions }: { name: string; songs: number; versions: number }) => (
   <span className="ls-opt"><span>{name}</span><b title={`${n(songs)} song${songs === 1 ? '' : 's'} completed – ${n(versions)} version${versions === 1 ? '' : 's'} checked in them`}>
     {n(songs)} song{songs === 1 ? '' : 's'} · {n(versions)} version{versions === 1 ? '' : 's'}</b></span>
 )
 
 /** The step's three moves in order – answer the doubts, confirm the app's answers, download – the current one marked. */
-function Steps({ steps }: { steps: { label: string; left: number; title: string; go: () => void }[] }) {
+export function Steps({ steps }: { steps: { label: string; left: number; title: string; go: () => void }[] }) {
   const now = steps.findIndex((s) => s.left > 0)
   return (
     <ol className="rv-steps" aria-label="What to do next">

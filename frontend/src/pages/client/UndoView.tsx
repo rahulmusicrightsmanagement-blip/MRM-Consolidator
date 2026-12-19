@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, RotateCcw, Search, Undo2 } from 'lucide-react'
 import { ConfirmDialog } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -24,16 +24,26 @@ export function bySong(changes: ChangeT[]): SongChanges[] {
   }
   return [...out.values()]
 }
+/** v3.0.1: where the changes come from – Muso vs LNV's (the default) or LNV vs IPRS's. */
+export type UndoSource = { load: () => Promise<ChangeT[]>; undo: (ids: number[]) => Promise<ChangeT[]>; redo: (id: number) => Promise<ChangeT[]> }
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
-export function UndoView({ song, flush, act, version }: {
+export function UndoView({ song, flush, act, version, source }: {
   /** the song to open (from its "Undo" button) */
   song: string | null
   flush: () => Promise<boolean>; act: (work: () => Promise<unknown>) => Promise<boolean>
   /** changes whenever the answers were loaded again: the list follows */
   version: unknown
+  source?: UndoSource
 }) {
   const { clientId } = useClient()
+  const own = useRef(source)
+  own.current = source
+  const src: UndoSource = useMemo(() => ({
+    load: () => own.current ? own.current.load() : api.changes(clientId),
+    undo: (ids) => own.current ? own.current.undo(ids) : api.undo(clientId, ids).then((r) => r.changes),
+    redo: (id) => own.current ? own.current.redo(id) : api.redo(clientId, id).then((r) => r.changes),
+  }), [clientId])
   const toast = useToast()
   const [changes, setChanges] = useState<ChangeT[] | null>(null)
   const [error, setError] = useState('')
@@ -41,7 +51,7 @@ export function UndoView({ song, flush, act, version }: {
   const [ticked, setTicked] = useState<number[]>([])
   const [asking, setAsking] = useState<number[] | null>(null)
   const [q, setQ] = useState('')
-  const load = useCallback(() => api.changes(clientId).then((c) => { setChanges(c); setError('') }).catch((e) => setError((e as Error).message)), [clientId])
+  const load = useCallback(() => src.load().then((c) => { setChanges(c); setError('') }).catch((e) => setError((e as Error).message)), [src])
   useEffect(() => { void load() }, [load, version])
   const songs = useMemo(() => bySong(changes ?? []), [changes])
   const s = norm(q)
@@ -50,11 +60,11 @@ export function UndoView({ song, flush, act, version }: {
   const byId = useMemo(() => new Map((changes ?? []).map((c) => [c.id, c])), [changes])
   const all = (ids: number[]) => [...new Set(ids.flatMap((i) => [i, ...(byId.get(i)?.with ?? [])]))].flatMap((i) => byId.get(i) ?? []).sort((a, b) => b.id - a.id)
   const undo = async (ids: number[]) => {
-    const ok = await flush() && await act(() => api.undo(clientId, ids).then((r) => setChanges(r.changes)))
+    const ok = await flush() && await act(() => src.undo(ids).then((c) => setChanges(c)))
     setAsking(null)
     if (ok) { setTicked([]); toast(`${changesText(all(ids).length)} undone`, 'good') } else void load()
   }
-  const redo = async (c: ChangeT) => { if (await flush() && await act(() => api.redo(clientId, c.id).then((r) => setChanges(r.changes)))) toast('Made again', 'good'); else void load() }
+  const redo = async (c: ChangeT) => { if (await flush() && await act(() => src.redo(c.id).then((x) => setChanges(x)))) toast('Made again', 'good'); else void load() }
 
   if (error) return <div className="alert bad">{error}</div>
   if (!changes) return <div className="loading"><span className="spinner" />Reading the changes…</div>

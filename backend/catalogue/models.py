@@ -382,6 +382,39 @@ class CleanDecision(models.Model):
         unique_together = [("client", "key")]
 
 
+class IprsAnswer(models.Model):
+    """v3.0.0: a reviewer's answer in LNV vs IPRS (step 3), per client – where an IPRS work goes ("w:<work>"), the title /
+    album it adds ("t:<work>"), its ISRC added or not ("i:<work>"), a CAE taken from IPRS ("c:<work>:<ipi>"), a song
+    saved ("done:<song>"). Cleared when the stage 2 LNV is replaced (its rows are other ones). engine/iprs_review.py"""
+    client = models.ForeignKey(Client, related_name="iprs_answers", on_delete=models.CASCADE)
+    key = models.CharField(max_length=200)
+    data = models.JSONField(default=dict, blank=True)
+    by = models.CharField(max_length=254, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [("client", "key")]
+
+
+class IprsChange(models.Model):
+    """v3.0.1: one change a reviewer made in LNV vs IPRS (step 3), as its Undo section lists it – like CleanChange: the
+    songs it concerns, what it did in plain words, each answer it touched before and after. closed: made on a stage 2
+    LNV or IPRS report replaced since – it can no longer be undone."""
+    client = models.ForeignKey(Client, related_name="iprs_changes", on_delete=models.CASCADE)
+    songs = models.JSONField(default=list)
+    lines = models.JSONField(default=list)
+    keys = models.JSONField(default=list)
+    items = models.JSONField(default=list)     # [{"key", "before": data | null, "after": data | null}]
+    by = models.CharField(max_length=254, blank=True)
+    at = models.DateTimeField(auto_now_add=True)
+    undone_at = models.DateTimeField(null=True, blank=True)
+    undone_by = models.CharField(max_length=254, blank=True)
+    closed = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-id"]
+
+
 class IpiUpload(models.Model):
     """One upload of the IPI / CAE member list (or the list cleared): what it changed. The newest id is the list's
     version – the matches and names that used the list are worked out again when it changes."""

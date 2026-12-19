@@ -9,6 +9,9 @@ import type { CleanDecisionIn } from '../../lib/api'
 import { useClient } from '../../lib/client'
 import type { RemarkChoice, ReviewCase, SongForm, Step1, TypedData, TypedSong } from '../../types'
 import { n, norm } from './Block'
+import { Credits, SongTagFields, TAG_COLUMN, useLnvPeople } from './Credits'
+import { creditsOf, creditsProblem, peopleOf } from './creditsModel'
+import type { Credit } from './creditsModel'
 import { GROUPS, addToSongItems, blankPerson, blankSong, canAddToSong, canNewRow, homeOf, isrcOf, newRowPickItems, picksFor, picksWithIsrc, problems, typedBy, typedKind, typedPlace } from './addSongModel'
 import type { Pick } from './addSongModel'
 import type { Family, Pending } from './Families'
@@ -216,6 +219,10 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
   const draftId = `typed:${clientId}:${f.id}:${edit?.key ?? 'new'}`
   const [kept, setKept] = useState(() => readDraft<TypedData>(draftId))
   const [t, setT] = useState<TypedData>(() => kept?.data ?? start)
+  // v3.1.0: Credits – one list of people with their role, saved as the groups the LNV has
+  const [credits, setCredits] = useState<Credit[]>(() => creditsOf((kept?.data ?? start).people))
+  const setCr = (fn: (c: Credit[]) => Credit[]) => setCredits((xs) => { const next = fn(xs); setServer({}); setT((x) => ({ ...x, people: peopleOf(next) })); return next })
+  const lnvPeople = useLnvPeople(clientId, 1)
   const [saved, setSaved] = useState(false)
   const dirty = !saved && JSON.stringify(t) !== JSON.stringify(start)
   useEffect(() => { if (dirty) keepDraft(draftId, `the song “${t.title || 'with no title yet'}” being typed`, t); else dropDraft(draftId) }, [t, dirty])   // eslint-disable-line react-hooks/exhaustive-deps
@@ -225,16 +232,10 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
   const [server, setServer] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   useEffect(() => { api.songForm(clientId).then(setForm).catch((e) => setFailed((e as Error).message)) }, [clientId])
-  const wrong = { ...(tried ? problems(t) : {}), ...server }
+  const crProblem = form ? creditsProblem(credits, form.slots) : ''
+  const wrong: Record<string, string> = { ...(tried ? problems(t) : {}), ...(tried && crProblem ? { credits: crProblem } : {}), ...server }
+  const crWrong = wrong.credits || GROUPS.map((g) => wrong[g.id]).find(Boolean)
   const put = (patch: Partial<TypedData>) => { setServer({}); setT((x) => ({ ...x, ...patch })) }
-  const person = (g: keyof TypedData['people'], i: number, patch: object) => put({ people: { ...t.people, [g]: t.people[g].map((x, j) => (j === i ? { ...x, ...patch } : x)) } })
-  /** A name the IPI / CAE list knows brings its number. */
-  const lookup = async (g: keyof TypedData['people'], i: number) => {
-    const x = t.people[g][i]
-    if (!x.name.trim() || x.ipi.trim()) return
-    const hit = await api.ipiLookup(x.name.trim()).catch(() => null)
-    if (hit?.ipi) setT((y) => ({ ...y, people: { ...y.people, [g]: y.people[g].map((z, j) => (j === i && !z.ipi.trim() && z.name.trim() === x.name.trim() ? { ...z, ipi: hit.ipi } : z)) } }))
-  }
   // where it goes: the song's Original – merged into its row – or an Other version of it, a row of its own
   const autoKind = versionKindOf([t.title])
   const origRow = f.exact[0]?.rows[0]
@@ -245,10 +246,11 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
   const placeText = (x: TypedData) => x.place === 'original' ? 'Original' : `Other version · ${x.kind || versionKindOf([x.title])}`
   const save = async (): Promise<boolean> => {
     setTried(true)
-    if (Object.keys(problems(t)).length) { window.setTimeout(() => document.querySelector('.as-form .bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0); return false }
+    if (Object.keys(problems(t)).length || crProblem) { window.setTimeout(() => document.querySelector('.as-form .bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0); return false }
     setBusy(true)
     let fields: Record<string, string> | undefined
-    const data = { ...t, isrc: isrcOf(t.isrc), kind: t.place === 'version' ? t.kind || autoKind : '' }
+    // (the shares as Credits shows them – the standard ones too)
+    const data = { ...t, people: peopleOf(credits), isrc: isrcOf(t.isrc), kind: t.place === 'version' ? t.kind || autoKind : '' }
     const ok = await commit([]) && await act(() => api.saveSong(clientId, data,
       { songs: [{ key: f.id, title: f.title }], text: edit ? `Typed song “${t.title}” corrected` : `Song typed and added: “${t.title}” – ${placeText(data)}` }, edit?.key, d.rev)
       .catch((e) => { if (e instanceof ApiError && e.fields) fields = e.fields; throw e }))
@@ -278,6 +280,8 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
   const isrcHits = useMemo(() => hits(t.isrc), [hits, t.isrc])
   if (failed) return <div className="alert bad">{failed}</div>
   if (!form) return <div className="loading"><span className="spinner" />Reading the LNV’s fields…</div>
+  const tagCols = new Set(Object.values(TAG_COLUMN))
+  const otherMore = form.more.filter((m) => !tagCols.has(m.key))
   return (
     <form className="as-form" onSubmit={(e) => { e.preventDefault(); void save() }} noValidate>
       <div className="as-grid">{field('title', 'Title', 'Song title')}{field('album', 'Album', 'Film / album')}{field('isrc', 'ISRC', 'INH100510220 | INH100510221')}
@@ -295,7 +299,7 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
       )}
       {kept && JSON.stringify(kept.data) !== JSON.stringify(start) && (
         <p className="as-kept" role="status"><Clock size={15} /><span>What you typed before is back ({new Date(kept.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}) – kept in this browser for 24 hours until it is saved.</span>
-          <button type="button" className="rv-text-btn" onClick={() => { setKept(null); setT(start) }}>Start again</button></p>
+          <button type="button" className="rv-text-btn" onClick={() => { setKept(null); setT(start); setCredits(creditsOf(start.people)) }}>Start again</button></p>
       )}
       {/* v2.5.17: where it goes – asked: the song's Original, or an Other version of it (and what kind) */}
       <fieldset className={`as-set as-place ${wrong.place ? 'bad' : ''}`}>
@@ -332,25 +336,12 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
         {wrong.links && <small>{wrong.links}</small>}
         <button type="button" className="rv-text-btn" onClick={() => put({ links: [...t.links, ''] })}><Plus size={14} />Add another link</button>
       </fieldset>
-      {GROUPS.map((g) => (
-        <fieldset key={g.id} className={`as-set ${wrong[g.id] ? 'bad' : ''}`}>
-          <legend>{g.label}s {g.must ? <i className="as-opt">a composer or lyricist needed · CAE / IPI optional</i> : <i className="as-opt">optional</i>}</legend>
-          {t.people[g.id].map((x, i) => (
-            <div key={i} className="as-line as-person">
-              <input className="as-name" value={x.name} onChange={(e) => person(g.id, i, { name: e.target.value })} onBlur={() => void lookup(g.id, i)} placeholder={`${g.label} name`} aria-label={`${g.label} ${i + 1} name`} />
-              <input className="mono" value={x.ipi} onChange={(e) => person(g.id, i, { ipi: e.target.value })} placeholder="CAE / IPI" aria-label={`${g.label} ${i + 1} CAE / IPI`} />
-              <input value={x.joshua ?? ''} onChange={(e) => person(g.id, i, { joshua: e.target.value })} placeholder="Joshua ID" aria-label={`${g.label} ${i + 1} Joshua ID`} />
-              <input value={x.perf ?? ''} onChange={(e) => person(g.id, i, { perf: e.target.value })} placeholder="Perf. %" aria-label={`${g.label} ${i + 1} performance share`} inputMode="decimal" />
-              <input value={x.mech ?? ''} onChange={(e) => person(g.id, i, { mech: e.target.value })} placeholder="Mech. %" aria-label={`${g.label} ${i + 1} mechanical share`} inputMode="decimal" />
-              <button type="button" className="icon-btn" disabled={t.people[g.id].length < 2} onClick={() => put({ people: { ...t.people, [g.id]: t.people[g.id].filter((_, j) => j !== i) } })} aria-label={`Remove ${g.label.toLowerCase()} ${i + 1}`}><Trash2 size={15} /></button>
-            </div>
-          ))}
-          {wrong[g.id] && <small>{wrong[g.id]}</small>}
-          {t.people[g.id].length < (form.slots[g.id] ?? 1) && <button type="button" className="rv-text-btn" onClick={() => put({ people: { ...t.people, [g.id]: [...t.people[g.id], blankPerson()] } })}><Plus size={14} />Add another {g.label.toLowerCase()}</button>}
-        </fieldset>
-      ))}
-      <details className="as-more"><summary>Every other LNV field ({n(form.more.length)})</summary>
-        <div className="as-grid">{form.more.map((m) => (
+      {/* v3.1.0: the song's Language, Type of Work and Work type – the lists the table uses */}
+      <SongTagFields more={t.more} put={(more) => put({ more })} fromStep={d.song_lists} has={(k) => form.more.some((m) => m.key === k)} />
+      {/* v3.1.0: Credits – + adds a person with a role; the shares standard until typed */}
+      <Credits credits={credits} set={setCr} people={lnvPeople} error={crWrong} slots={form.slots} />
+      <details className="as-more"><summary>Every other LNV field ({n(otherMore.length)})</summary>
+        <div className="as-grid">{otherMore.map((m) => (
           <label key={m.key} className="as-f"><span>{m.label}</span><input value={t.more[m.key] ?? ''} onChange={(e) => put({ more: { ...t.more, [m.key]: e.target.value } })} aria-label={m.label} /></label>))}</div>
       </details>
       {Object.keys(wrong).length > 0 && <p className="as-wrong" role="alert">{n(Object.keys(wrong).length)} field{Object.keys(wrong).length > 1 ? 's need' : ' needs'} a look: {Object.values(wrong).join(' · ')}</p>}

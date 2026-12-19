@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, Clock, Ellipsis, Eye, Info, Link2, Pencil, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, Clock, Copy, Ellipsis, Eye, Info, Link2, Pencil, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
 import { ConfirmDialog, Drawer, Dropdown, Guide, InfoTip, onBackdrop, usePopup } from '../../components/ui'
 import type { DropOption } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -15,6 +15,8 @@ import { Checks, Links, LnvRowDetails, MapDialog, Part, VersionDetails, differs,
 import type { Target } from './CaseParts'
 import { PICKABLE, PICK_SHOWN, draftOf, isNewRow, itemsOf, matchOf, pickItem, pickKey, shownOf } from './reviewModel'
 import { AddSong } from './AddSong'
+import { CopyDetails } from './CopyDetails'
+import type { CopyCol } from './copyModel'
 import { linksOf, typedBy, typedEditable, typedField, typedIn, typedKind, typedLinkKey, typedPatch, typedPatchProblem, typedPlace } from './addSongModel'
 import { EditBox, EditLine, MusoContext, MusoField, TypeIn } from './EditParts'
 import type { MusoEditing } from './EditParts'
@@ -1393,6 +1395,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
                 <span className="cv-badge keep">Original · {rowsLabel(keepG!).replace(/, .*/, '')}</span>
                 <small className="muted">What the LNV keeps · compared with it</small>
                 <button type="button" className="rv-text-btn fx-base-edit" onClick={() => setKeeping(true)} title="Pick again what the Original keeps – Muso’s or the LNV’s, field by field"><Pencil size={13} />What it keeps</button>
+                {kind === 'todo' && <button type="button" className="rv-text-btn fx-base-edit" disabled={busy} onClick={() => setCopying('todo')} title="Copy the Original’s fields onto the matches to check – with a preview first"><Copy size={13} />Copy to the matches</button>}
               </th>
             ) : <th className="fx-main"><span className="cv-badge muso">Main version</span><small className="muted">{source}</small></th>}
             {cols.map((c) => c.kind === 'merged' ? (
@@ -1677,6 +1680,64 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   /** v2.2: the Original's one row as the LNV gets it – the base the matches left are compared with. */
   const baseRow = keepG ? rowPreview(keepG, '', 'keep', '') : null
 
+  // ---- v3.1.0: Copy details – the song's rows as the LNV gets them (the Original, its versions, the songs typed): the
+  // fields ticked copied from one onto the versions ticked. An LNV row takes them as values picked for it (saved with
+  // the Save bar), a recording beside no LNV row as its data corrected, a typed song as its form changed
+  // v3.1.1: opened from To check – the Original to copy from, every match still to check ticked to paste into, first
+  const [copying, setCopying] = useState<null | 'all' | 'todo'>(null)
+  const groupOfKey = new Map([...(keepG ? [keepG] : []), ...f.version, ...f.todo].map((g) => [g.key, g]))
+  const soloOfKey = new Map(solos.map((x) => [`r:${x.r.id}`, x]))
+  const typedCols = (): CopyCol[] => [...typedIn(f.typed, 'original'), ...typedIn(f.typed, 'version')].map((t) => ({
+    key: `t:${t.key}`, label: `Added by ${typedBy(t)}`, note: `${typedPlace(t) === 'original' ? 'Original · merged into its row' : `Other version · ${typedKind(t)}`} – “${t.data.title}”`, tone: 'typed' as const,
+    values: Object.fromEntries(PREVIEW_FIELDS.map((fl) => [fl, typedField(t.data, fl)])), can: (fl: string) => typedEditable(fl) || isTag(fl) }))
+  // v3.1.1: the matches still to check too – an LNV row as the LNV has it (a value pasted is what the row keeps, like its
+  // pencil), a recording beside no LNV row as Muso has it (its data corrected)
+  const todoRows = (): PreviewRow[] => [
+    ...f.todo.map((g): PreviewRow => ({ key: g.key, label: `To check · ${rowsLabel(g).replace(/, .*/, '')}`, tone: 'version', kind: groupKind(g),
+      note: `Still to check – “${value(g.lnv.fields.Title)}”`, cells: Object.fromEntries(PREVIEW_FIELDS.map((fl) => [fl, isTag(fl)
+        ? { v: list(groupTag(g, fl).v) } : { v: lnvNow(g, fl).v, edit: (v: string[]) => choosePick(g, fl, v), blank: true }])) })),
+    ...solosIn(null).map((x) => ({ ...recPreview(x.r, `To check · ${source} · ${x.r.version ?? 'Version'}`, 'version', `Still to check · beside no LNV row – “${value(x.r.fields.Title)}”`, '', soloKind(x), x), key: `r:${x.r.id}` })),
+  ]
+  const copyCols = (): CopyCol[] => [...previewRows.map((row): CopyCol => ({
+    key: row.key, label: row.label, note: row.note, tone: row.tone === 'keep' ? 'keep' : row.tone === 'new' ? 'new' : 'version',
+    values: Object.fromEntries(PREVIEW_FIELDS.map((fl) => [fl, row.cells[fl]?.v ?? []])),
+    can: (fl: string) => isTag(fl) ? groupOfKey.has(row.key) || soloOfKey.has(row.key) : !!row.cells[fl]?.edit,
+  })), ...todoRows().map((row): CopyCol => ({
+    key: row.key, label: row.label, note: row.note, tone: 'check',
+    values: Object.fromEntries(PREVIEW_FIELDS.map((fl) => [fl, row.cells[fl]?.v ?? []])),
+    can: (fl: string) => isTag(fl) ? groupOfKey.has(row.key) || soloOfKey.has(row.key) : !!row.cells[fl]?.edit,
+  })), ...typedCols()]
+  const pasteCopy = async (from: CopyCol, to: CopyCol[], fields: string[], only: (col: string) => string[]) => {
+    const items: CleanDecisionIn[] = []
+    for (const c of to) {
+      const row = [...previewRows, ...todoRows()].find((r) => r.key === c.key), g = groupOfKey.get(c.key), x = soloOfKey.get(c.key)
+      const t = c.key.startsWith('t:') ? f.typed.find((y) => `t:${y.key}` === c.key) : undefined
+      const todo = only(c.key)   // v3.1.2: without the cells unticked
+      if (!todo.length) continue
+      if (t) {
+        const next = todo.reduce((data, fl) => typedPatch(data, fl, from.values[fl] ?? []), t.data), wrong = typedPatchProblem(next)
+        if (wrong) { toast(`“${t.data.title}”: ${wrong}`, 'bad'); return false }
+        await typedSave(t, next, `“${t.data.title}” (added by ${typedBy(t)}): ${todo.map((fl) => labelOf(fl).toLowerCase()).join(', ')} copied from ${from.label}`)
+        continue
+      }
+      for (const fl of todo) {
+        const v = from.values[fl] ?? []
+        if (isTag(fl)) { if (g) choosePick(g, fl, v.slice(0, 1)); else if (x) setSoloTag(x.r, fl, v[0] ?? ''); continue }
+        // a recording's own data: corrected in one request with the others
+        if (x && !g && fl !== 'Title' && !ALT_FIELDS.has(fl) && x.r.id != null) { items.push(editItem(x.r, fl, v)); continue }
+        row?.cells[fl]?.edit?.(v)
+      }
+    }
+    if (items.length) {
+      setBusy(true)
+      const ok = await commit(items)
+      setBusy(false)
+      if (!ok) return false
+    }
+    toast(`${fields.map((fl) => labelOf(fl)).join(', ')} copied from ${from.label} into ${to.length} version${to.length === 1 ? '' : 's'}`, 'good')
+    return true
+  }
+
   // ---- v2.2: what the Original keeps – Muso's main version or the LNV row, field by field: asked once the first
   // match is put in Original, and from "What it keeps" any time. The choices are the values chosen in Goes into the LNV.
   // v2.5.0: a value typed or picked on the Original's LNV row before it went there (in To check) is that row's value –
@@ -1821,7 +1882,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
           {f.cases.length > 1 && <span className="muted fam-songs" title={`${n(f.cases.length)} ${source} songs under this name`}>{n(f.cases.length)} {source} songs</span>}
           <span className="grow" />
           <button type="button" className={`rv-text-btn sec-help ${secHelp ? 'on' : ''}`} onClick={() => setSecHelp(!secHelp)} aria-pressed={secHelp}
-            title={secHelp ? 'Hide what each section means' : 'Show what each section means'}><Info size={14} />{secHelp ? 'Hide help' : 'Help'}</button>
+            title={secHelp ? 'Hide the guide – how to check a song' : 'Show the guide – how to check a song. What each section means is behind its “i”'}><Info size={14} />{secHelp ? 'Hide guide' : 'Guide'}</button>
         </div>
       </div>
 
@@ -1858,11 +1919,11 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         <section className="fam-sec todo" id="fam-todo">
           <header className="fam-sec-head">
             <div className="grow">
-              <h4>To check : {n(open.todo)}</h4>
-              <p>Every match of the song not checked yet, against {baseRow ? <>the <b>Original</b> on the left – the values the LNV keeps on {rowsLabel(keepG!).replace(/, .*/, '')}</> : 'the main version on the left'} – each LNV row as the LNV has it (its pencil changes the LNV row), with how many of its fields match. Put each in <b>Original</b>, <b>Other version</b> or <b>Delete</b> it.</p>
-              <p className="fam-legend"><span><i className="fam-sw dm" />differs from {baseRow ? 'the Original' : 'the main version'}</span>
-                {d.ipi && <span><i className="fam-sw ipi" /><b>IPI List</b> – the member’s real name (PA) in the IPI / CAE list, which goes into the LNV</span>}</p>
+              <h4>To check : {n(open.todo)}<InfoTip wide label="What “To check” means"><>Every match of the song not checked yet, against {baseRow ? <>the <b>Original</b> on the left – the values the LNV keeps on {rowsLabel(keepG!).replace(/, .*/, '')}</> : 'the main version on the left'} – each LNV row as the LNV has it (its pencil changes the LNV row), with how many of its fields match. Put each in <b>Original</b>, <b>Other version</b> or <b>Delete</b> it.<span className="fam-legend"><span><i className="fam-sw dm" />differs from {baseRow ? 'the Original' : 'the main version'}</span>
+                {d.ipi && <span><i className="fam-sw ipi" /><b>IPI List</b> – the member’s real name (PA) in the IPI / CAE list, which goes into the LNV</span>}</span></></InfoTip></h4>
             </div>
+            {!none('todo') && <button type="button" className="btn sm fam-copy-btn" disabled={busy || copyCols().length < 2} onClick={() => setCopying('todo')}
+              title={copyCols().length < 2 ? 'Copy details needs two rows of this song' : keepG ? 'Copy fields from the Original onto the matches to check – many fields, many matches at once, with a preview first' : 'Copy fields from one match onto the others – with a preview first'}><Copy size={14} />Copy details{keepG ? ' from the Original' : ''}</button>}
             {!none('todo') && <Nav sc={acrossT} what="matches to check" />}
             {suggested.length > 1 && !f.exact.length && <button type="button" className="btn sm" disabled={busy} onClick={() => allOriginal(suggested)} title="Each match with the main version’s ISRC into Original – the first one (lowest LNV row) is the song’s row"><CheckCheck size={14} />All {n(suggested.length)} with the main version’s ISRC → Original</button>}
           </header>
@@ -1873,8 +1934,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         <section className="fam-sec exact" id="fam-exact">
           <header className="fam-sec-head">
             <div className="grow">
-              <h4>Original : {n(open.exact)}</h4>
-              <p>The song itself – one row in the LNV, shown once: pick what it keeps in <b>Goes into the LNV</b>. The ones put here after it are marked <b>Alternative title</b> – their titles go into its Alternative work name, their ISRCs into its ISRC cell.</p>
+              <h4>Original : {n(open.exact)}<InfoTip wide label="What “Original” means"><>The song itself – one row in the LNV, shown once: pick what it keeps in <b>Goes into the LNV</b>. The ones put here after it are marked <b>Alternative title</b> – their titles go into its Alternative work name, their ISRCs into its ISRC cell.</></InfoTip></h4>
             </div>
             {!none('exact') && <Nav sc={across} what="Original" />}
           </header>
@@ -1884,9 +1944,10 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         <section className="fam-sec version" id="fam-version">
           <header className="fam-sec-head">
             <div className="grow">
-              <h4>Other version : {n(open.version)}</h4>
-              <p>The song’s other versions – remix, lofi, unplugged … – each a row of its own right under the Original, the main version’s title beside it. An LNV row and its {source} recording are one column: pick what the LNV keeps – where {source} has another value it is shown under it. A recording beside no LNV row gets a new row.</p>
+              <h4>Other version : {n(open.version)}<InfoTip wide label="What “Other version” means"><>The song’s other versions – remix, lofi, unplugged … – each a row of its own right under the Original, the main version’s title beside it. An LNV row and its {source} recording are one column: pick what the LNV keeps – where {source} has another value it is shown under it. A recording beside no LNV row gets a new row.</></InfoTip></h4>
             </div>
+            {!none('version') && <button type="button" className="btn sm fam-copy-btn" disabled={busy || copyCols().length < 2} onClick={() => setCopying('all')}
+              title="Copy fields from the Original or a version onto other versions of this song – with a preview first"><Copy size={14} />Copy details</button>}
             {!none('version') && axis === 'x' && <Nav sc={acrossV} what="other versions" />}
             {!none('version') && axisBtns}
           </header>
@@ -1897,8 +1958,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         {/* v2.5.14: the other songs' matches linked to this one – Other versions of it too */}
         {linkedHere.length > 0 && (
           <section className="fam-sec version vo-sec" id="fam-linked">
-            <header className="fam-sec-head"><div className="grow"><h4>Other version · linked from other songs : {n(linkedHere.length)}</h4>
-              <p>Matches of other songs that are versions of this one too (a medley, a mashup …). Each keeps its row under its own song; its Orginal Title names this song as well, with | between.</p></div></header>
+            <header className="fam-sec-head"><div className="grow"><h4>Other version · linked from other songs : {n(linkedHere.length)}<InfoTip wide label="What “Other version · linked from other songs” means"><>Matches of other songs that are versions of this one too (a medley, a mashup …). Each keeps its row under its own song; its Orginal Title names this song as well, with | between.</></InfoTip></h4></div></header>
             <div className="pc-list y">{linkedHere.map((x) => (
               <article key={x.key} className="pc on vo-card">
                 <header className="pc-head"><div className="pc-pair">
@@ -1914,21 +1974,21 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 
         {open.deleted > 0 && (
           <section className="fam-sec deleted" id="fam-deleted">
-            <header className="fam-sec-head"><div className="grow"><h4>Deleted : {n(open.deleted)}</h4><p>Out of the LNV: the LNV row is left out of the downloaded file, a recording gets no row. Press the lit <b>Delete</b> to check it again.</p></div></header>
+            <header className="fam-sec-head"><div className="grow"><h4>Deleted : {n(open.deleted)}<InfoTip wide label="What “Deleted” means"><>Out of the LNV: the LNV row is left out of the downloaded file, a recording gets no row. Press the lit <b>Delete</b> to check it again.</></InfoTip></h4></div></header>
             {deletedList()}
           </section>
         )}
 
         {f.out.length > 0 && (
           <section className="fam-sec gone" id="fam-out">
-            <header className="fam-sec-head"><div className="grow"><h4>Not a match : {n(f.out.length)}</h4><p>Matches you said are not this song – a new row, mapped onto another song, or the row is another song’s.</p></div></header>
+            <header className="fam-sec-head"><div className="grow"><h4>Not a match : {n(f.out.length)}<InfoTip wide label="What “Not a match” means"><>Matches you said are not this song – a new row, mapped onto another song, or the row is another song’s.</></InfoTip></h4></div></header>
             {outList()}
           </section>
         )}
 
         {f.typed.length > 0 && (
           <section className="fam-sec" id="fam-typed">
-            <header className="fam-sec-head"><div className="grow"><h4>Added by you : {n(f.typed.length)}</h4><p>Songs typed with <b>Add a song</b>. Each shows in <b>Original</b> (merged into the song’s row) or <b>Other version</b> (a new row of its own) too – a change made here shows there, and the other way round.</p></div></header>
+            <header className="fam-sec-head"><div className="grow"><h4>Added by you : {n(f.typed.length)}<InfoTip wide label="What “Added by you” means"><>Songs typed with <b>Add a song</b>. Each shows in <b>Original</b> (merged into the song’s row) or <b>Other version</b> (a new row of its own) too – a change made here shows there, and the other way round.</></InfoTip></h4></div></header>
             <div className="ty">{f.typed.map((t) => (
               <TypedCard key={t.key} t={t} busy={busy} edit={() => setAdding({ edit: t })} remove={() => void typedRemove(t)} field={(fl) => typedPen(t, fl)}>
                 {typedBtns(t)}{typedPlace(t) === 'version' && typedKindPick(t)}<small className="fx-hint">{typedNote(t)}</small>{typedPlace(t) === 'version' && typedLink(t)}
@@ -1969,6 +2029,13 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       {openedRow !== null && <LnvRowDetails row={openedRow} rows={rows} go={setOpenedRow} close={() => setOpenedRow(null)} />}
       {linking && <LinkSongs what={linking.what} ownName={f.title} targets={linkAll.filter((x) => x.key !== familyKey(f))} now={linkedOf(vo, linking.keys)} ownTitle={linking.own} busy={busy}
         close={() => setLinking(null)} save={(picked) => void saveLinks(linking, picked)} />}
+      {copying && (() => {
+        const all = copyCols(), todoKeys = new Set(todoRows().map((r) => r.key))
+        const cols = copying === 'todo' ? [...all.filter((c) => c.tone === 'keep'), ...all.filter((c) => todoKeys.has(c.key)), ...all.filter((c) => c.tone !== 'keep' && !todoKeys.has(c.key))] : all
+        const from = copying === 'todo' ? all.find((c) => c.tone === 'keep')?.key : undefined
+        return <CopyDetails song={f.title} cols={cols} fields={PREVIEW_FIELDS.map((fl) => ({ id: fl, label: labelOf(fl), mono: fl === 'ISRC' }))} apply={pasteCopy} close={() => setCopying(null)}
+          start={from} startTo={copying === 'todo' ? cols.filter((c) => todoKeys.has(c.key) && c.key !== from).map((c) => c.key) : undefined} />
+      })()}
       {adding && <AddSong f={f} families={families} loose={loose} gone={gone} d={d} p={p} edit={adding.edit} commit={commit} act={act} close={() => setAdding(null)} done={(t) => toast(t, 'good')} />}
       <ConfirmDialog open={!!deleting} title={deleting && deleting.length > 1 ? `Delete the ${n(deleting.length)} songs of “${f.title}”?` : `Delete “${deleting?.[0]?.title ?? ''}”?`}
         confirmLabel="Delete" onCancel={() => setDeleting(null)} onConfirm={() => del(deleting ?? [])}>
@@ -2029,7 +2096,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 }
 
 /** A song's ⋯ menu: what is used less often (Undo, Delete), out of the way of the comparison. */
-type MenuItem = { icon: ReactNode; label: string; note?: string; onClick: () => void; danger?: boolean; disabled?: boolean }
+export type MenuItem = { icon: ReactNode; label: string; note?: string; onClick: () => void; danger?: boolean; disabled?: boolean }
 /** v2.5.15: the songs a match can be linked to, besides the song names of Songs: the songs Not in the LNV and the ones
  *  sent to a new row (a deleted one gets no row – nothing to name). */
 export const linkCasesOf = (loose: ReviewCase[], gone: ReviewCase[] = []) => [
@@ -2121,7 +2188,7 @@ export function CaseLinks({ c, d, families, cases, save, inLnv, addRow }: {
   }
   return (
     <section className="rm-box vo-box" aria-label="Also a version of other songs">
-      <div className="rm-head"><h4>Also a version of</h4><p>This song is a version of other songs too (a medley, a mashup …)? Link it to each – a song of Songs, Not in the LNV or New row. It shows there as an Other version, and its Orginal Title in the LNV names them, with | between.</p></div>
+      <div className="rm-head"><h4>Also a version of<InfoTip wide label="What “Also a version of” means"><>This song is a version of other songs too (a medley, a mashup …)? Link it to each – a song of Songs, Not in the LNV or New row. It shows there as an Other version, and its Orginal Title in the LNV names them, with | between.</></InfoTip></h4></div>
       <div className="vo">
         {titles.length > 0 && <span className="vo-on"><Link2 size={12} />Also a version of {titles.map((t, i) => <b key={i}>{t}</b>)}</span>}
         <button type="button" className="btn sm" disabled={busy} onClick={() => setOpen(true)}><Link2 size={14} />{titles.length ? 'Linked songs…' : 'Also a version of…'}</button>
@@ -2145,7 +2212,7 @@ export function CaseLinks({ c, d, families, cases, save, inLnv, addRow }: {
   )
 }
 
-function SongMenu({ items }: { items: MenuItem[] }) {
+export function SongMenu({ items }: { items: MenuItem[] }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {

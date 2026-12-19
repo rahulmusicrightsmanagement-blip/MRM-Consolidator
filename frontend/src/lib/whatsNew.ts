@@ -2,6 +2,57 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.1.3': [
+    'Each section’s explanation (To check, Original …) is behind the “i” next to its name now.',
+    'Stage 2 · LNV vs IPRS is being built: open to the admins only for now, marked “Admins”.',
+  ],
+  '3.1.2': [
+    'Copy details: each cell that changes shows its new value with a tick – untick it to keep that value.',
+    'So one copy can send the Title to some versions and the Composer to others.',
+    'The “i” in Copy details explains every step, with an example.',
+  ],
+  '3.1.1': [
+    'Copy details now sits on the To check heading – and works on the matches still to check.',
+    'It opens with the Original as the row to copy from and every match ticked to paste into.',
+    'Also on the Original column (“Copy to the matches”) and on Other version – in both stages.',
+  ],
+  '3.1.0': [
+    'Type all details: Language, Type of Work and Work type are dropdowns – the same lists as the table.',
+    'Credits replace the separate boxes: + adds a person, the role from a dropdown (Singer, Author …).',
+    'Names are suggested from the IPI / CAE list; CAE / IPI and the LNV’s Joshua ID fill in by itself.',
+    'Shares follow 25 · 25 · 50 split among the names until typed; Mechanical = Performance until typed.',
+    'Copy details: pick a row, tick fields and versions of the same song – see a preview, then Paste.',
+    'Today: songs completed, their versions and songs added – on the step and on the clients list.',
+    'LNV vs IPRS gets Add a song and Copy details too; text on the clients list no longer spills over.',
+  ],
+  '3.0.4': [
+    'LNV vs IPRS: no separate ISRC check row – an ISRC that differs says why in the ISRC row itself.',
+    'Client status shows the client’s share as “client IPRS x% · LNV y%” instead of “x% of y%”.',
+  ],
+  '3.0.3': [
+    'LNV vs IPRS: Shares C · A · E get a pencil – each name with its %, kept only at 100%.',
+    'Typed shares show at once in the Composer, Lyricist, Publisher cells and go into the stage 2 LNV.',
+    'LNV vs IPRS: Client status, General status and Purpose of amendment can be typed; Put back.',
+  ],
+  '3.0.2': [
+    'LNV vs IPRS: the ⋯ menu downloads the stage 2 LNV (step 3’s answers in it), not the final LNV.',
+  ],
+  '3.0.1': [
+    'LNV vs IPRS gets Muso vs LNV’s tools: Review songs · Saved to the LNV · Undo · All saved · ⋯.',
+    'The steps sit at the top right: Answer · Confirm the app’s answers · Mark as completed.',
+    'Song list closes by itself or locks open (W), as wide as you drag it; Order, Which songs, Match on.',
+    'Tables: hold the mouse (left or right button) and drag across – or use the scroll bar on top.',
+    'Every value has its pencil – the LNV row’s and the IPRS work’s – with Put back.',
+    'Preview in LNV: the song’s rows in the final LNV, typed over in place, then Save to LNV · completed.',
+  ],
+  '3.0.0': [
+    'LNV vs IPRS is song by song now, like Muso vs LNV: the LNV’s Original, its versions, the IPRS works.',
+    'Each IPRS work: Original, Other version (its row or a new one), New row, Map to a song, Not ours.',
+    'Checks: tunecode on the row, ISRCs, shares 25 · 25 · 50, Client status and General status.',
+    'Asked, never written over: alternate title / album, ISRCs only IPRS has, CAEs (LNV, IPI list).',
+    'Not in the LNV: works the LNV lacks. Only in the LNV: songs to register at IPRS.',
+    'The final LNV follows these answers; “Earlier match & review view” keeps the old screen.',
+  ],
   '2.7.0': [
     'Assign a client: it is prepared right away, so it opens at once for the people assigned to it.',
     'Open a client again: no new calculation as long as nothing in it changed.',

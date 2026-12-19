@@ -37,6 +37,14 @@ def is_admin(user):
     return bool(user and user.is_authenticated and user.is_active and (user.is_staff or is_super_admin(user)))
 
 
+def stage2_open(user):
+    """v3.1.3: Stage 2 (LNV vs IPRS) – every member, or only the admins while MRM_STAGE2_ADMIN_ONLY is on."""
+    return bool(user and user.is_authenticated and (not settings.STAGE2_ADMIN_ONLY or is_admin(user)))
+
+
+STAGE2_CLOSED = "Stage 2 (LNV vs IPRS) is being worked on – it is open to the admins only for now."
+
+
 def role(user):
     return "super_admin" if is_super_admin(user) else "admin" if user.is_staff else "member"
 
@@ -74,7 +82,7 @@ def _body(request):
 
 def _user_json(user):
     return {"id": user.id, "email": user.email, "name": user.first_name, "is_active": user.is_active,
-            "role": role(user), "is_super_admin": is_super_admin(user), "is_admin": is_admin(user),
+            "role": role(user), "is_super_admin": is_super_admin(user), "is_admin": is_admin(user), "stage2": stage2_open(user), "stage2_admins_only": settings.STAGE2_ADMIN_ONLY,
             "last_login": user.last_login.isoformat() if user.last_login else None,
             "date_joined": user.date_joined.isoformat()}
 
