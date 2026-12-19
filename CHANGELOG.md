@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.1.7 – 2026-12-19 (patch)
+- Version set to 3.1.7 (same features as 3.1.6: Keep both rows + pencil on LNV values in LNV duplicates)
+
 ## 3.1.6 – 2026-12-19 (patch)
 - LNV duplicates questions: Keep both rows, and a pencil on every LNV value to correct it right there
 
