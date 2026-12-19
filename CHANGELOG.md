@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.1.4 – 2026-12-19 (patch)
+- Users moved from the profile menu to the sidebar (admins); swatantra.goongoonalo@gmail.com is the super admin, the former super admin is now an admin
+
 ## 3.1.3 – 2026-12-19 (patch)
 - Section explanations behind the i next to each heading (both stages); Stage 2 (LNV vs IPRS) open to admins only while it is built (MRM_STAGE2_ADMIN_ONLY)
 

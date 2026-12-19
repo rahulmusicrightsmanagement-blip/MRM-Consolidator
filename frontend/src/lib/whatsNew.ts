@@ -2,6 +2,10 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.1.4': [
+    'Users is now in the sidebar for the admins (it was in the profile menu).',
+    'swatantra.goongoonalo@gmail.com is the super admin; the former super admin is now an admin.',
+  ],
   '3.1.3': [
     'Each section’s explanation (To check, Original …) is behind the “i” next to its name now.',
     'Stage 2 · LNV vs IPRS is being built: open to the admins only for now, marked “Admins”.',

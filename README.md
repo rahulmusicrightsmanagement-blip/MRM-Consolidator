@@ -49,7 +49,7 @@ One-time setup (on your own computer, it opens a browser):
 
 ## Sign-in and users
 
-Everyone must sign in. The super admin (`rahuljadhav0417@gmail.com`, change with `MRM_SUPER_ADMIN_EMAIL`)
+Everyone must sign in. The super admin (`swatantra.goongoonalo@gmail.com`, change with `MRM_SUPER_ADMIN_EMAIL`)
 manages everyone and decides who is an **Admin** (avatar menu → **Users**). Admins can add, disable, reset
 or remove members, but not other admins. Everyone can change their own password from the same menu.
 
