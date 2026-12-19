@@ -75,7 +75,7 @@ class AssignTests(TestCase):
                 self.assertEqual(res.status_code, 404, (method, route))
                 self.assertIn("not assigned to you", res.json()["error"])
             checked += 1
-        self.assertEqual(checked, 33)   # a new one is checked by itself: count it here
+        self.assertEqual(checked, 35)   # a new one is checked by itself: count it here (v3.0.0: iprs-review, v3.1.0: people)
         self.assertEqual(self.people[0][1].get(f"/api/runs/{run.id}/").status_code, 200)
         self.assertEqual(self.people[0][1].get(f"/api/works/{work.id}/").status_code, 200)
         # nor by the list of reports, or a report started for it

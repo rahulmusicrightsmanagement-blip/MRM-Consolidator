@@ -5,7 +5,7 @@ import { ChevronsUpDown, DatabaseZap, GitCompareArrows, IdCard, KeyRound, Layout
 import { CommandPalette } from './CommandPalette'
 import { Kbd, LockToggle, ResizeHandle } from './ui'
 import { WhatsNew } from './WhatsNew'
-import { useAuth } from '../lib/auth'
+import { useAuth, useStage2 } from '../lib/auth'
 import { SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../lib/peek'
 import { reloadFor, SERVER_VERSION_EVENT, serverVersion } from '../lib/release'
 import { SERVER_STATE_EVENT, serverTrouble } from '../lib/server'
@@ -50,6 +50,8 @@ export function LogoMark({ size = 28 }: { size?: number }) {
 /** Sidebar (app navigation, plus the open client's steps in `side`) and a slim top bar with the trail. The sidebar
  *  closes by itself to a slim strip of icons and opens while the pointer is on it – or is locked open. */
 export function AppShell({ children, trail, side }: { children: ReactNode; trail?: ReactNode; side?: ReactNode }) {
+  // v3.1.3: Stage 2 (LNV vs IPRS) – the admins only while it is being built; marked so they know the members do not see it
+  const stage2 = useStage2(), { user: me } = useAuth(), admin2 = stage2 && !!me?.stage2_admins_only
   const [theme, setTheme] = useState<Theme>(readTheme)
   const [palette, setPalette] = useState(false)
   const [news, setNews] = useState(false)   // the version was clicked: what changed
@@ -105,7 +107,7 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
           <NavLink to="/" end title="Clients"><LayoutGrid size={16} /><span className="lbl">Clients</span></NavLink>
           <NavLink to="/clients/new" title="Add client"><Plus size={16} /><span className="lbl">Add client</span></NavLink>
           {/* stage 2: the clients whose Muso vs LNV is completed, their stage 2 LNV against the IPRS report */}
-          <NavLink to="/iprs" title="LNV vs IPRS"><GitCompareArrows size={16} /><span className="lbl">LNV vs IPRS</span></NavLink>
+          {stage2 && <NavLink to="/iprs" title={admin2 ? 'LNV vs IPRS – open to the admins only while it is being built' : 'LNV vs IPRS'}><GitCompareArrows size={16} /><span className="lbl">LNV vs IPRS</span>{admin2 && <span className="side-admin lbl">Admins</span>}</NavLink>}
           {/* the society's member list: every name of every client looked up in it */}
           <NavLink to="/ipi" title="IPI / CAE list"><IdCard size={16} /><span className="lbl">IPI / CAE list</span></NavLink>
           <NavLink to="/settings" title="Settings"><Settings size={16} /><span className="lbl">Settings</span></NavLink>

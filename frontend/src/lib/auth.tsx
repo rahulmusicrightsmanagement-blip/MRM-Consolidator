@@ -76,6 +76,18 @@ export function RequireAuth() {
   return <Outlet />
 }
 
+/** v3.1.3: Stage 2 (LNV vs IPRS) open to this user – the admins only while it is being built (a server from before
+ *  says nothing: open). */
+export const useStage2 = () => useAuth().user?.stage2 !== false
+/** v3.1.3: Stage 2 shown to this admin while the members do not see it – marked "Admins" where it opens. */
+export const useStage2AdminsOnly = () => { const u = useAuth().user; return u?.stage2 !== false && !!u?.stage2_admins_only }
+
+/** v3.1.3: route wrapper for the Stage 2 pages. */
+export function RequireStage2() {
+  if (!useStage2()) return <Navigate to="/" replace />
+  return <Outlet />
+}
+
 /** Route wrapper for pages only admins (and the super admin) may open. */
 export function RequireAdmin() {
   const { user } = useAuth()

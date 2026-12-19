@@ -1,5 +1,32 @@
 # MRM changelog
 
+## 3.1.3 – 2026-12-19 (patch)
+- Section explanations behind the i next to each heading (both stages); Stage 2 (LNV vs IPRS) open to admins only while it is built (MRM_STAGE2_ADMIN_ONLY)
+
+## 3.1.2 – 2026-12-19 (patch)
+- Copy details: untick a cell to keep that version's value (per field, per version); the i button explains every step with an example; both stages
+
+## 3.1.1 – 2026-12-19 (patch)
+- Copy details works while matches are still in To check – they can be pasted into too; button moved to the To check (and Other version) heading, opens with the Original picked and the matches ticked; both stages
+
+## 3.1.0 – 2026-12-19 (minor)
+- Type all details: Language / Type of Work / Work type dropdowns, Credits with roles (IPI / CAE suggest, Joshua ID, shares 25-25-50, mechanical = performance); Copy details between versions of a song; songs added today; both Muso vs LNV and LNV vs IPRS; clients list text wraps
+
+## 3.0.4 – 2026-12-18 (patch)
+- LNV vs IPRS: ISRC check row removed, its notes shown in the ISRC row only when different; client share hint reads client IPRS x% · LNV y%
+
+## 3.0.3 – 2026-12-18 (patch)
+- LNV vs IPRS: shares, client status, general status and purpose editable; shares must total 100% and sync to the names
+
+## 3.0.2 – 2026-12-18 (patch)
+- LNV vs IPRS: the ⋯ menu downloads the stage 2 LNV instead of the final LNV
+
+## 3.0.1 – 2026-12-18 (patch)
+- LNV vs IPRS (step 3) gets Muso vs LNV's tools: song list lock/resize, sorting and filters, Saved to the LNV, Undo, drag + top scroll bar, a pencil on every cell, Preview in LNV
+
+## 3.0.0 – 2026-12-18 (major)
+- LNV vs IPRS (stage 2) song by song like Muso vs LNV: the stage 1 LNV's Original and versions with the IPRS works beside them (Original, Other version, New row, Map, Not the client's); tunecode / ISRC checks, shares 25-25-50, Client and General status; asks for alternate title / album, new ISRCs, CAEs (LNV and IPI list) and works the LNV lacks; final LNV from these answers
+
 ## 2.7.0 – 2026-12-17 (minor)
 - Faster: a client is prepared as soon as it is assigned, so it opens at once; saving and waiting for others ask the server much less; when the database server does not answer the app says so, keeps trying and opens by itself
 

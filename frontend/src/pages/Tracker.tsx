@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, Clock, RefreshCw, Trash2, UserPlus, Users } from 'lucide-react'
+import { AlertTriangle, CalendarCheck, CalendarDays, CheckCircle2, ChevronRight, Clock, RefreshCw, Trash2, UserPlus, Users } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { AppShell } from '../components/AppShell'
 import { Button, ConfirmDialog, DataTable, Empty, Guide } from '../components/ui'
@@ -9,6 +9,7 @@ import { AssignDialog, AssignedTo } from '../components/Assign'
 import { api } from '../lib/api'
 import { onSignOut, useAuth } from '../lib/auth'
 import { fmtDate, pct, today } from '../lib/client'
+import { dayText, localDay } from '../lib/today'
 import { hue, initials } from '../lib/people'
 import { useToast } from '../lib/toast'
 import type { ClientMetrics, ClientRow, SocietySummary } from '../types'
@@ -201,6 +202,15 @@ export default function Tracker() {
                     {/* v2.5.11: the songs completed in Muso vs LNV and the versions checked in them */}
                     {c.journey.completed && <span className="journey-done" title={`Muso vs LNV: ${c.journey.completed.songs.toLocaleString('en-IN')} song${c.journey.completed.songs === 1 ? '' : 's'} completed – ${c.journey.completed.versions.toLocaleString('en-IN')} version${c.journey.completed.versions === 1 ? '' : 's'} checked in them`}>
                       <CheckCircle2 size={12} />Completed: <b>{c.journey.completed.songs.toLocaleString('en-IN')} song{c.journey.completed.songs === 1 ? '' : 's'}</b> · <b>{c.journey.completed.versions.toLocaleString('en-IN')} version{c.journey.completed.versions === 1 ? '' : 's'}</b></span>}
+                    {/* v3.1.0: what was done today – songs completed, their versions, songs added (the stage the client is at) */}
+                    {(() => {
+                      const days = c.journey.today ?? {}, own = days[c.journey.step >= 3 ? '2' : '1']
+                      const day = own?.date === localDay() ? own : Object.values(days).find((x) => x?.date === localDay())
+                      if (!day) return null
+                      const stage = day === days['2'] ? 'LNV vs IPRS' : 'Muso vs LNV'
+                      return <span className="journey-today" title={`${stage} today: ${dayText(day, day === days['2'] ? 'work' : 'version')}`}>
+                        <CalendarCheck size={12} />Today: <b>{day.songs.toLocaleString('en-IN')} song{day.songs === 1 ? '' : 's'}</b> · <b>{day.versions.toLocaleString('en-IN')} {day === days['2'] ? 'work' : 'version'}{day.versions === 1 ? '' : 's'}</b> · <b>{day.added.toLocaleString('en-IN')} added</b></span>
+                    })()}
                     {c.last_song && <span className="journey-last" title={`Last updated song: ${c.last_song.title} – ${whenText(c.last_song.at, true)}${c.last_song.by ? ` by ${c.last_song.by}` : ''}`}><Clock size={12} />Last: <b>{c.last_song.title || 'a song'}</b> · {whenText(c.last_song.at)}</span>}</div>
                 </div>
               ) },

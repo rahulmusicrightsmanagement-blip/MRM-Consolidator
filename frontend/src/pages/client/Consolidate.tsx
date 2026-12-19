@@ -4,9 +4,10 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, ListChecks, UploadCloud } from 'lucide-react'
 import { Button, FileButton, Guide } from '../../components/ui'
 import { api } from '../../lib/api'
-import type { CleanDecisionIn, Stamp } from '../../lib/api'
+import type { CleanDecisionIn, IprsCounts, Stamp } from '../../lib/api'
 import { fmtDate, useClient } from '../../lib/client'
 import { RunProvider, useRun } from '../../lib/run'
+import { useStage2 } from '../../lib/auth'
 import { useToast } from '../../lib/toast'
 import { blockedText } from '../../lib/workingModel'
 import type { Step1, StepsPayload } from '../../types'
@@ -14,6 +15,7 @@ import { IprsMatchStep } from '../run/MatchStep'
 import SongReview, { useStored } from './SongReview'
 import { n } from './Block'
 import { Stage1Download } from './LnvStages'
+import IprsReview from './IprsReview'
 
 /** The consolidate flow, one step after the other (the MRM flowchart):
  *    1 Files        – the LNV and the Muso export (the IPRS report comes in step 3)
@@ -38,7 +40,10 @@ export default function Consolidate() {
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   // a client opens at the step it is at
-  const step = Math.min(4, Math.max(1, Number(params.get('step')) || detail?.journey.step || 1))
+  // v3.1.3: Stage 2 (steps 3 and 4) – the admins only while it is being built: a member stays in stage 1
+  const stage2 = useStage2()
+  const asked = Number(params.get('step')) || detail?.journey.step || 1
+  const step = Math.min(stage2 ? 4 : 2, Math.max(1, asked))
   const [data, setData] = useState<StepsPayload | null>(null)
   const [loaded, setLoaded] = useState(0)   // the step data.step belongs to
   const [error, setError] = useState<string | null>(null)
@@ -121,12 +126,15 @@ export default function Consolidate() {
   const lnv3 = !!(f.lnv2 || data.stage1)
   // both of stage 2's files in: straight to the comparison, the files one line above it (?files=1 opens them)
   const compact = lnv3 && !!f.iprs && params.get('files') !== '1'
+  // v3.0.0: step 3 is song by song (IprsReview); ?view=classic opens the earlier match & review
+  const classic = params.get('view') === 'classic'
 
   return (
     <div className="cs">
       {/* the steps are in the sidebar; only "Saving…" floats here while answers are sent */}
       <span className={`cs-saving-float ${saving ? 'on' : ''}`} role="status">{saving ? <><span className="spinner small-dark" />Saving…</> : null}</span>
 
+      {!stage2 && asked >= 3 && <div className="alert info s2-closed" role="note"><b>Stage 2 · LNV vs IPRS is being worked on</b> – it is open to the admins only for now. Stage 1 is shown instead.</div>}
       {step === 1 && (
         <>
           <StepHead n={1} title="The client's two files"
@@ -160,12 +168,20 @@ export default function Consolidate() {
             : !lnv3 ? <Empty>Complete step 2 first – <button type="button" className="rv-link-btn" onClick={() => go(2)}>Muso vs LNV</button>: its LNV is the one IPRS is checked against. Or upload a stage 2 LNV above.</Empty>
             : !f.iprs ? <Empty>Drop the client's IPRS report on its box above: the stage 2 LNV is checked against it.</Empty>
             : <>
-              <Guide id="step3" title="Check the LNV against IPRS" steps={[
-                <>Every LNV song is looked up in the IPRS report. <b>To decide</b>: pick the IPRS work that is the song, or say none is.</>,
-                <><b>Amend</b>: IPRS has the song with other details – it goes on the amendment list.</>,
-                <><b>Register</b>: IPRS does not have the song yet – it goes on the registration list.</>,
+              <Guide id="step3-v3" title="Check the LNV against IPRS – song by song" steps={[
+                <>Each song of the stage 2 LNV – its <b>Original</b> row and its other versions – with the <b>IPRS works</b> beside it, as in Muso vs LNV. The app’s answer is outlined: take it, or put the work in <b>Original</b>, <b>Other version</b>, a <b>New row</b>, <b>Map</b> it to another song, or <b>Not the client’s</b>.</>,
+                <>Each work shows the checks: tunecode on the LNV row, ISRCs, shares 25 · 25 · 50, the client’s CAE and share (<b>Client status</b>), the others (<b>General status</b>: Recredited with Less Share, Non-Member, Updated).</>,
+                <>Answer what only you can say: an IPRS title or album as an alternate one, an ISRC only IPRS has, a CAE the LNV lacks (also into the IPI / CAE list). The LNV’s own values are never written over. <b>Not in the LNV</b> lists the works the LNV lacks.</>,
               ]} />
-              <RunProvider key={data.run} runId={data.run!} onChange={reportChanged}><IprsStep /></RunProvider>
+              {classic ? <>
+                <div className="ir-view">
+                  <span className="muted small">The earlier match &amp; review (amendment / registration lists)</span>
+                  <button type="button" className="rv-link-btn" onClick={() => setParams({ step: '3' })}>Back to song by song</button>
+                </div>
+                <RunProvider key={data.run} runId={data.run!} onChange={reportChanged}><IprsStep /></RunProvider></>
+                : <IprsReview clientId={clientId} onChange={refreshSoon} onNeeds={(x) => noteNeeds('3', x)}
+                  extra={<div className="ir-view in-pop"><span className="muted small">The earlier match &amp; review (amendment / registration lists)</span>
+                    <button type="button" className="rv-link-btn" onClick={() => setParams({ step: '3', view: 'classic' })}>Earlier match &amp; review view</button></div>} />}
             </>}
         </>
       )}
@@ -238,8 +254,12 @@ function IprsStep() {
 function Final({ data, clientId, go }: { data: StepsPayload; clientId: number; go: (s: number) => void }) {
   const c1 = data.counts['1'], c3 = data.counts['3']
   const src = data.source
+  // v3.0.0: step 3 song by song – its numbers
+  const [ir, setIr] = useState<IprsCounts | null>(null)
+  useEffect(() => { if (data.files.iprs) api.iprsCounts(clientId).then((x) => setIr(x.counts ?? null)).catch(() => setIr(null)) }, [clientId, data.files.iprs])
   if (!data.files.lnv) return <Empty>The final LNV needs the client's LNV – <button type="button" className="rv-link-btn" onClick={() => go(1)}>add it in step 1</button>.</Empty>
-  const open = (c1?.needs ?? 0) + (c3?.review_open ?? 0)
+  const step3Open = ir ? ir.open : (c3?.review_open ?? 0)
+  const open = (c1?.needs ?? 0) + step3Open
   return (
     <>
       <StepHead n={4} title="The final LNV"
@@ -251,13 +271,13 @@ function Final({ data, clientId, go }: { data: StepsPayload; clientId: number; g
       ]} />
       {open > 0 && (
         <div className="alert warn cs-pending">
-          <span className="grow"><b>{n(open)}</b> songs still need you{c1?.needs ? <> – {n(c1.needs)} in step 2</> : null}{c3?.review_open ? <> – {n(c3.review_open)} in step 3</> : null}.
+          <span className="grow"><b>{n(open)}</b> songs still need you{c1?.needs ? <> – {n(c1.needs)} in step 2</> : null}{step3Open ? <> – {n(step3Open)} in step 3</> : null}.
             You can download now: where the app has an answer it is used; a song with no answer yet stays out of the final LNV.</span>
           {!!c1?.needs && <Button variant="ghost" onClick={() => go(2)}>Go to step 2</Button>}
-          {!!c3?.review_open && <Button variant="ghost" onClick={() => go(3)}>Go to step 3</Button>}
+          {!!step3Open && <Button variant="ghost" onClick={() => go(3)}>Go to step 3</Button>}
         </div>
       )}
-      {!!c3?.waiting && (
+      {!ir && !!c3?.waiting && (
         <div className="alert warn cs-pending"><span className="grow">Finish step 3 before sending the lists to IPRS: <b>{n(c3.waiting)}</b> LNV songs are still waiting for your decision there, and until then they can show up on the Registration list even if IPRS already has them.</span></div>
       )}
       <div className="fin-grid">
@@ -275,7 +295,12 @@ function Final({ data, clientId, go }: { data: StepsPayload; clientId: number; g
         </section>
         <section className="fin-card">
           <h3><span className="rv-badge iprs">IPRS</span> From step 3</h3>
-          {c3 ? <ul>
+          {ir ? <ul>
+            <li><b>{n(ir.on_rows)}</b> IPRS works linked to their LNV rows (tunecode, ISRC, Client and General status)</li>
+            <li><b>{n(ir.new_rows)}</b> new rows from IPRS (versions under their song, works the LNV lacked)</li>
+            <li><b>{n(ir.need_reg)}</b> LNV rows to register at IPRS · <b>{n(ir.client_less)}</b> with the client’s share less</li>
+            <li><b>{n(ir.open)}</b> of {n(ir.works)} IPRS works not answered yet{ir.open ? ' – the app’s sure answers are used' : ''}</li>
+          </ul> : c3 ? <ul>
             <li><b>{n(c3.matched)}</b> LNV songs are registered at IPRS as in the LNV</li>
             <li><b>{n(c3.on_screen_amend)}</b> to amend at IPRS</li>
             <li><b>{n(c3.on_screen_register)}</b> to register at IPRS</li>

@@ -82,7 +82,7 @@ export function lastName(text: string): { before: string; name: string } {
 type Hits = { exact: IpiHit[]; similar: IpiHit[] }
 const asked = new Map<string, Hits>()   // what the list said for each name, while the page is open
 /** The members the list suggests for a name: asked a moment after typing stops (null: nothing to show yet). */
-function useIpiSuggest(q: string): Hits | null {
+export function useIpiSuggest(q: string): Hits | null {
   const key = q.trim().toLowerCase()
   const [got, setGot] = useState<{ key: string; hits: Hits } | null>(null)
   useEffect(() => {
@@ -103,7 +103,7 @@ function useIpiSuggest(q: string): Hits | null {
 
 /** The suggestions under the box: "Did you mean" – members with this very name, their real name (PA) first and every
  *  other name of theirs – then names like it. A click (or ↑ ↓ and Enter) puts the member's PA name in. */
-function NameHits({ anchor, typed, exact, similar, at, take }: {
+export function NameHits({ anchor, typed, exact, similar, at, take }: {
   anchor: React.RefObject<HTMLInputElement | null>; typed: string; exact: IpiHit[]; similar: IpiHit[]; at: number; take: (h: IpiHit) => void
 }) {
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null)

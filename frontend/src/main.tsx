@@ -4,7 +4,7 @@ import { createBrowserRouter, Navigate, Outlet, RouterProvider, useNavigate, use
 import './index.css'
 import { api } from './lib/api'
 import { ToastProvider } from './lib/toast'
-import { AuthProvider, RequireAuth, RequireAdmin } from './lib/auth'
+import { AuthProvider, RequireAuth, RequireAdmin, RequireStage2 } from './lib/auth'
 import Login from './pages/Login'
 import Users from './pages/Users'
 import Account from './pages/Account'
@@ -48,7 +48,7 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <ErrorPag
   { element: <RequireAuth />, children: [
     { path: '/', element: <Tracker /> },
     { path: '/clients/new', element: <NewClient /> },
-    { path: '/iprs', element: <IprsBoard /> },
+    { element: <RequireStage2 />, children: [{ path: '/iprs', element: <IprsBoard /> }] },   // v3.1.3: the admins only, for now
     { path: '/ipi', element: <IpiList /> },
     { path: '/settings', element: <Settings /> },
     {
