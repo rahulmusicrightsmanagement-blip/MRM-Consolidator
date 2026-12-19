@@ -110,6 +110,8 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
           {stage2 && <NavLink to="/iprs" title={admin2 ? 'LNV vs IPRS – open to the admins only while it is being built' : 'LNV vs IPRS'}><GitCompareArrows size={16} /><span className="lbl">LNV vs IPRS</span>{admin2 && <span className="side-admin lbl">Admins</span>}</NavLink>}
           {/* the society's member list: every name of every client looked up in it */}
           <NavLink to="/ipi" title="IPI / CAE list"><IdCard size={16} /><span className="lbl">IPI / CAE list</span></NavLink>
+          {/* v3.2.0: the team (add, disable, reset, remove people) – in the sidebar for the admins */}
+          {me?.is_admin && <NavLink to="/users" title="Users – the team"><Users size={16} /><span className="lbl">Users</span></NavLink>}
           <NavLink to="/settings" title="Settings"><Settings size={16} /><span className="lbl">Settings</span></NavLink>
         </nav>
         {side}
@@ -149,7 +151,7 @@ export function AppShell({ children, trail, side }: { children: ReactNode; trail
   )
 }
 
-/** The signed-in user at the foot of the sidebar: account, Users (admins), theme and Sign out. */
+/** The signed-in user at the foot of the sidebar: account, theme and Sign out (Users is in the sidebar since v3.2.0). */
 function UserMenu({ theme, onTheme }: { theme: Theme; onTheme: () => void }) {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
@@ -178,7 +180,6 @@ function UserMenu({ theme, onTheme }: { theme: Theme; onTheme: () => void }) {
       {open && (
         <div className="user-pop" role="menu">
           <div className="user-pop-head"><b>{label}</b>{user.name && <span className="muted small">{user.email}</span>}</div>
-          {user.is_admin && <button type="button" role="menuitem" onClick={() => go('/users')}><Users size={15} />Users</button>}
           <button type="button" role="menuitem" onClick={() => go('/settings')}><Settings size={15} />Settings</button>
           <button type="button" role="menuitem" onClick={() => go('/account')}><KeyRound size={15} />Change password</button>
           <button type="button" role="menuitem" onClick={onTheme}>

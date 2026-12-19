@@ -62,7 +62,7 @@ if DEBUG:
     CSRF_TRUSTED_ORIGINS += ['http://localhost:5173', 'http://127.0.0.1:5173']
 
 # The only account that can add, disable or remove users.
-SUPER_ADMIN_EMAIL = os.environ.get('MRM_SUPER_ADMIN_EMAIL', 'rahuljadhav0417@gmail.com').strip().lower()
+SUPER_ADMIN_EMAIL = os.environ.get('MRM_SUPER_ADMIN_EMAIL', 'swatantra.goongoonalo@gmail.com').strip().lower()
 
 # v3.1.3: Stage 2 (LNV vs IPRS, the stage 2 and final LNV) is being built – open to the admins only, to test it, until
 # MRM_STAGE2_ADMIN_ONLY=0 opens it to every member. (The test suite runs with it open unless a test closes it.)
