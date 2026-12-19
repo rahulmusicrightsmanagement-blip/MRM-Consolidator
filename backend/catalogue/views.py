@@ -863,7 +863,9 @@ GLOBAL_DECISIONS = ("name:", "writer:", "pub:")
 
 # what a decision's data can hold; anything else sent with it is left out
 DECISION_DATA = {"keep", "row", "rows", "also", "was", "excluded", "type", "cover", "a", "b", "songs", "name", "value", "ipis", "to", "title",
-                 "from", "family", "then", "level", "remark", "at"}
+                 "from", "family", "then", "level", "remark", "at",
+                 # v3.1.6: an LNV-twice answer "different" with both: one song, both rows kept
+                 "both"}
 
 
 class BadDecision(ValueError):
@@ -930,6 +932,9 @@ def _checked(key, choice, data):
             data.pop("type")
         elif not kinds.known(data["type"]):   # the app's own, or one a reviewer added (Settings / the kind's popup)
             raise BadDecision(f"Unknown kind of version {data['type'][:40]!r}")
+    if "both" in data:   # yes or nothing: only on an LNV-twice "different"
+        if data.pop("both") is True and kind == "dup" and choice == "different":
+            data["both"] = True
     if data.get("remark") is not None and (not isinstance(data["remark"], int) or isinstance(data["remark"], bool)):
         raise BadDecision("remark must be a number")
     if "at" in data and (not isinstance(data["at"], int) or isinstance(data["at"], bool) or not 0 <= data["at"] < 1 << 53):

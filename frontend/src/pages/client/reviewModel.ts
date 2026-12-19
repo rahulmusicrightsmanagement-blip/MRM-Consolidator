@@ -9,7 +9,9 @@ export type Choice = 'same' | 'add' | 'not_ours' | 'deleted' | 'different' | nul
 /** picks: "pick:<row>:<field>" -> the Muso value chosen over the LNV's, where the two differ */
 export type Draft = { in: number[]; rows: number[]; choice: Choice; reject: string[]; picks: Record<string, string | string[]>
   /** the song's other LNV rows on screen, not answered yet: linking one leaves them to check */
-  also?: number[] }
+  also?: number[]
+  /** v3.1.6, LNV-twice: the same song, both rows kept */
+  both?: boolean }
 
 /** Fields where the reviewer may take Muso's value over the LNV's, or type one of their own. A publisher picked or
  *  typed replaces the LNV's publisher names (a slot keeps its IPI only while it holds the same company). */
@@ -53,7 +55,7 @@ export function draftOf(c: ReviewCase, saved: Record<string, string | string[]> 
   if (c.kind === 'names') return { in: [], rows: [], choice: (a.choice as Choice) ?? null, reject, picks }
   if (c.kind === 'twice') {   // only an answer the app is sure of (or the reviewer's) is chosen
     if (!a.choice) return { in: [], rows: [], choice: null, reject, picks }
-    return a.choice === 'different' || a.choice === 'neither' ? { in: [], rows: [], choice: 'different', reject, picks }
+    return a.choice === 'different' || a.choice === 'neither' ? { in: [], rows: [], choice: 'different', reject, picks, ...(a.both ? { both: true } : {}) }
       : { in: [], rows: a.keep ? [a.keep] : [], choice: 'same', reject, picks }
   }
   return { in: c.muso.filter((r) => r.in).map((r) => r.id!), rows: a.choice === 'same' ? a.rows ?? [] : [], choice: (a.choice as Choice) ?? null, reject, picks,
@@ -65,7 +67,7 @@ export function itemsOf(c: ReviewCase, d: Draft | null): CleanDecisionIn[] {
   if (c.kind === 'names') return [d ? { key: c.answer.key!, choice: d.choice as 'same' | 'different', data: { ...c.names! } } : { key: c.answer.key!, choice: null }]
   if (c.kind === 'twice') {
     if (!d) return [{ key: c.answer.key!, choice: null }]
-    if (d.choice === 'different') return [{ key: c.answer.key!, choice: c.isrc ? 'neither' : 'different' }]
+    if (d.choice === 'different') return [{ key: c.answer.key!, choice: c.isrc ? 'neither' : 'different', ...(d.both ? { data: { both: true } } : {}) }]
     return [{ key: c.answer.key!, choice: c.isrc ? 'owner' : 'duplicate', data: c.isrc ? { row: d.rows[0] } : { keep: d.rows[0] } }]
   }
   const out: CleanDecisionIn[] = []

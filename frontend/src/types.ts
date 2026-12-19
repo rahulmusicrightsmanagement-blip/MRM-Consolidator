@@ -570,6 +570,8 @@ export interface CaseAnswer {
   /** LNV-twice cases: the decision key; choice duplicate/owner (keep) · different/neither */
   key?: string
   choice: string | null; rows?: number[]; keep?: number | null; by: 'app' | 'you' | null; why?: string
+  /** v3.1.6, LNV-twice: one song, but both rows stay (nothing marked a repeat) */
+  both?: boolean
   /** the other LNV rows that were on screen when it was linked: still shown, still to check */
   also?: number[]
   /** saved earlier as a new song, but an LNV row now passes the same-song rule: asked again so it is not added twice */

@@ -4428,3 +4428,9 @@ small.ir-chk { display: flex; margin-top: 4px; font-size: 0.8125rem; }   /* v3.0
 .side-nav a .side-admin { margin-left: auto; }
 .side-stage-locked { cursor: not-allowed; opacity: 0.75; }
 .s2-closed { display: block; margin-bottom: 12px; overflow-wrap: anywhere; }
+
+/* v3.1.6: the LNV rows of an "entered twice" question – a pencil on every cell */
+.rvc td .fe-btn.pen { width: 24px; height: 24px; opacity: .45; }
+.rvc td:hover .fe-btn.pen, .rvc td .fe-btn.pen:focus-visible { opacity: 1; }
+.rvc td.rvc-edited .fe-text { color: var(--violet); font-weight: 650; }
+.rvc td .mf-was { margin-top: 4px; }

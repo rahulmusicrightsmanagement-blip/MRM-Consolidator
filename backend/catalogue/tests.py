@@ -1409,7 +1409,7 @@ class StepsApiTests(TestCase):
         # v1.8.0, the ISRC first: Dil Ki Baat has row 4's ISRC – an exact match the app links, whatever the writer's
         # spelling (no "same person?" question for it); row 5 only shares the ISRC, under another title: shown beside it,
         # never linked by itself. Pyaar Ka Geet's rows have no ISRC: a possible match, for the reviewer to answer
-        self.assertEqual(sorted(got), ["check:Dil Ki Baat", "missing:Brand New Hit", "twice:Dil Ki Baat", "twice:Pyaar Ka Geet", "versions:Pyaar Ka Geet"])
+        self.assertEqual(sorted(got), ["check:Dil Ki Baat", "missing:Brand New Hit", "twice:Pyaar Ka Geet", "versions:Pyaar Ka Geet"])   # v3.1.5: no "same ISRC" question (twice:Dil Ki Baat)
         dil = got["check:Dil Ki Baat"]
         self.assertEqual(([r["row"] for r in dil["lnv"]], [r["check"]["level"] for r in dil["lnv"]], dil["answer"]["choice"]), ([4, 5], ["exact", "exact"], "same"))
         self.assertEqual((dil["answer"]["by"], dil["answer"]["rows"], dil["auto"]), ("app", [4], True))
@@ -1422,7 +1422,7 @@ class StepsApiTests(TestCase):
         # one case per song: the merge items it is made of travel with it, each with its recordings
         self.assertEqual([(m["key"], m["ids"]) for m in v["merge"]["items"]], [("merge:G2", [3, 2])])
         self.assertEqual(got["missing:Brand New Hit"]["answer"]["choice"], "add")
-        self.assertEqual(c["open"], 4)   # Pyaar Ka Geet, Brand New Hit, the two LNV-twice questions (Dil Ki Baat: the app's exact match)
+        self.assertEqual(c["open"], 3)   # Pyaar Ka Geet, Brand New Hit, the LNV-twice question (v3.1.5: no ISRC one) (Dil Ki Baat: the app's exact match)
 
         # Confirm with the lofi unticked and only row 2: the lofi becomes a song of its own.
         lofi = v["muso"][1]["id"]

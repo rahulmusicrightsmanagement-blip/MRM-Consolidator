@@ -30,7 +30,7 @@ import type { MusoEditing } from './EditParts'
 import { editItem, labelOf, rawOf, typedText } from './editModel'
 import { LastUpdated } from './LastUpdated'
 import { whenText } from './when'
-import { PICK_SHOWN, draftOf, isDeleted, isNewRow, itemsOf, keyOf, matchOf, pickKey, ready } from './reviewModel'
+import { PICK_SHOWN, draftOf, isDeleted, isNewRow, itemsOf, keyOf, matchOf, pickItem, pickKey, ready } from './reviewModel'
 import type { Choice, Draft } from './reviewModel'
 import { CompleteBar, Stage1Download, Stage1Preview } from './LnvStages'
 import { EACH, LIST_NAMES, listCount, sheetsOf } from './lists'
@@ -63,7 +63,7 @@ const KIND: Record<CaseKind, { label: string; short: string; tone: string }> = {
 /** What a case does to the LNV, in two words – for the list. */
 function verdict(c: ReviewCase, d: Draft) {
   if (c.kind === 'names') return d.choice === 'same' ? 'Same person' : d.choice === 'different' ? 'Two people' : 'Needs you'
-  if (c.kind === 'twice') return d.choice === 'different' ? 'Different songs' : d.rows.length ? `Keep row ${d.rows[0]}` : 'Needs you'
+  if (c.kind === 'twice') return d.choice === 'different' ? (d.both ? 'Both rows kept' : 'Different songs') : d.rows.length ? `Keep row ${d.rows[0]}` : 'Needs you'
   if (d.choice === 'same') return `Row ${d.rows.join(', ')}`
   return d.choice === 'add' ? 'Add to LNV' : d.choice === 'not_ours' ? 'Skip' : d.choice === 'deleted' ? 'Deleted' : 'Needs you'
 }
@@ -71,7 +71,7 @@ function verdict(c: ReviewCase, d: Draft) {
 /** What a saved answer puts into the LNV sheet, in one line – for the Saved tab. */
 function effect(c: ReviewCase, d: Draft, source: string) {
   if (c.kind === 'names') return d.choice === 'same' ? `“${c.names?.a}” and “${c.names?.b}” are one person – for every client` : 'Two people – nothing changes'
-  if (c.kind === 'twice') return d.choice === 'different' ? 'Two different songs – nothing changes'
+  if (c.kind === 'twice') return d.choice === 'different' ? (d.both ? 'One song – both rows stay in the LNV, nothing changes' : 'Two different songs – nothing changes')
     : c.isrc ? `The ISRC stays on row ${d.rows[0]} only` : `Row ${d.rows[0]} kept; the other row marked as a repeat (never deleted)`
   const placed = (r: CaseRecord) => r.part === 'version' && !r.lnv_row && (!c.merge || d.in.includes(r.id!))
   const rows = c.muso.filter(placed).length
@@ -914,7 +914,9 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
   const skip = () => { if (!names && !twice) act('not_ours') }
   const apart = () => { if (merging) answer({ ...draft, in: [main.id!] }) }
   const isSame = () => { if (names) act('same') }
-  const different = () => { if (names || twice) act('different') }
+  const different = () => { if (names) act('different'); else if (twice) answer({ ...draft, choice: 'different', rows: [], both: false }) }
+  // v3.1.6: the same song entered twice, but both rows stay – none is marked a repeat
+  const keepBoth = () => { if (twice && !c.isrc) answer({ ...draft, choice: 'different', rows: [], both: true }) }
   const mapToSong = () => { if (!names && !twice) setMapSong(true) }
   const [deleting, setDeleting] = useState(false)   // "Delete song" waits for a yes
   const del = () => { if (!names && !twice) setDeleting(true) }
@@ -946,10 +948,23 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
       if (ok) toast(v == null ? `${labelOf(f)}: back to the ${source} file’s value` : `${source} ${labelOf(f).toLowerCase()} corrected`, 'good')
     },
   }
-  useKeys({ enter: confirm, a: confirm, s: names ? isSame : same, n: add, x: skip, m: mapToSong, d: different, r: apart, delete: del,
+  useKeys({ enter: confirm, a: confirm, s: names ? isSame : same, n: add, x: skip, m: mapToSong, d: different, b: keepBoth, r: apart, delete: del,
     u: () => { if (done) answer(null); else undoLast() }, arrowdown: next, j: next, arrowup: prev, k: prev })
 
   const toggleIn = (id: number) => setDraft({ ...draft, in: draft.in.includes(id) ? draft.in.filter((x) => x !== id) : [...draft.in, id] })
+  // v3.1.6: an LNV row's value corrected right here ("pick:<row>:<field>", saved at once), as in To check
+  const [cellBusy, setCellBusy] = useState(false)
+  const cellEdit = (r: CaseRecord): NonNullable<Col['edit']> => ({
+    busy: cellBusy,
+    now: (f) => { const v = picks[pickKey(r.row!, f)]; return v === undefined ? undefined : list(v) },
+    save: async (f, v) => {
+      const key = pickKey(r.row!, f)
+      setCellBusy(true)
+      const ok = await save([v == null ? { key, choice: null } : pickItem(key, v, [], r)])
+      setCellBusy(false)
+      if (ok) toast(v == null ? `LNV row ${r.row} ${labelOf(f).toLowerCase()}: the LNV's own value again` : `LNV row ${r.row} ${labelOf(f).toLowerCase()} saved`, 'good')
+    },
+  })
   const pick = (row: number) => {
     if (twice) { setDraft({ ...draft, rows: [row], choice: 'same' }); return }
     const rows = draft.rows.includes(row) ? draft.rows.filter((x) => x !== row) : [...draft.rows, row]
@@ -970,9 +985,9 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
     ? draft.choice === 'same' ? `From now on “${names.a}” and “${names.b}” are one person – for every client.`
       : draft.choice === 'different' ? 'They stay two people; the app stops asking.' : 'Are these two spellings one person?'
     : twice
-    ? draft.choice === 'different' ? 'Nothing changes – they are two songs.'
+    ? draft.choice === 'different' ? (draft.both ? 'Both LNV rows stay as they are – none is marked a repeat.' : 'Nothing changes – they are two songs.')
       : draft.rows.length ? (c.isrc ? `The ISRC stays on LNV row ${draft.rows[0]} only.` : `LNV row ${draft.rows[0]} is kept; the other row is marked as a repeat, never deleted.`)
-        : c.isrc ? 'Tick the LNV row the ISRC belongs to.' : 'Tick the LNV row to keep, or say they are different songs.'
+        : c.isrc ? 'Tick the LNV row the ISRC belongs to.' : 'Tick the LNV row to keep, keep both rows, or say they are different songs. The pencil corrects any value.'
     : draft.choice === 'same' ? `LNV row ${draft.rows.join(' + ')} ${kept ? `gets ${kept} blank detail${kept > 1 ? 's' : ''} filled from ${source}` : 'stays as it is'}.${versionsLine}`
       : draft.choice === 'add' ? (c.origin ? `A new row is added, naming LNV row ${c.origin.row} “${value(c.origin.fields.Title)}” (${value(c.origin.fields['Film / album'])}) as its original.` : 'A new row is added to the LNV.') + versionsLine
         : draft.choice === 'not_ours' ? "Nothing goes into the LNV – not the client's song."
@@ -986,6 +1001,7 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
     r, badge: `LNV row ${r.row}`, tone: 'lnv', open: () => setOpenedRow(r.row!),
     pick: single ? undefined : { on: draft.rows.includes(r.row!), radio: twice, change: () => pick(r.row!),
       label: twice ? (c.isrc ? 'Has the ISRC' : 'Keep this row') : near ? 'Link anyway' : 'This is the song' },
+    ...(twice ? { edit: cellEdit(r) } : {}),
   }))
   // the Muso side is the recording the LNV row was compared with (its ISRC, album, credits), not every version pooled
   const via = c.lnv.find((r) => draft.rows.includes(r.row!))?.check?.via ?? c.lnv[0]?.check?.via
@@ -1238,7 +1254,8 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
           ) : twice ? (
             <>
               <Act on={onSame} onClick={confirm} disabled={!draft.rows.length}>{draft.rows.length ? (c.isrc ? `ISRC is on row ${draft.rows[0]}` : `Keep row ${draft.rows[0]}`) : 'Tick a row above'}</Act>
-              <Act on={draft.choice === 'different'} k="D" onClick={different}>{c.isrc ? 'Belongs to neither' : 'Different songs'}</Act>
+              {!c.isrc && <Act on={draft.choice === 'different' && !!draft.both} k="B" onClick={keepBoth}>Keep both rows</Act>}
+              <Act on={draft.choice === 'different' && !draft.both} k="D" onClick={different}>{c.isrc ? 'Belongs to neither' : 'Different songs'}</Act>
             </>
           ) : (
             <>
