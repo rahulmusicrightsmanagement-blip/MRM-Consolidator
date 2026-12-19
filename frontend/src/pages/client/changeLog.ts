@@ -154,7 +154,7 @@ export function describe(it: CleanDecisionIn, batch: CleanDecisionIn[], x: LogCo
       const k = x.part.get(it.key)
       const row = it.data?.keep ?? it.data?.row
       return { group: it.key, songs: refs(k?.s ?? OTHER), text: !it.choice ? 'Answer on LNV duplicates taken back' : it.choice === 'duplicate' ? `LNV entered twice: row ${row} kept`
-        : it.choice === 'owner' ? `The ISRC is on LNV row ${row}` : it.choice === 'neither' ? 'The ISRC belongs to neither row' : 'Different songs' }
+        : it.choice === 'owner' ? `The ISRC is on LNV row ${row}` : it.choice === 'neither' ? 'The ISRC belongs to neither row' : it.data?.both ? 'LNV entered twice: both rows kept' : 'Different songs' }
     }
     default: {
       const a = it.data?.a ?? it.data?.name ?? rest

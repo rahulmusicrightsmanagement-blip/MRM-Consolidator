@@ -2,9 +2,18 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.1.6': [
+    'LNV duplicates: “Keep both rows” (key B) – one song, both rows stay, none marked a repeat.',
+    'LNV duplicates: a pencil on every LNV value – correct it there; “Put back” undoes it.',
+  ],
+  '3.1.5': [
+    'Other questions no longer asks “Same ISRC on two LNV rows”.',
+    'The ISRC is settled when the song itself is checked.',
+  ],
   '3.1.4': [
     'Users is now in the sidebar for the admins (it was in the profile menu).',
-    'swatantra.goongoonalo@gmail.com is the super admin; the former super admin is now an admin.',
+    'swatantra.goongoonalo@gmail.com is the super admin.',
+    'The former super admin is now an admin.',
   ],
   '3.1.3': [
     'Each section’s explanation (To check, Original …) is behind the “i” next to its name now.',

@@ -894,6 +894,10 @@ def build(dsp, analysis, decisions, clean, master):
         })
 
     for case in clean["duplicates"]:
+        # v3.1.5: "Same ISRC on two LNV rows" is not asked in Other questions – the reviewer settles the ISRC while
+        # checking the song itself (an answer saved earlier still applies)
+        if case["kind"] == "wrong_isrc":
+            continue
         rws = [r["row"] for r in case["rows"] if r["row"] in songs_by_row]
         if len(rws) < 2:
             continue
@@ -905,7 +909,7 @@ def build(dsp, analysis, decisions, clean, master):
             "why": "; ".join(case["reasons"][:2]) or "The LNV has this song more than once",
             "isrc": case["kind"] == "wrong_isrc", "merge": None, "muso": [], "lnv": [rec(r) for r in rws], "new_row": None, "updates": [],
             "answer": {"key": case["key"], "choice": d.get("choice"), "keep": keep, "by": "you" if user else "app" if d else None,
-                       "why": d.get("why", "")},
+                       "why": d.get("why", ""), **({"both": True} if (d.get("data") or {}).get("both") else {})},
             "done": user,
         })
 

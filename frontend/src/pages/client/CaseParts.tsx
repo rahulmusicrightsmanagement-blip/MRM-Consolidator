@@ -7,8 +7,8 @@ import type { CleanDecisionIn } from '../../lib/api'
 import { useClient } from '../../lib/client'
 import type { CaseRecord, ReviewCase, Step1, TitleMode } from '../../types'
 import { cellOf, inList, list, n, norm } from './Block'
-import { MusoField } from './EditParts'
-import { labelOf } from './editModel'
+import { EditLine, MusoField, TypeIn } from './EditParts'
+import { labelOf, typedText } from './editModel'
 import { mapClassItems } from './matchModel'
 
 /** The parts of one song's screen in step 2, top to bottom: ① the main version (the DSP's original), ② the LNV rows
@@ -517,6 +517,8 @@ export type Col = {
   r: CaseRecord; badge: string; tone: 'muso' | 'lnv' | 'iprs' | 'add'
   pick?: { on: boolean; label: string; radio?: boolean; change: () => void }
   open?: () => void
+  /** v3.1.6: a pencil on each cell – the value the LNV keeps for that row (null: the LNV's own again) */
+  edit?: { now: (f: string) => string[] | undefined; save: (f: string, v: string[] | null) => void; busy?: boolean }
 }
 
 
@@ -552,7 +554,10 @@ function Marks({ r, ref }: { r: CaseRecord; ref?: CaseRecord | null }) {
  *  title is marked against the `base` column; among the writers, only the names the other side does not have are. */
 export function Compare({ cols, fields = SHOW, base = 0 }: { cols: Col[]; fields?: string[]; base?: number | null }) {
   const ref = base == null ? null : cols[base]?.r
-  const rows = fields.filter((f) => DECIDES.has(f) || cols.some((c) => list(c.r.fields[f]).length))
+  const [typing, setTyping] = useState<string | null>(null)   // the cell being typed in: "<column>:<field>"
+  const editable = cols.some((c) => c.edit)
+  // every field when a cell can be typed in: a blank one can be filled too
+  const rows = fields.filter((f) => editable || DECIDES.has(f) || cols.some((c) => list(c.r.fields[f]).length))
   const odd = (f: string, i: number, x: string) => {
     if (base == null || !WRITERS.has(f) || cols.length < 2) return false
     // the backend knows aliases and group members: a column it calls the same writers has no odd names
@@ -581,10 +586,19 @@ export function Compare({ cols, fields = SHOW, base = 0 }: { cols: Col[]; fields
           <tr key={f}>
             <th className="rvc-f">{labelOf(f)}</th>
             {cols.map((c, i) => {
-              const v = list(c.r.fields[f])
+              const own = list(c.r.fields[f]), typed = c.edit?.now(f)
+              const v = typed ?? own
               const cell = ref && i !== base && f === 'Title' ? cellOf(f, list(ref.fields[f]), v) : ''
-              return <td key={i} className={`${cell ? `c-${cell}` : ''} ${f === 'Title' ? 'rvc-title' : ''} ${f === 'ISRC' || f === 'IPRS code' || f === 'ISWC' ? 'mono' : ''}`}>
-                {v.length ? v.map((x, j) => <Fragment key={j}>{j > 0 && ', '}<span className={odd(f, i, x) ? 'rvc-odd' : ''}>{x}</span></Fragment>) : <span className="muted">—</span>}</td>
+              const shown = v.length ? v.map((x, j) => <Fragment key={j}>{j > 0 && ', '}<span className={odd(f, i, x) ? 'rvc-odd' : ''}>{x}</span></Fragment>) : <span className="muted">—</span>
+              const k = `${i}:${f}`
+              return <td key={i} className={`${cell ? `c-${cell}` : ''} ${f === 'Title' ? 'rvc-title' : ''} ${f === 'ISRC' || f === 'IPRS code' || f === 'ISWC' ? 'mono' : ''} ${typed ? 'rvc-edited' : ''}`}>
+                {!c.edit ? shown : typing === k ? (
+                  <TypeIn fl={f} initial={typedText(f, v)} now={v} blank done={(x) => { setTyping(null); if (x) c.edit!.save(f, x) }} />
+                ) : <>
+                  <EditLine label={`${c.badge} ${labelOf(f).toLowerCase()}`} edit={() => setTyping(k)}>{shown}</EditLine>
+                  {typed && <small className="mf-was">Edited – LNV: {own.join(', ') || 'blank'}
+                    <button type="button" className="rv-text-btn" disabled={c.edit.busy} onClick={() => c.edit!.save(f, null)} title="Back to the LNV's own value"><Undo2 size={12} />Put back</button></small>}
+                </>}</td>
             })}
           </tr>
         ))}

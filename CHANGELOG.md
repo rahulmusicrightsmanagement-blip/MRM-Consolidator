@@ -1,5 +1,11 @@
 # MRM changelog
 
+## 3.1.6 – 2026-12-19 (patch)
+- LNV duplicates questions: Keep both rows, and a pencil on every LNV value to correct it right there
+
+## 3.1.5 – 2026-12-19 (patch)
+- Stage 1 Other questions: no more 'Same ISRC on two LNV rows' questions – the ISRC is settled while checking the song
+
 ## 3.1.4 – 2026-12-19 (patch)
 - Users moved from the profile menu to the sidebar (admins); swatantra.goongoonalo@gmail.com is the super admin, the former super admin is now an admin
 
