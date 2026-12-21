@@ -6,7 +6,7 @@ it differs and the reviewer keeps it, joins the row's Alternate Work / Alternate
 lacks gets a new row under its song's last row (green); a work the LNV lacks, put on a new row, goes at the end.
 """
 from .export import ADDED_FILL, FILLED_FILL, NAMES_NOTE, _cae, _column_named, _final_format, _put, _write_iprs_work, case_names
-from .iprs_review import ISRC_REMARK, NEED_REG, PEOPLE, _shares, chosen_alt, edits_of
+from .iprs_review import ISRC_REMARK, NEED_REG, PEOPLE, _shares, chosen_alt, edits_of, same_title
 from . import typed
 from .master import read_layout
 from .normalize import clean_text, isrc_list, norm_title
@@ -151,7 +151,7 @@ def write_final(path, master, iprs, built):
             fields[field] = col
         now = _text(ws, r, col)
         parts = [p.strip() for p in now.replace(";", "|").split("|") if p.strip()]
-        if any(norm_title(p) == norm_title(text) for p in parts):
+        if any(same_title(p, text) for p in parts):
             return False
         _put(ws, r, col, " | ".join(parts + [text]), FILLED_FILL)
         return True

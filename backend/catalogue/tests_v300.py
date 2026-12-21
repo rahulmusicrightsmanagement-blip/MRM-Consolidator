@@ -100,7 +100,7 @@ class EngineTests(Files, SimpleTestCase):
         self.assertEqual(w["checks"]["general_status"], ir.UPDATED)
         self.assertTrue(w["checks"]["standard"])
         self.assertNotIn("title", w["questions"])   # SONG A = Song A
-        self.assertEqual(w["questions"]["album"]["iprs"], "FILM A IPRS")
+        self.assertEqual(w["questions"]["album"]["iprs"], "Film A IPRS")
         self.assertEqual([q["ipi"] for q in w["questions"]["caes"]], ["00111222333"])
 
     def test_version_less_share_non_member_isrc_remark(self):
@@ -143,10 +143,10 @@ class EngineTests(Files, SimpleTestCase):
         col = lambda name, n=0: [i for i, h in enumerate(head) if h and str(h).strip() == name][n] + 1
         titles = [ws.cell(r, col("Work*")).value for r in range(2, 7)]
         # the version IPRS has and the LNV lacks: under the song's last row, before Song B; the LNV's titles kept
-        self.assertEqual(titles, ["Song A", "Song A - Lofi", "Song A - Remix", "TOTALLY NEW SONG", "Song B"])
+        self.assertEqual(titles, ["Song A", "Song A - Lofi", "Song A - Remix", "Totally New Song", "Song B"])
         self.assertEqual(ws.cell(5, col("Track version")).value, "Remix")
         self.assertEqual(ws.cell(5, col("Orginal Title")).value, "Song A")
-        self.assertEqual(ws.cell(2, col("Alternate Movie Name")).value, "FILM A IPRS")
+        self.assertEqual(ws.cell(2, col("Alternate Movie Name")).value, "Film A IPRS")
         self.assertEqual(str(ws.cell(2, col("Author Name 1") + 1).value), "111222333")   # the CAE after the name
         self.assertEqual(ws.cell(3, col("IPRS TUNECODE 1")).value, "1002")
         self.assertEqual(ws.cell(3, col("Client status")).value, ir.LESS)

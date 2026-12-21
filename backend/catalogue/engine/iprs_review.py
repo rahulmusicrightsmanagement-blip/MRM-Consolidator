@@ -37,7 +37,7 @@ Answers (catalogue.IprsAnswer, key -> data):
 import re
 from collections import defaultdict
 
-from . import review
+from . import dataclean, review
 from .iprs import AUTHOR_ROLES, COMPOSER_ROLES, PUBLISHER_ROLES, split_roles
 from .mapping import map_to_master, master_people
 from .master import codes_for
@@ -511,20 +511,34 @@ def _work_json(w):
                               "per": c["per_own"], "mec": c["mec_own"], "set": c["set_no"]} for c in w["contributors"]]}
 
 
+def _spell_key(title):
+    """v3.1.8: a title's words with spelling aside – case, punctuation, doubled letters, h's and each word's last vowel
+    ('BOLO HAR HAR HAR' / 'Bola Har Har Har', 'Pyaar' / 'Pyar')."""
+    return tuple(re.sub(r"(?<=..)[aeiou]+$", "", dataclean.phonetic(w)) for w in re.findall(r"[a-z0-9]+", clean_text(title).lower()))
+
+
+def same_title(a, b):
+    """The same title, spelt another way: an alternate the LNV already has is never added again."""
+    if norm_title(a) == norm_title(b):
+        return True
+    ka = _spell_key(a)
+    return bool(ka) and ka == _spell_key(b)
+
+
 def _title_question(work, place, row_song, answers):
     """Criterion 5: the IPRS title / album against the LNV row it goes into – asked when they differ."""
     out = {}
     if not row_song or not place or place["to"] not in ("original", "version"):
         return out
     a = answers.get(f"t:{work['internal_no']}") or {}
-    alts_t = [norm_title(x) for x in re.split(r"[;|]", row_song.get("alt_title") or "") if x.strip()]
-    if work["title"] and norm_title(work["title"]) != norm_title(row_song["title"]):
+    alts_t = _split(row_song.get("alt_title"))
+    if work["title"] and not same_title(work["title"], row_song["title"]):
         out["title"] = {"iprs": work["title"], "lnv": row_song["title"], "choice": a.get("title") or "iprs", "text": a.get("title_text") or "",
-                        "already": norm_title(work["title"]) in alts_t, "asked": "title" in a}
-    alts_m = [norm_title(x) for x in re.split(r"[;|]", row_song.get("alt_movie") or "") if x.strip()]
-    if work["production"] and norm_title(work["production"]) != norm_title(row_song.get("movie") or ""):
+                        "already": any(same_title(work["title"], x) for x in alts_t), "asked": "title" in a}
+    alts_m = _split(row_song.get("alt_movie"))
+    if work["production"] and not same_title(work["production"], row_song.get("movie") or ""):
         out["album"] = {"iprs": work["production"], "lnv": row_song.get("movie") or "", "choice": a.get("album") or "iprs",
-                        "text": a.get("album_text") or "", "already": norm_title(work["production"]) in alts_m, "asked": "album" in a}
+                        "text": a.get("album_text") or "", "already": any(same_title(work["production"], x) for x in alts_m), "asked": "album" in a}
     return out
 
 
@@ -759,7 +773,7 @@ def preview(master, iprs, built, key):
             for part, into in (("title", alt_t), ("album", alt_m)):
                 t = chosen_alt(q.get(part))
                 have = _split(s.get("alt_title" if part == "title" else "alt_movie")) + into
-                if t and not any(norm_title(x) == norm_title(t) for x in have):
+                if t and not any(same_title(x, t) for x in have):
                     into.append(t)
             cae_fill += [f"{c['lnv_name']}: {c['ipi']}" for c in q.get("caes", []) if c.get("lnv")]
         chk = j.get("check")

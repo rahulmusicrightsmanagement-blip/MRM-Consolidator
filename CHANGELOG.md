@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.1.8 – 2026-12-21 (patch)
+- IPRS upload written the LNV way (Bolo Har Har Har, not BOLO HAR HAR HAR); an alternate title spelt another way is not added again; Stage 2 LNV vs IPRS open to members
+
 ## 3.1.7 – 2026-12-19 (patch)
 - Version set to 3.1.7 (same features as 3.1.6: Keep both rows + pencil on LNV values in LNV duplicates)
 

@@ -335,6 +335,37 @@ def name_case(text, company=False):
     return _NAME_WORD.sub(word, text)
 
 
+# v3.1.8: IPRS text comes in capitals – written the LNV way on upload ("BOLO HAR HAR HAR" -> "Bolo Har Har Har")
+_TITLE_KEEP = {"DJ", "MTV", "TV", "VS", "PT", "OST", "EP", "LP", "NH", "UK", "USA", "IPRS", "IPTV", "AI"}
+
+
+def title_case(text):
+    """A title, film or language in capitals as "Bolo Har Har Har (Remix By DJ Tatva K)": each word a capital then small
+    letters; kept: single letters, Roman numerals, letters with no vowel (DJ, MTV) and a few known letters (OST, EP).
+    Text with small letters in it is the way someone wrote it – returned as it is."""
+    if not isinstance(text, str) or not text or any(c.islower() for c in text):
+        return text
+
+    def word(m):
+        w = m.group(0)
+        letters = re.sub(r"['’]", "", w)
+        up = letters.upper()
+        if letters.upper() == letters.lower() or len(letters) == 1 or up in _ROMAN or up in _TITLE_KEEP:
+            return w
+        if not re.search(r"[AEIOUY]", up):
+            return w
+        return _capital(w)
+
+    return _NAME_WORD.sub(word, text)
+
+
+def standard_case(text, company=False):
+    """v3.1.8: a person's or company's name in capitals (IPRS) as "Raju Singh" – name_case; text with small letters kept."""
+    if not isinstance(text, str) or not text or any(c.islower() for c in text):
+        return text
+    return name_case(text, company)
+
+
 _PEOPLE_HEADERS = {"singer", "singers", "singer name", "composer", "composers", "composer name", "lyricist", "lyricists", "author",
                    "authors", "author name", "writer", "writers", "performer", "performers", "artist", "artists",
                    "main artist (all)", "featured artist", "producer", "director", "principal", "supporting"}

@@ -33,7 +33,7 @@ class EngineTests(Files, SimpleTestCase):
         self.assertEqual(typed["e:r3:title"], {"v": ["Song A - Lo-fi"], "was": ["Song A - Lofi"]})
         # the parsed (cached) sheets stay as they were
         self.assertEqual(self.master["songs"][1]["title"], "Song A - Lofi")
-        self.assertEqual(self.iprs["works"][2]["title"], "TOTALLY NEW SONG")
+        self.assertEqual(self.iprs["works"][2]["title"], "Totally New Song")
 
     def test_preview_follows_the_final_lnv(self):
         answers = {"w:1001": {"to": "original", "family": "r2"}, "t:1001": {"album": "iprs"},
@@ -43,8 +43,8 @@ class EngineTests(Files, SimpleTestCase):
         p = ir.preview(m, i, out, "r2")
         self.assertEqual([r["label"] for r in p["rows"]], ["LNV row 2", "LNV row 3", "LNV row 4", "New row"])
         r2, r3, r4, new = p["rows"]
-        self.assertEqual(r2["cells"]["Alternate album"]["v"], ["FILM A IPRS"])
-        self.assertEqual(r2["cells"]["Alternate album"]["filled"], ["FILM A IPRS"])
+        self.assertEqual(r2["cells"]["Alternate album"]["v"], ["Film A IPRS"])
+        self.assertEqual(r2["cells"]["Alternate album"]["filled"], ["Film A IPRS"])
         self.assertEqual(r2["cells"]["Language"]["v"], ["Hindi"])
         self.assertEqual([(b["slot"], b["code"], b["new"]) for b in r3["blocks"]], [(1, "1002", True)])
         self.assertEqual(r3["blocks"][0]["client"], ir.LESS)
@@ -57,7 +57,7 @@ class EngineTests(Files, SimpleTestCase):
         head = [c.value for c in ws[1]]
         col = lambda name: head.index(name) + 1
         self.assertEqual(ws.cell(3, col("IPRS TUNECODE 1")).value, "1002")
-        self.assertEqual(ws.cell(2, col("Alternate Movie Name")).value, "FILM A IPRS")
+        self.assertEqual(ws.cell(2, col("Alternate Movie Name")).value, "Film A IPRS")
 
     def test_typed_lnv_cells_written(self):
         answers = {"e:r5:title": {"v": ["Song B (typed)"]}, "e:r5:authors": {"v": []}, "e:r5:alt_title": {"v": ["B one", "B two"]}}
