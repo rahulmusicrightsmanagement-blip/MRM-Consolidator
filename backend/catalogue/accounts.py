@@ -80,6 +80,11 @@ def _body(request):
     return data if isinstance(data, dict) else {}
 
 
+def _text(v):
+    """A text field of a request, trimmed – '' when something else was sent (a number, a list)."""
+    return v.strip() if isinstance(v, str) else ""
+
+
 def _user_json(user):
     return {"id": user.id, "email": user.email, "name": user.first_name, "is_active": user.is_active,
             "role": role(user), "is_super_admin": is_super_admin(user), "is_admin": is_admin(user), "stage2": stage2_open(user), "stage2_admins_only": settings.STAGE2_ADMIN_ONLY,
@@ -137,9 +142,9 @@ def logout_view(request):
 def change_password(request):
     data = _body(request)
     user = request.user
-    if not user.check_password(data.get("current") or ""):
+    if not isinstance(data.get("current"), str) or not user.check_password(data["current"]):
         return JsonResponse({"error": "Your current password is wrong."}, status=400)
-    new = data.get("new") or ""
+    new = data.get("new") if isinstance(data.get("new"), str) else ""
     if error := _password_error(new, user):
         return JsonResponse({"error": error}, status=400)
     user.set_password(new)
@@ -157,9 +162,9 @@ def users(request):
     if request.method == "GET":
         return JsonResponse({"users": [_user_json(u) for u in User.objects.order_by("email")]})
     data = _body(request)
-    email = (data.get("email") or "").strip().lower()
-    name = (data.get("name") or "").strip()[:150]
-    password = data.get("password") or ""
+    email = _text(data.get("email")).lower()
+    name = _text(data.get("name"))[:150]
+    password = data.get("password") if isinstance(data.get("password"), str) else ""
     new_role = data.get("role") or "member"
     if new_role not in ("member", "admin"):
         return JsonResponse({"error": "Unknown role."}, status=400)
@@ -193,7 +198,7 @@ def user_detail(request, user_id):
         return JsonResponse({"deleted": user_id})
     data = _body(request)
     if "name" in data:
-        user.first_name = (data["name"] or "").strip()[:150]
+        user.first_name = _text(data["name"])[:150]
     if "is_active" in data:
         user.is_active = bool(data["is_active"])
     if "role" in data:
@@ -203,6 +208,8 @@ def user_detail(request, user_id):
             return JsonResponse({"error": "Only the super admin can change roles."}, status=403)
         user.is_staff = data["role"] == "admin"
     if data.get("password"):
+        if not isinstance(data["password"], str):
+            return JsonResponse({"error": "Enter a password."}, status=400)
         if error := _password_error(data["password"], user):
             return JsonResponse({"error": error}, status=400)
         user.set_password(data["password"])

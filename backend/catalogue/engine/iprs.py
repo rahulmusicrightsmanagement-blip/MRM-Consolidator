@@ -2,7 +2,7 @@
 column format, clean it, and consolidate it into one row per work."""
 from collections import Counter, defaultdict
 
-from .normalize import clean_id, clean_text, norm_ipi, norm_isrc, norm_iswc, to_number
+from .normalize import clean_id, clean_text, norm_ipi, norm_isrc, norm_iswc, standard_case, title_case, to_number
 from .xlsx import read_rows
 
 # Fixed IPRS column format: key -> accepted header spellings (compared without
@@ -30,6 +30,9 @@ CONTRIBUTOR_COLUMNS = [
 ]
 SHARE_GROUPS = [("per", ["PER SHARES"]), ("mec", ["MEC SHARES"]), ("sync", ["SYNC SHARES"])]
 SHARE_KEYS = [f"{g}_{k}" for g, _ in SHARE_GROUPS for k in ("own", "collect")]
+# v3.1.8: IPRS writes everything in capitals – on upload titles, films and languages become "Bolo Har Har Har", names
+# "Mithun Naresh Sharma" (the LNV's way), so the screens, the alternate titles and the final LNV show them like the LNV
+TITLE_FIELDS = ("title", "alt_title", "production", "language")
 RIGHT_LABELS = {"per": "Performance", "mec": "Mechanical", "sync": "Sync"}
 
 AUTHOR_ROLES = {"A", "CA", "AD", "SA", "TR"}
@@ -143,6 +146,10 @@ def parse_iprs(path):
             for field, spellings in WORK_COLUMNS[1:]:
                 raw = cell(row, field)
                 work[field] = clean_logged(row_no, spellings[0], raw, clean_text(raw), "Trimmed spaces")
+                if field in TITLE_FIELDS:
+                    work[field] = title_case(work[field])
+                elif field == "performer":
+                    work[field] = standard_case(work[field])
             work["iswc_valid"] = norm_iswc(work["iswc"])
             work["isrc_valid"] = norm_isrc(work["isrc"])
             works.append(work)
@@ -159,13 +166,13 @@ def parse_iprs(path):
         # A row holding only a name continues the previous name (IPRS wraps long names).
         if not role and all(v is None for v in shares.values()) and current["contributors"]:
             prev = current["contributors"][-1]
-            joined = f"{prev['name']} {clean_text(name_raw)}"
+            joined = f"{prev['name']} {standard_case(clean_text(name_raw), prev['role'] in PUBLISHER_ROLES)}"
             cleanup.append({"row": row_no, "column": "NAME", "original": f"{prev['name']} | {clean_text(name_raw)}",
                             "cleaned": joined, "action": "Joined name wrapped onto next row"})
             prev["name"] = joined
             prev["wrapped_rows"] = prev.get("wrapped_rows", []) + [row_no]
             continue
-        name = clean_logged(row_no, "NAME", name_raw, clean_text(name_raw), "Trimmed spaces")
+        name = standard_case(clean_logged(row_no, "NAME", name_raw, clean_text(name_raw), "Trimmed spaces"), role in PUBLISHER_ROLES)
         ipi_raw = cell(row, "ipi")
         current["contributors"].append({
             "source_row": row_no,

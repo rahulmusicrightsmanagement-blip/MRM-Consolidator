@@ -64,9 +64,9 @@ if DEBUG:
 # The only account that can add, disable or remove users.
 SUPER_ADMIN_EMAIL = os.environ.get('MRM_SUPER_ADMIN_EMAIL', 'swatantra.goongoonalo@gmail.com').strip().lower()
 
-# v3.1.3: Stage 2 (LNV vs IPRS, the stage 2 and final LNV) is being built – open to the admins only, to test it, until
-# MRM_STAGE2_ADMIN_ONLY=0 opens it to every member. (The test suite runs with it open unless a test closes it.)
-STAGE2_ADMIN_ONLY = os.environ.get('MRM_STAGE2_ADMIN_ONLY', '0' if sys.argv[1:2] == ['test'] else '1') == '1'
+# Stage 2 (LNV vs IPRS, the stage 2 and final LNV): v3.1.3 kept it to the admins while it was built; since v3.1.8 every
+# member has it. MRM_STAGE2_ADMIN_ONLY=1 closes it to the members again.
+STAGE2_ADMIN_ONLY = os.environ.get('MRM_STAGE2_ADMIN_ONLY', '0') == '1'
 
 # Sign-ins last 12 hours of inactivity; the cookie is not readable by page scripts.
 SESSION_COOKIE_AGE = 12 * 60 * 60

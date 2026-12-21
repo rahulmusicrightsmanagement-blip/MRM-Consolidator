@@ -2,6 +2,11 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.1.8': [
+    'IPRS uploads are written like the LNV: “Bolo Har Har Har”, “Mithun Naresh Sharma” – not in capitals.',
+    'An IPRS title the Alternate column already has, spelt another way (Bola / Bolo), is not added again.',
+    'Stage 2 · LNV vs IPRS is open to every member now, not only the admins.',
+  ],
   '3.1.7': [
     'Version number only – the same as 3.1.6.',
   ],

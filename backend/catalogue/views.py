@@ -70,6 +70,16 @@ STEPS = {"IPRS": ["Upload file & check headers", "Match & review", "Reports"],
 SOCIETY_META = {s["code"]: s for s in SOCIETIES}
 
 
+def _text(v):
+    """A text field of a request, trimmed – '' when something else was sent (a number, a list)."""
+    return v.strip() if isinstance(v, str) else ""
+
+
+def _list(v):
+    """A list field of a request – [] when something else was sent (a number, a text)."""
+    return v if isinstance(v, list) else []
+
+
 def _body(request):
     """What a request sent, as an object – without control characters, which neither the database nor Excel can hold."""
     try:
@@ -474,14 +484,14 @@ def _metrics(client, works, counts, task_counts, no_credit):
 def clients(request):
     if request.method == "POST":
         data = _body(request)
-        name = (data.get("name") or "").strip()
+        name = _text(data.get("name"))
         if not name:
             return JsonResponse({"error": "Client name is required"}, status=400)
-        ipi = (data.get("ipi") or "").strip()[:20]
+        ipi = _text(data.get("ipi"))[:20]
         if ipi and (have := Client.objects.filter(ipi=norm_ipi(ipi)).first()):
             theirs = team.can_open(request.user, have.id)
             return JsonResponse({"error": f"A client with IPI {ipi} already exists" + ("" if theirs else " – ask an admin to assign it to you")}, status=409)
-        client = Client.objects.create(name=name[:200], ipi=norm_ipi(ipi) if ipi else "", owner=(data.get("owner") or "").strip()[:100],
+        client = Client.objects.create(name=name[:200], ipi=norm_ipi(ipi) if ipi else "", owner=_text(data.get("owner"))[:100],
                                        due_date=parse_date(data.get("due_date") or "") or None,
                                        home_society=data.get("home_society") or "IPRS")
         # v2.6.0: an admin says who works on it; a member who adds a client works on it
@@ -614,10 +624,10 @@ def client_detail(request, client_id):
         return JsonResponse({"deleted": client_id, "runs_deleted": len(runs)})
     if request.method == "PATCH":
         data = _body(request)
-        if (data.get("name") or "").strip():
-            client.name = data["name"].strip()[:200]
+        if _text(data.get("name")):
+            client.name = _text(data["name"])[:200]
         if "owner" in data:
-            client.owner = (data["owner"] or "").strip()[:100]
+            client.owner = _text(data["owner"])[:100]
         if "due_date" in data:
             client.due_date = parse_date(data["due_date"]) if data["due_date"] else None
         client.save(update_fields=["name", "owner", "due_date"])
@@ -1233,7 +1243,7 @@ def client_changes(request, client_id):
     client = get_object_or_404(Client, pk=client_id)
     if request.method == "POST":
         body = _body(request)
-        ids = [int(i) for i in body.get("undo") or [] if str(i).isdigit()]
+        ids = [int(i) for i in _list(body.get("undo")) if str(i).isdigit()]
         page = team.stamp_of(body)["page"]
 
         def check(songs):
@@ -1359,7 +1369,7 @@ def client_lists(request, client_id):
     client = get_object_or_404(Client, pk=client_id)
     body = _body(request)
     sheets = []
-    for s in body.get("sheets") or []:
+    for s in _list(body.get("sheets")):
         header, rows = (s.get("header"), s.get("rows")) if isinstance(s, dict) else (None, None)
         if not isinstance(header, list) or not isinstance(rows, list) or not header or len(header) > 60 or len(rows) > 50000:
             return JsonResponse({"error": "The list could not be read"}, status=400)
@@ -1881,7 +1891,7 @@ def _apply(task, data, latest):
         task.closed_run = latest if data["state"] in Task.CLOSED else None
         TaskEvent.objects.create(task=task, kind="state", text=f"{old} → {task.get_state_display()}")
     if "owner" in data and (data["owner"] or "") != task.owner:
-        task.owner = (data["owner"] or "").strip()[:100]
+        task.owner = _text(data["owner"])[:100]
         TaskEvent.objects.create(task=task, kind="owner", text=f"Owner: {task.owner or 'nobody'}")
     if "due_date" in data:
         due = parse_date(data["due_date"]) if data["due_date"] else None
@@ -1947,7 +1957,7 @@ def runs(request):
         client = team.visible_clients(request.user).filter(pk=data.get("client_id")).first() if data.get("client_id") else None
         if client is None and not is_admin(request.user):   # a report of no client is nobody's: only the admins see it
             return JsonResponse({"error": "Choose one of your clients"}, status=400)
-        name = (data.get("name") or "").strip() or (f"{client.name} – report" if client else "New report")
+        name = _text(data.get("name")) or (f"{client.name} – report" if client else "New report")
         run = Run.objects.create(name=name[:200], client=client, client_name=client.name if client else "",
                                  client_ipi=client.ipi if client else "",
                                  report_date=parse_date(data.get("report_date") or "") or date.today())
@@ -1965,8 +1975,8 @@ def run_detail(request, run_id):
         return JsonResponse({"deleted": run_id})
     if request.method == "PATCH":
         data = _body(request)
-        if (data.get("name") or "").strip():
-            run.name = data["name"].strip()[:200]
+        if _text(data.get("name")):
+            run.name = _text(data["name"])[:200]
         if "report_date" in data:
             run.report_date = parse_date(data["report_date"]) if data["report_date"] else None
         if "confirmed_step" in data:
@@ -2067,6 +2077,8 @@ def decide(request, run_id):
         #   {internal_no, master_row, also_rows?}          link to that master song ("Confirm all"); also_rows are
         #                                                  further master rows that are the same song
         #   {internal_no, action: "new", rejected_rows}    none of the suggestions – the IPRS work is a new song
+        if not isinstance(data["items"], list) or not all(isinstance(i, dict) and i.get("internal_no") not in (None, "") for i in data["items"]):
+            return JsonResponse({"error": "items must be a list of {internal_no, …}"}, status=400)
         titles = {s["row"]: s["title"] for s in compute(run)["master"]["songs"]}
         items = {str(i["internal_no"]): i for i in data["items"]}
         with transaction.atomic():
@@ -2151,7 +2163,7 @@ def song_flags(request, run_id):
     if not run.client:
         return JsonResponse({"error": "This report has no client"}, status=409)
     data = _body(request)
-    keys = [str(k) for k in data.get("keys") or []]
+    keys = [str(k) for k in _list(data.get("keys"))]
     titles = {r["key"]: r["title"] for r in (compute(run).get("final") or {}).get("rows", [])} if data.get("on") else {}
     # a song only IPRS has ("I2158…") is that work; the others are their LNV row
     about = {k: k[1:] if k[:1] == "I" and k[1:].isdigit() else k for k in keys}

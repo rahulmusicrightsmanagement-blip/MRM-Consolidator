@@ -221,18 +221,18 @@ def iprs_review_view(request, client_id):
             got = iprs_review.preview(master, iprs, out, request.GET["preview"])
             return JsonResponse(got if got else {"error": "No such song in the stage 2 LNV"}, status=200 if got else 404)
         return JsonResponse(_payload(client))
-    from .views import _body, _who
+    from .views import _body, _list, _who
     data = _body(request)
     if "undo" in data or "redo" in data:
         try:
             if "undo" in data:
-                undo(client, [int(i) for i in data.get("undo") or [] if str(i).isdigit()], _who(request))
+                undo(client, [int(i) for i in _list(data.get("undo")) if str(i).isdigit()], _who(request))
             else:
                 redo(client, int(data.get("redo") or 0), _who(request))
         except (Conflict, ValueError, TypeError) as e:
             return JsonResponse({"error": str(e) or "Not possible"}, status=409)
         return JsonResponse({"changes": changes(client)})
-    items = [i for i in data.get("items") or [] if isinstance(i, dict) and str(i.get("key") or "").startswith(KEY_KINDS)]
+    items = [i for i in _list(data.get("items")) if isinstance(i, dict) and str(i.get("key") or "").startswith(KEY_KINDS)]
     if not items:
         return JsonResponse({"error": "Nothing to save"}, status=400)
     for i in items:
