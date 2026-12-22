@@ -1,5 +1,5 @@
 import type { CaseRecord, MatchClass } from '../../types'
-import { list } from './Block'
+import { cellOf, list } from './Block'
 import { shownOf } from './reviewModel'
 
 /** Step 2's sections (v2.0) and what a match has in common with the song – no React here: unit-tested in Node.
@@ -90,6 +90,40 @@ export function factsOf(lnv: CaseRecord, recs: CaseRecord[]): Facts {
   return { isrc, singer, production }
 }
 
-/** The song list's filters: songs with an ISRC match, a singer match, a production match. */
-export type FactFilter = 'all' | 'isrc' | 'singer' | 'production'
-export const FACT_NAME: Record<Exclude<FactFilter, 'all'>, string> = { isrc: 'ISRC match', singer: 'Singer match', production: 'Production match' }
+/** v3.2.0: the song list's "Match on" filter – a song whose matches (LNV rows) have this field in common with the song's
+ *  main version: the ISRC, the song name, the movie, a composer, a lyricist, a singer, the label, the year. (Before,
+ *  each LNV row was compared with the recordings matched to it by their ISRC – so nearly every song "matched".) */
+export type MatchOn = 'isrc' | 'title' | 'film' | 'composer' | 'lyricist' | 'singer' | 'label' | 'year'
+export type FactFilter = 'all' | MatchOn
+export const MATCH_ON: { key: MatchOn; field: string; name: string; hint: string }[] = [
+  { key: 'isrc', field: 'ISRC', name: 'ISRC match', hint: 'An LNV row has the main version’s ISRC' },
+  { key: 'title', field: 'Title', name: 'Song name match', hint: 'An LNV row has the song’s name (spelling aside)' },
+  { key: 'film', field: 'Film / album', name: 'Movie name match', hint: 'An LNV row has the song’s movie / album' },
+  { key: 'composer', field: 'Composer', name: 'Composer match', hint: 'An LNV row names one of its composers' },
+  { key: 'lyricist', field: 'Lyricist', name: 'Lyricist match', hint: 'An LNV row names one of its lyricists' },
+  { key: 'singer', field: 'Singer', name: 'Singer match', hint: 'An LNV row names one of its singers' },
+  { key: 'label', field: 'Label', name: 'Label match', hint: 'An LNV row has its label / production company' },
+  { key: 'year', field: 'Year', name: 'Year match', hint: 'An LNV row has its year' },
+]
+export const FACT_NAME = Object.fromEntries(MATCH_ON.map((x) => [x.key, x.name])) as Record<MatchOn, string>
+const PERSON = new Set(['Composer', 'Lyricist', 'Singer'])
+/** A record's values of a field to compare: a person's names as the file writes them and as the IPI / CAE list has them. */
+const FROM = /\bfrom\s+["“'‘]([^"”'’]{1,200})["”'’]/i
+/** (a cell is cut to its first 50 values, a value to 500 characters: pairs are compared, and a hostile file must not hang the page) */
+const valuesOf = (r: CaseRecord, fl: string) => [...new Set(PERSON.has(fl) ? [...list(r.fields[fl]), ...shownOf(r, fl)]
+  // an album 'Jo Tum Saath Ho (From "Salaam Venky")' is from the movie Salaam Venky
+  : fl === 'Film / album' ? list(r.fields[fl]).flatMap((x) => { const m = x.match(FROM); return m ? [x, m[1].trim()] : [x] })
+    : list(r.fields[fl]))].filter((x) => typeof x === 'string' && x.trim()).slice(0, 50).map((x) => x.slice(0, 500))
+/** Do two records have a value of this field in common? (One side blank: nothing to compare – no.) */
+export function sharesField(fl: string, a: CaseRecord, b: CaseRecord): boolean {
+  const x = valuesOf(a, fl), y = valuesOf(b, fl)
+  if (!x.length || !y.length) return false
+  if (fl === 'ISRC') { const k = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, ''); return x.some((i) => y.some((j) => k(i) !== '' && k(i) === k(j))) }
+  if (fl === 'Label') { const w = y.flatMap((s) => [...companyWords(s)]); return x.some((s) => [...companyWords(s)].some((v) => w.includes(v))) }
+  if (fl === 'Year') { const yr = (s: string) => (s.match(/\b(19|20)\d\d\b/) ?? [s.slice(0, 4)])[0]; return x.some((i) => y.some((j) => yr(i) === yr(j))) }
+  return cellOf(fl, x, y) !== 'diff'
+}
+/** What a song's matches have in common with it: for each field, does any of its LNV rows share it with the main version? */
+export function matchesOn(main: CaseRecord | null | undefined, rows: CaseRecord[]): Record<MatchOn, boolean> {
+  return Object.fromEntries(MATCH_ON.map(({ key, field }) => [key, !!main && rows.some((r) => sharesField(field, main, r))])) as Record<MatchOn, boolean>
+}

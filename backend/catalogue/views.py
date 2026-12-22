@@ -75,6 +75,22 @@ def _text(v):
     return v.strip() if isinstance(v, str) else ""
 
 
+def _date(v):
+    """A date field of a request ('2026-12-21') – None when it is missing or not a date."""
+    try:
+        return parse_date(v) if isinstance(v, str) and v else None
+    except ValueError:
+        return None
+
+
+def _int_list(v):
+    """Whole numbers of a list field; None when one of them is not a number."""
+    try:
+        return [int(x) for x in _list(v)]
+    except (TypeError, ValueError):
+        return None
+
+
 def _list(v):
     """A list field of a request – [] when something else was sent (a number, a text)."""
     return v if isinstance(v, list) else []
@@ -492,7 +508,7 @@ def clients(request):
             theirs = team.can_open(request.user, have.id)
             return JsonResponse({"error": f"A client with IPI {ipi} already exists" + ("" if theirs else " – ask an admin to assign it to you")}, status=409)
         client = Client.objects.create(name=name[:200], ipi=norm_ipi(ipi) if ipi else "", owner=_text(data.get("owner"))[:100],
-                                       due_date=parse_date(data.get("due_date") or "") or None,
+                                       due_date=_date(data.get("due_date")),
                                        home_society=data.get("home_society") or "IPRS")
         # v2.6.0: an admin says who works on it; a member who adds a client works on it
         try:
@@ -629,7 +645,7 @@ def client_detail(request, client_id):
         if "owner" in data:
             client.owner = _text(data["owner"])[:100]
         if "due_date" in data:
-            client.due_date = parse_date(data["due_date"]) if data["due_date"] else None
+            client.due_date = _date(data["due_date"])
         client.save(update_fields=["name", "owner", "due_date"])
     _refresh_soon(client_id)
     return _client_page(client)
@@ -1837,8 +1853,8 @@ def _as_get(request):
 @require_http_methods(["POST"])
 def client_societies(request, client_id):
     client = get_object_or_404(Client, pk=client_id)
-    codes = _body(request).get("societies") or []
-    bad = [c for c in codes if c not in SOCIETY_CODES]
+    codes = _list(_body(request).get("societies"))
+    bad = [str(c) for c in codes if not isinstance(c, str) or c not in SOCIETY_CODES]
     if bad:
         return JsonResponse({"error": f"Not available yet: {', '.join(bad)}"}, status=400)
     for code in codes:
@@ -1868,7 +1884,7 @@ def client_society(request, client_id, society):
     data = _body(request)
     run = Run.objects.create(name=f"{client.name} – {society} report", client=client, society=society,
                              client_name=client.name, client_ipi=client.ipi,
-                             report_date=parse_date(data.get("report_date") or "") or date.today())
+                             report_date=_date(data.get("report_date")) or date.today())
     return JsonResponse(_run_json(run), status=201)
 
 
@@ -1894,7 +1910,7 @@ def _apply(task, data, latest):
         task.owner = _text(data["owner"])[:100]
         TaskEvent.objects.create(task=task, kind="owner", text=f"Owner: {task.owner or 'nobody'}")
     if "due_date" in data:
-        due = parse_date(data["due_date"]) if data["due_date"] else None
+        due = _date(data["due_date"])
         if due != task.due_date:
             task.due_date = due
             TaskEvent.objects.create(task=task, kind="due", text=f"Due date: {_iso(due) or 'none'}")
@@ -1909,7 +1925,7 @@ def _apply(task, data, latest):
 def tasks_bulk(request, client_id):
     client = get_object_or_404(Client, pk=client_id)
     data = _body(request)
-    ids = data.get("ids") or []
+    ids = [int(i) for i in _list(data.get("ids")) if str(i).isdigit()]
     latest = latest_run(client)
     for task in client.tasks.filter(id__in=ids):
         _apply(task, data, latest)
@@ -1960,7 +1976,7 @@ def runs(request):
         name = _text(data.get("name")) or (f"{client.name} – report" if client else "New report")
         run = Run.objects.create(name=name[:200], client=client, client_name=client.name if client else "",
                                  client_ipi=client.ipi if client else "",
-                                 report_date=parse_date(data.get("report_date") or "") or date.today())
+                                 report_date=_date(data.get("report_date")) or date.today())
         return JsonResponse(_run_json(run), status=201)
     return JsonResponse({"runs": [_run_json(r) for r in (Run.objects.all() if is_admin(request.user) else Run.objects.filter(client__in=team.visible_clients(request.user))).select_related("client")]})
 
@@ -1978,7 +1994,7 @@ def run_detail(request, run_id):
         if _text(data.get("name")):
             run.name = _text(data["name"])[:200]
         if "report_date" in data:
-            run.report_date = parse_date(data["report_date"]) if data["report_date"] else None
+            run.report_date = _date(data["report_date"])
         if "confirmed_step" in data:
             run.confirmed_step = max(0, min(int(data["confirmed_step"]), len(STEPS.get(run.society, []))))
         if "completed" in data:
@@ -2080,6 +2096,9 @@ def decide(request, run_id):
         if not isinstance(data["items"], list) or not all(isinstance(i, dict) and i.get("internal_no") not in (None, "") for i in data["items"]):
             return JsonResponse({"error": "items must be a list of {internal_no, …}"}, status=400)
         titles = {s["row"]: s["title"] for s in compute(run)["master"]["songs"]}
+        if any(_int_list(i.get("rejected_rows")) is None or _int_list(i.get("also_rows")) is None
+               or (i.get("action") != "new" and _int_list([i.get("master_row")]) is None) for i in data["items"]):
+            return JsonResponse({"error": "master_row, rejected_rows and also_rows must be row numbers"}, status=400)
         items = {str(i["internal_no"]): i for i in data["items"]}
         with transaction.atomic():
             stopped, blocked = _run_guard(request, run, data, items)
@@ -2137,9 +2156,9 @@ def master_edits(request, run_id):
     if not run.client:
         return JsonResponse({"error": "This report has no client"}, status=409)
     body = _body(request)
-    edits = body.get("edits") or []
+    edits = _list(body.get("edits"))
     for e in edits:
-        if e.get("field") not in MasterEdit.FIELDS or e.get("choice") not in (MasterEdit.IPRS, MasterEdit.MASTER, None) \
+        if not isinstance(e, dict) or e.get("field") not in MasterEdit.FIELDS or e.get("choice") not in (MasterEdit.IPRS, MasterEdit.MASTER, None) \
                 or not isinstance(e.get("master_row"), int):
             return JsonResponse({"error": "Each edit needs master_row, field and choice (iprs / master / null)"}, status=400)
     about = lambda e: str(e.get("internal_no") or f"M{e['master_row']}")
