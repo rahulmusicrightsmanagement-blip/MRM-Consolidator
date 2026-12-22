@@ -21,8 +21,8 @@ import { Act, Block, Compare, Kbd, Legend, LnvCard, LnvRowDetails, MainCard, Map
   differs, targetsOf, useKeys, useStored, value } from './CaseParts'
 import type { Col, Spot, Target, TitleLine } from './CaseParts'
 import { logContext, songRef, withLog } from './changeLog'
-import { CaseLinks, FamilyView, NO_PENDING, NewRowAlts, linkCasesOf, SaveBar, STATUS, StatusChip, TypedCard, atNow, checkedIn, classesNow, familyKey, familiesOf, familyFacts, holdsOf, inFamilies, openOf, pendingCount, pendingItems, progressOf, stripSaved, toCheck } from './Families'
-import { FACT_NAME } from './matchModel'
+import { CaseLinks, FamilyView, NO_PENDING, NewRowAlts, linkCasesOf, SaveBar, STATUS, StatusChip, TypedCard, atNow, checkedIn, classesNow, familyKey, familiesOf, familyFacts, caseFacts, holdsOf, inFamilies, openOf, pendingCount, pendingItems, progressOf, stripSaved, toCheck } from './Families'
+import { FACT_NAME, MATCH_ON } from './matchModel'
 import type { FactFilter } from './matchModel'
 import type { Family, Holds, Pending, Status } from './Families'
 import { MusoContext } from './EditParts'
@@ -157,10 +157,9 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   const today = useMemo(() => doneToday(d.completed_at), [d.completed_at])
   const isTodays = (f: Family) => today.has(familyKey(f))
   const statusOf = (f: Family) => progressOf(pending, f, completed)
-  // the song names with a match on the ISRC, a singer, the production: the "Match on" filter
+  // v3.2.0: the "Match on" filter – the songs whose LNV rows share the ISRC, the song name, the movie, a composer, a
+  // lyricist, a singer, the label or the year with the main version (the songs outside the families too)
   const [fact, setFact] = useState<FactFilter>('all')
-  const factsBy = useMemo(() => new Map(families.map((f) => [f.id, familyFacts(f)])), [families])
-  const factCount = (k: FactFilter) => k === 'all' ? families.length : families.filter((f) => factsBy.get(f.id)?.[k]).length
   const familyOf = useMemo(() => new Map(families.flatMap((f) => f.cases.map((c) => [c.id, f] as const))), [families])
   // every save says what it did, in plain words, for the Undo section
   const ctx = useMemo(() => logContext(d, familyOf), [d, familyOf])
@@ -241,6 +240,8 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   // v2.5.15: the songs a match can be linked to besides the song names: Not in the LNV, New row
   const linkCases = useMemo(() => linkCasesOf(loose, gone), [loose, gone])
   const others = useMemo(() => d.cases.filter((c) => c.kind === 'names' || c.kind === 'twice'), [d])
+  const factsBy = useMemo(() => new Map([...families.map((f) => [f.id, familyFacts(f)] as const), ...others.map((c) => [c.id, caseFacts(c)] as const)]), [families, others])
+  const hasFact = (id: string, k: FactFilter) => k === 'all' || !!factsBy.get(id)?.[k]
   // the songs the app matched exactly: what a recording can be mapped onto
   const targets = useMemo(() => targetsOf(d.cases, (c) => matchOf(c) === 'exact'), [d])
 
@@ -275,13 +276,24 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   }, [d, done])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const left = (f: Family) => toCheck(pending, f)
+  const hitIn = (c: ReviewCase, s: string) => norm(c.title).includes(s) || [...c.muso, ...c.lnv].some((r) => norm(`${r.ref} ${Object.values(r.fields).flat().join(' ')}`).includes(s))
+  // a search stays inside the open list; the song on screen stays listed until another is picked – and a song stays
+  // under "Left to check" until its last match is answered
+  const fits = (st: Status, todays: boolean) => show === 'all' || (show === 'todo' ? st !== 'done' && st !== 'complete' : show === 'new' ? st === 'todo'
+    : show === 'today' ? st === 'complete' && todays : st === show)
+  // v3.2.0: "Match on" counts what the list holds now – its search, Which songs, Order – each choice's songs
+  const songPool = useMemo(() => {
+    if (section !== 'songs') return { fs: [] as Family[], os: [] as ReviewCase[] }
+    const s = norm(q), only = onlyLeft(sort)
+    return {
+      fs: families.filter((f) => (!s || norm(f.title).includes(s) || f.cases.some((c) => hitIn(c, s))) && fits(statusOf(f).status, isTodays(f)) && (!only || left(f) === only)),
+      os: only ? [] : others.filter((c) => (!s || hitIn(c, s)) && fits(isDone(c) ? 'done' : 'todo', false)),
+    }
+  }, [d, q, section, show, sort, done, pending, families, others, today])   // eslint-disable-line react-hooks/exhaustive-deps
+  const factCount = (k: FactFilter) => songPool.fs.filter((f) => hasFact(f.id, k)).length + songPool.os.filter((c) => hasFact(c.id, k)).length
   const shown: Item[] = useMemo(() => {
     const s = norm(q)
-    const hit = (c: ReviewCase) => norm(c.title).includes(s) || [...c.muso, ...c.lnv].some((r) => norm(`${r.ref} ${Object.values(r.fields).flat().join(' ')}`).includes(s))
-    // a search stays inside the open list; the song on screen stays listed until another is picked – and a song stays
-    // under "Left to check" until its last match is answered
-    const fits = (st: Status, todays: boolean) => show === 'all' || (show === 'todo' ? st !== 'done' && st !== 'complete' : show === 'new' ? st === 'todo'
-      : show === 'today' ? st === 'complete' && todays : st === show)
+    const hit = (c: ReviewCase) => hitIn(c, s)
     const keep = (id: string, st: Status, todays = false) => id === selectedId || fits(st, todays)
     const ofCase = (c: ReviewCase): Status => isDone(c) ? 'done' : 'todo'
     const at = (id: string) => d.updates?.songs[id] ?? ''
@@ -291,9 +303,9 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
       const score = (f: Family) => sort === 'todo' ? left(f) : sort === 'least' ? (left(f) ? -left(f) : -Infinity) : 0
       const only = onlyLeft(sort)
       const fs = families.filter((f) => (!s || norm(f.title).includes(s) || f.cases.some(hit)) && keep(f.id, statusOf(f).status, isTodays(f))
-        && (fact === 'all' || f.id === selectedId || !!factsBy.get(f.id)?.[fact]) && (!only || f.id === selectedId || left(f) === only))
+        && (f.id === selectedId || hasFact(f.id, fact)) && (!only || f.id === selectedId || left(f) === only))
         .sort((a, b) => sort === 'updated' ? at(b.id).localeCompare(at(a.id)) || byTitle(a.title, b.title) : (score(b) - score(a) || 0) || byTitle(a.title, b.title))
-      const os = only ? [] : others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c))).sort((a, b) => byTitle(a.title, b.title))
+      const os = only ? [] : others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c)) && (c.id === selectedId || hasFact(c.id, fact))).sort((a, b) => byTitle(a.title, b.title))
       return [...fs.map((f): Item => ({ id: f.id, f })), ...os.map((c): Item => ({ id: c.id, c }))]
     }
     if (section === 'newrow' || section === 'deleted') {   // answered, every one: nothing is left to check there
@@ -615,9 +627,8 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
               ]} />}
               {section === 'songs' && <Dropdown<FactFilter> className="rv-dd rv-fact" label="Match on" value={fact} onChange={(v) => { setFact(v); leave(() => setSelectedId(null)) }}
                 shown={<>{fact === 'all' ? 'Any match' : `${FACT_NAME[fact]} ${n(factCount(fact))}`}</>} options={[
-                  { value: 'all', label: <ListOpt name="Any match" count={factCount('all')} />, hint: 'Every song name' },
-                  ...(['isrc', 'singer', 'production'] as const).map((k) => ({ value: k, label: <ListOpt name={FACT_NAME[k]} count={factCount(k)} />,
-                    hint: k === 'isrc' ? 'An LNV row has the ISRC of one of its recordings' : k === 'singer' ? 'An LNV row names one of its singers' : 'An LNV row has its label / production company' })),
+                  { value: 'all', label: <ListOpt name="Any match" count={factCount('all')} />, hint: 'Every song in the list – the others compare its LNV rows with its main version' },
+                  ...MATCH_ON.map((m) => ({ value: m.key, label: <ListOpt name={m.name} count={factCount(m.key)} />, hint: m.hint })),
                 ]} />}
               <Dropdown className="rv-dd" label="Order" value={sortShown} onChange={(v) => { setSort(v); if (onlyLeft(v)) leave(() => setSelectedId(null)) }}
                 options={sorts.map(([id, label]) => ({ value: id, label: onlyLeft(id) ? <ListOpt name={label} count={leftCount(onlyLeft(id))} /> : label,

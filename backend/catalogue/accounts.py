@@ -198,6 +198,8 @@ def user_detail(request, user_id):
         return JsonResponse({"deleted": user_id})
     data = _body(request)
     if "name" in data:
+        if data["name"] is not None and not isinstance(data["name"], str):
+            return JsonResponse({"error": "Enter a name."}, status=400)
         user.first_name = _text(data["name"])[:150]
     if "is_active" in data:
         user.is_active = bool(data["is_active"])

@@ -1,5 +1,11 @@
 # MRM changelog
 
+## 3.2.0 – 2026-12-22 (minor)
+- Match on filter in Review songs: ISRC, Song name, Movie name, Composer, Lyricist, Singer, Label, Year – compared with the main version; fixed: ISRC match counted every song, filtered list still showed name/ISRC questions, counts did not follow the list
+
+## 3.1.9 – 2026-12-21 (patch)
+- Bad or broken requests now get a clear error instead of a server crash (users, IPRS answers, societies, report dates, tasks, decisions, master edits)
+
 ## 3.1.8 – 2026-12-21 (patch)
 - IPRS upload written the LNV way (Bolo Har Har Har, not BOLO HAR HAR HAR); an alternate title spelt another way is not added again; Stage 2 LNV vs IPRS open to members
 

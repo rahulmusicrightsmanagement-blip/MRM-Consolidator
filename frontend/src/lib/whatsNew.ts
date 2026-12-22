@@ -2,6 +2,17 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.2.0': [
+    'Review songs · Match on: ISRC, Song name, Movie name, Composer, Lyricist, Singer, Label, Year.',
+    'Each compares the song’s LNV rows with its main version – like the “match” chip on a row.',
+    'Fixed: ISRC match held every song matched by an ISRC (160 of 160) – not only the main version’s.',
+    'Fixed: Singer and Production match were nearly always on, for the same reason.',
+    'Fixed: with a Match on picked, the name and ISRC questions still showed in the list.',
+    'Fixed: the counts follow the list – Any match = Show all; a search or Which songs changes them.',
+  ],
+  '3.1.9': [
+    'Fixes: 13 places where a wrong request crashed the server now answer with a clear message.',
+  ],
   '3.1.8': [
     'IPRS uploads are written like the LNV: “Bolo Har Har Har”, “Mithun Naresh Sharma” – not in capitals.',
     'An IPRS title the Alternate column already has, spelt another way (Bola / Bolo), is not added again.',

@@ -48,7 +48,8 @@ test('the ISRC suggests, it never decides: every match starts in To check', () =
   assert.deepEqual(factsOfGroup(f, f.todo[1]), { isrc: true, singer: true, production: null })
   assert.deepEqual(factsOf(lnv(1, { Singer: ['Q'], ISRC: [MAIN] }), [f.main]), { isrc: true, singer: false, production: null })
   assert.deepEqual(factsOfGroup(f, f.todo[2]), { isrc: false, singer: false, production: false })
-  assert.deepEqual(familyFacts(f), { isrc: true, singer: true, production: true })
+  // v3.2.0: the list's Match on compares every LNV row with the main version (row 3: its ISRC, name, singer S1, Saregama)
+  assert.deepEqual(familyFacts(f), { isrc: true, title: true, film: false, composer: false, lyricist: false, singer: true, label: true, year: false })
   assert.ok(companyWords('Saregama India Ltd').has('saregama') && companyWords('T-Series').has('super') && companyWords('Super Cassettes Industries Ltd').has('super'))
 })
 

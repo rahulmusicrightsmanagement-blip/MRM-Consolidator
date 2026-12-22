@@ -8,8 +8,8 @@ import { api } from '../../lib/api'
 import type { CleanDecisionIn } from '../../lib/api'
 import { useClient } from '../../lib/client'
 import type { CaseRecord, MatchClass, MovedOut, RemarkChoice, ReviewCase, Step1, TitleMode, TypedData, TypedSong } from '../../types'
-import { CLASSES, CLASS_NAME, VERSION_KINDS, defaultClass, factsOf, mappedClassKeys, recClassKey, rowClassKey, savedClass, versionKindOf } from './matchModel'
-import type { Facts } from './matchModel'
+import { CLASSES, CLASS_NAME, VERSION_KINDS, defaultClass, factsOf, mappedClassKeys, matchesOn, recClassKey, rowClassKey, savedClass, versionKindOf } from './matchModel'
+import type { Facts, MatchOn } from './matchModel'
 import { list, n, norm } from './Block'
 import { Checks, Links, LnvRowDetails, MapDialog, Part, VersionDetails, differs, hasLink, useKeys, useStored, value } from './CaseParts'
 import type { Target } from './CaseParts'
@@ -403,11 +403,10 @@ export function chooseSoloClass(p: Pending, d: Step1, x: Solo, to: MatchClass | 
 }
 /** What a card has in common with its song: the ISRC, a singer, the production – against its own recordings and the main version. */
 export const factsOfGroup = (f: Family, g: Group): Facts => factsOf(g.lnv, uniq([...g.recs, f.main]))
-/** A song name with a match on the ISRC, a singer, the production. */
-export function familyFacts(f: Family) {
-  const fs = groupsIn(f).map((g) => factsOfGroup(f, g))
-  return { isrc: fs.some((x) => x.isrc), singer: fs.some((x) => x.singer), production: fs.some((x) => x.production) }
-}
+/** v3.2.0: what a song name's matches (its LNV rows) have in common with its main version – the "Match on" filter. */
+export const familyFacts = (f: Family): Record<MatchOn, boolean> => matchesOn(f.main, groupsIn(f).map((g) => g.lnv))
+/** The same for a song outside the families (a name or ISRC question): its main recording against its LNV rows. */
+export const caseFacts = (c: ReviewCase): Record<MatchOn, boolean> => matchesOn(c.muso.find((r) => r.part === 'original') ?? c.muso[0], c.lnv)
 export { CLASSES, CLASS_NAME }
 
 function tick(p: Pending, e: Entry, on: boolean, saved: Step1['picks']): Pending {
