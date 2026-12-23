@@ -613,7 +613,7 @@ export interface ReviewCase {
 export type TitleMode = 'main' | 'muso' | 'lnv' | 'custom'
 /** Step 2's sections (v2.0): Original (stored as "exact": one row in the LNV – the first match put there, the others its
  *  Alternative work name), Other version (a row of its own), Deleted (out of the LNV). */
-export type MatchClass = 'exact' | 'version' | 'deleted'
+export type MatchClass = 'exact' | 'version' | 'deleted' | 'not_ours'
 export interface MovedOut { id: number; family: string; title: string; to_title: string; row?: number | null; level?: 'exact' | 'possible'; muso: CaseRecord; lnv: CaseRecord[] }
 export interface LastUpdate { key: string; title: string; at: string; by: string; what: string }
 /** v2.5.11: songs completed in step 2 and the matches – the versions – checked in them. */

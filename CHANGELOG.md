@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.3.0 – 2026-12-23 (minor)
+- Match on moved beside Copy details – orders a song's matches (and Copy details) by ISRC, song name …, both stages; Where does it go? gets New row to LNV, Also a version of, Map to another song as buttons (no Not this song) and Not our client – out of the LNV, a Not our client sheet in the download, a Not our client tab at the top
+
 ## 3.2.0 – 2026-12-22 (minor)
 - Match on filter in Review songs: ISRC, Song name, Movie name, Composer, Lyricist, Singer, Label, Year – compared with the main version; fixed: ISRC match counted every song, filtered list still showed name/ISRC questions, counts did not follow the list
 

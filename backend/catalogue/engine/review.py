@@ -273,11 +273,13 @@ def families(cases):
     return {"joins": joins, "mains": mains, "rows": rows, "isrcs": isrcs}
 
 
-CLASSES = ("exact", "version", "deleted")
+CLASSES = ("exact", "version", "deleted", "not_ours")
 # v2.0: the sections of step 2 – Original (stored as "exact": one row in the LNV), Other version (a row of its own),
 # Deleted (out of the LNV). A v1.8 "possible" is an other version: a row of its own as well.
 LEGACY_CLASSES = {"possible": "version"}
-CLASS_NAMES = {"exact": "Original", "version": "Other version", "deleted": "Deleted"}
+# v3.3.0: Not our client – out of the client's LNV like Deleted, each one a row of the download's "Not our client" sheet
+CLASS_NAMES = {"exact": "Original", "version": "Other version", "deleted": "Deleted", "not_ours": "Not our client"}
+OUT_CLASSES = ("deleted", "not_ours")
 # v2.2: what kind of version a match in Other version is – picked from its title on the screen, changed by the reviewer
 # there; kept in the class decision's data ("type") and written into "Checked as" ("Other version · Lofi")
 VERSION_KINDS = ("Lofi", "Remix", "Remake", "Male version", "Female version", "Slowed / Reverb", "Reprise", "Unplugged / Acoustic",
@@ -419,6 +421,7 @@ def export_plan(cases, decisions, fam):
       version   (Other version) one row each, right under it, the main version's title in "Main version title"; a
                 recording beside no LNV row gets a new row
       deleted   out of the LNV: the LNV row leaves the file ("delete"), a recording gets no row
+      not_ours  (v3.3.0, Not our client) out of the LNV like deleted – and listed in "not_ours" (the download's sheet)
     Rows nobody checked stay as they are (after the checked ones).
     Returns {"keep": {row: {"drop", "names", "isrcs", "family"}}, "rank": {row: 0 | 1 | 2}, "rows": {row: song name key},
     "solo": {recording id: class}, "isrc_rank": {isrc: rank}, "checked": {row: section}, "isrc_checked": {isrc: section},
@@ -446,7 +449,7 @@ def export_plan(cases, decisions, fam):
         if k in mains:
             by_fam.setdefault(k, []).append(c)
     out = {"keep": {}, "rank": {}, "rows": {}, "solo": {}, "isrc_rank": {}, "checked": {}, "isrc_checked": {}, "isrc_family": {}, "solo_rows": [],
-           "delete": [], "gone": set(), "films": {}}
+           "delete": [], "gone": set(), "films": {}, "not_ours": []}
     # v2.5.13: the new rows of the matches a song name turned down – a song sent to a new row, a version given a row of
     # its own – are that name's (the Completed songs download): its name as the screen has it (a song of versions only
     # whose own name has no other song: the shorter name it would have joined)
@@ -485,8 +488,10 @@ def export_plan(cases, decisions, fam):
         cls = {row: classes.get(f"class:{row}") for row in hits}
         exact = sorted((r for r, x in cls.items() if x == "exact"), key=lambda r: first(f"class:{r}", r))
         for row, x in cls.items():
-            if x == "deleted":
+            if x in OUT_CLASSES:
                 out["delete"].append(row)
+                if x == "not_ours":
+                    out["not_ours"].append({"row": row, "song": main.get("title") or k, "what": "LNV row", "fields": hits[row]["lnv"].get("fields") or {}})
                 continue
             if x == "version":   # v2.5.9: its Alternate Film / album – the film / album names it does not keep
                 out["films"][row] = _films_of(hits[row])
@@ -495,7 +500,7 @@ def export_plan(cases, decisions, fam):
             if x:   # checked: put in its section by the reviewer
                 out["checked"][row] = checked_as(x, kinds.get(f"class:{row}"))
         # the LNV row the song's other recordings name as their original: the Original row, else the main version's own
-        home = exact[0] if exact else next((r for r in main.get("rows") or [] if r in hits and cls.get(r) != "deleted"), None)
+        home = exact[0] if exact else next((r for r in main.get("rows") or [] if r in hits and cls.get(r) not in OUT_CLASSES), None)
         # the recordings beside no LNV row: a row of their own as a version, none (deleted), or – put in Original – the
         # Original row takes their title and ISRC
         solos = [r for c in cs for r in c["muso"] if r.get("in") and r.get("id") is not None and r.get("part") == "version"
@@ -511,8 +516,10 @@ def export_plan(cases, decisions, fam):
         for r in solos:
             x = classes.get(f"class:m{r['id']}")
             out["solo"][r["id"]] = x
-            if x == "deleted":
+            if x in OUT_CLASSES:
                 out["gone"].add(r["id"])
+                if x == "not_ours":
+                    out["not_ours"].append({"row": None, "song": main.get("title") or k, "what": "recording beside no LNV row", "fields": r.get("fields") or {}})
                 continue
             if x == "exact" and (exact or lead):
                 merged.append(r)

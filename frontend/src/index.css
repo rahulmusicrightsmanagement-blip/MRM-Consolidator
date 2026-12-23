@@ -3908,7 +3908,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .mw { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .mw-l { font-size: 0.875rem; color: var(--muted); }
 .mw-l b { color: var(--text); font-weight: 650; }
-.fam-main-head .mw .cls-btns { flex-wrap: nowrap; }
+.fam-main-head .mw .cls-btns { flex-wrap: wrap; }   /* v3.3.0: four buttons now – they wrap rather than spill out */
 .fam-main-head .mw .cls-btn { padding-block: 3px; }
 .fx-yes .fx-main .mw { flex-direction: column; align-items: stretch; }
 .fx-yes .fx-main .mw .cls-btns { flex-direction: column; }
@@ -4434,3 +4434,16 @@ small.ir-chk { display: flex; margin-top: 4px; font-size: 0.8125rem; }   /* v3.0
 .rvc td:hover .fe-btn.pen, .rvc td .fe-btn.pen:focus-visible { opacity: 1; }
 .rvc td.rvc-edited .fe-text { color: var(--violet); font-weight: 650; }
 .rvc td .mf-was { margin-top: 4px; }
+
+/* v3.3.0 – every answer a button of its own (New row to LNV · Also a version of · Map to another song), Not our client,
+   and "Match on" ordering a song's matches beside Copy details */
+.cls-btn.act { border-style: dashed; color: var(--text); }
+.cls-btn.act.on { border-style: solid; border-color: var(--brand); color: var(--brand); }
+.cls-btn.not_ours:hover:not(:disabled) { border-color: var(--warn); color: var(--warn); }
+.cls-btn.on.not_ours { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+.fam-count.notours { color: var(--warn); background: var(--warn-bg); }
+#fam-notours .fam-sec-head h4 { color: var(--warn); }
+.fx-order-hit { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 7px; border-radius: 99px; font-size: 0.78125rem; font-weight: 600;
+  color: var(--good); background: var(--good-bg); white-space: nowrap; }
+.fam-sec-head .fam-order { flex: none; }
+.fam-main-head .mw { min-width: 0; flex: 0 1 auto; justify-content: flex-end; }

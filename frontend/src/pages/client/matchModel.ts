@@ -8,10 +8,13 @@ import { shownOf } from './reviewModel'
  *  version (remix, lofi …: a row of its own) or Deleted (out of the LNV). Nothing goes into a section by itself – the
  *  main version's ISRC is only a suggestion. */
 
-export const CLASSES: MatchClass[] = ['exact', 'version', 'deleted']
-export const CLASS_NAME: Record<MatchClass, string> = { exact: 'Original', version: 'Other version', deleted: 'Deleted' }
+export const CLASSES: MatchClass[] = ['exact', 'version', 'not_ours', 'deleted']
+/** v3.3.0: "Not our client" – out of the client's LNV like Deleted, but kept: on the download's "Not our client" sheet. */
+export const CLASS_NAME: Record<MatchClass, string> = { exact: 'Original', version: 'Other version', not_ours: 'Not our client', deleted: 'Deleted' }
+/** Out of the LNV: the sections whose rows leave the client's LNV (deleted, or not the client's). */
+export const isOut = (x: MatchClass | null | undefined) => x === 'deleted' || x === 'not_ours'
 /** A section saved by v1.8 (Possible match) is an other version now: a row of its own, as before. */
-export const savedClass = (x: string | null | undefined): MatchClass | null => x === 'possible' ? 'version' : x === 'exact' || x === 'version' || x === 'deleted' ? x : null
+export const savedClass = (x: string | null | undefined): MatchClass | null => x === 'possible' ? 'version' : x === 'exact' || x === 'version' || x === 'deleted' || x === 'not_ours' ? x : null
 /** The decision a section is saved under: an LNV row, or a recording beside no LNV row. */
 export const rowClassKey = (row: number) => `class:${row}`
 export const recClassKey = (id: number) => `class:m${id}`
@@ -127,3 +130,19 @@ export function sharesField(fl: string, a: CaseRecord, b: CaseRecord): boolean {
 export function matchesOn(main: CaseRecord | null | undefined, rows: CaseRecord[]): Record<MatchOn, boolean> {
   return Object.fromEntries(MATCH_ON.map(({ key, field }) => [key, !!main && rows.some((r) => sharesField(field, main, r))])) as Record<MatchOn, boolean>
 }
+
+/** v3.3.0: "Match on" moved from the song list to the song's tables (beside Copy details): it orders a song's matches –
+ *  the ones sharing that field with the main version first, then the others, each part in its own order. (Song A with
+ *  sa1…sa6, sa3 + sa4 with A's ISRC: ISRC match gives sa3, sa4, sa1, sa2, sa5, sa6.) 'all': as they are. */
+export function orderByMatch<T>(items: T[], on: FactFilter, main: CaseRecord | null | undefined, recOf: (x: T) => CaseRecord | null | undefined): T[] {
+  const m = MATCH_ON.find((x) => x.key === on)
+  if (!m || !main) return items
+  const hit = items.map((x) => { const r = recOf(x); return !!r && sharesField(m.field, main, r) })
+  return [...items.filter((_, i) => hit[i]), ...items.filter((_, i) => !hit[i])]
+}
+/** How many of these records share the field with the main version (the counts of the order dropdown). */
+export const matchCount = (on: MatchOn, main: CaseRecord | null | undefined, recs: (CaseRecord | null | undefined)[]) => {
+  const m = MATCH_ON.find((x) => x.key === on)!
+  return main ? recs.filter((r) => !!r && sharesField(m.field, main, r)).length : 0
+}
+export const isFactFilter = (x: unknown): x is FactFilter => x === 'all' || MATCH_ON.some((m) => m.key === x)
