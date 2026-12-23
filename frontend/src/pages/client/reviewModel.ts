@@ -45,7 +45,10 @@ export const pickItem = (k: string, v: string | string[], recs: CaseRecord[], ln
   if (lnv && list(lnv.fields[f]).length && exact(lnv.fields[f])) return { key: k, choice: 'lnv', data: { value: v } }
   const ipi = [lnv, ...recs].map((r) => ipiOf(r, f)).find((x) => x && exact(x.names))
   if (ipi) return { key: k, choice: 'ipi', data: { value: v, ipis: ipi.ids } }
-  return { key: k, choice: isFrom(recs, f, v) ? 'muso' : 'custom', data: { value: v } }
+  // v3.3.1: a value the reviewer typed – here, or as a correction of the DSP's – is kept as typed (custom): the IPI / CAE
+  // list only suggests while it is typed, it never changes it
+  const typed = NAME_FIELDS.has(f) && recs.some((r) => !!r.edited && f in r.edited && list(r.fields[f]).length > 0 && key(r.fields[f]) === key(v))
+  return { key: k, choice: !typed && isFrom(recs, f, v) ? 'muso' : 'custom', data: { value: v } }
 }
 
 export function draftOf(c: ReviewCase, saved: Record<string, string | string[]> = {}): Draft {

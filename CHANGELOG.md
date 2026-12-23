@@ -1,5 +1,14 @@
 # MRM changelog
 
+## 3.3.3 – 2026-12-23 (patch)
+- Version set to 3.3.3 (same features as 3.3.2)
+
+## 3.3.2 – 2026-12-23 (patch)
+- Not our client moves the song out of the LNV at once – no confirmation
+
+## 3.3.1 – 2026-12-23 (patch)
+- Names typed by hand (singer, composer, lyricist, publisher) are kept as typed – the IPI / CAE list only suggests; uploaded LNV, Muso and IPRS names still take the list's name
+
 ## 3.3.0 – 2026-12-23 (minor)
 - Match on moved beside Copy details – orders a song's matches (and Copy details) by ISRC, song name …, both stages; Where does it go? gets New row to LNV, Also a version of, Map to another song as buttons (no Not this song) and Not our client – out of the LNV, a Not our client sheet in the download, a Not our client tab at the top
 

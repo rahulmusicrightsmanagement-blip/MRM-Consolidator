@@ -150,7 +150,8 @@ class OneRowTests(SimpleTestCase):
 
 
 class StageNameTests(SimpleTestCase):
-    """Muso and the LNV write stage names (PP): the LNV gets the member's real name (PA) – a value picked from Muso, or typed."""
+    """Muso and the LNV write stage names (PP): the LNV gets the member's real name (PA) – a value picked from Muso (v3.3.1:
+    never one typed)."""
 
     def test_a_name_picked_goes_in_as_the_list_has_it(self):
         index = Index([
@@ -166,5 +167,6 @@ class StageNameTests(SimpleTestCase):
         head = [str(c.value or "").strip() for c in ws[1]]   # (v2.2.1: the LNV Final Format's names, 'Singer Name 1 ' too)
         at = lambda r, h: ws.cell(r, head.index(h) + 1).value
         self.assertEqual((at(2, "Singer Name 1"), ws.cell(2, head.index("Singer Name 1") + 2).value), ("Ram Krishna", 111111111))   # (its CAE: the next column)
-        self.assertEqual(at(3, "Composer Name 1"), "Ram Krishna")
-        self.assertNotIn("RK", [c.value for r in ws.iter_rows() for c in r])
+        # v3.3.1: a name the reviewer typed stays as typed – the IPI / CAE list only suggests while it is typed
+        self.assertEqual(at(3, "Composer Name 1"), "RK")
+        self.assertNotEqual(at(2, "Singer Name 1"), "RK")

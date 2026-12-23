@@ -2,6 +2,17 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.3.3': [
+    'Version number only – the same as 3.3.2.',
+  ],
+  '3.3.2': [
+    'Not our client moves the song out of the LNV at once – no confirmation. Put back undoes it.',
+  ],
+  '3.3.1': [
+    'Fixed: a name you type (singer, composer, lyricist, publisher) stays as typed.',
+    'The IPI / CAE list suggests as you type: pick one (its IPI comes too) or keep your own.',
+    'Names in uploaded LNV, Muso and IPRS files still get the IPI / CAE list’s name.',
+  ],
   '3.3.0': [
     'Match on moved from the song list to the song – beside Copy details (To check, Other version).',
     'It orders the matches: ISRC match puts the ones with the main version’s ISRC first.',
