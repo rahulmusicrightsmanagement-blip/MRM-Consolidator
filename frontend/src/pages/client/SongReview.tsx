@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Eye, Link2, Lock, LockOpen, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Ban, Check, CheckCheck, ChevronRight, CircleCheck, CircleDot, Circle, Clock, Download, Ellipsis, Eye, Link2, Lock, LockOpen, ListMusic, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { ConfirmDialog, Dropdown, Guide, InfoTip, LockToggle, ResizeHandle, popupsOpen } from '../../components/ui'
 import { LIST_W, SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../../lib/peek'
@@ -21,9 +21,7 @@ import { Act, Block, Compare, Kbd, Legend, LnvCard, LnvRowDetails, MainCard, Map
   differs, targetsOf, useKeys, useStored, value } from './CaseParts'
 import type { Col, Spot, Target, TitleLine } from './CaseParts'
 import { logContext, songRef, withLog } from './changeLog'
-import { CaseLinks, FamilyView, NO_PENDING, NewRowAlts, linkCasesOf, SaveBar, STATUS, StatusChip, TypedCard, atNow, checkedIn, classesNow, familyKey, familiesOf, familyFacts, caseFacts, holdsOf, inFamilies, openOf, pendingCount, pendingItems, progressOf, stripSaved, toCheck } from './Families'
-import { FACT_NAME, MATCH_ON } from './matchModel'
-import type { FactFilter } from './matchModel'
+import { CaseLinks, FamilyView, NO_PENDING, NewRowAlts, linkCasesOf, SaveBar, STATUS, StatusChip, TypedCard, atNow, checkedIn, classesNow, familyKey, familiesOf, holdsOf, inFamilies, openOf, pendingCount, pendingItems, progressOf, stripSaved, toCheck } from './Families'
 import type { Family, Holds, Pending, Status } from './Families'
 import { MusoContext } from './EditParts'
 import type { MusoEditing } from './EditParts'
@@ -157,9 +155,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   const today = useMemo(() => doneToday(d.completed_at), [d.completed_at])
   const isTodays = (f: Family) => today.has(familyKey(f))
   const statusOf = (f: Family) => progressOf(pending, f, completed)
-  // v3.2.0: the "Match on" filter – the songs whose LNV rows share the ISRC, the song name, the movie, a composer, a
-  // lyricist, a singer, the label or the year with the main version (the songs outside the families too)
-  const [fact, setFact] = useState<FactFilter>('all')
+  // (v3.3.0: "Match on" left the song list – it orders a song's matches now, beside Copy details)
   const familyOf = useMemo(() => new Map(families.flatMap((f) => f.cases.map((c) => [c.id, f] as const))), [families])
   // every save says what it did, in plain words, for the Undo section
   const ctx = useMemo(() => logContext(d, familyOf), [d, familyOf])
@@ -240,8 +236,6 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   // v2.5.15: the songs a match can be linked to besides the song names: Not in the LNV, New row
   const linkCases = useMemo(() => linkCasesOf(loose, gone), [loose, gone])
   const others = useMemo(() => d.cases.filter((c) => c.kind === 'names' || c.kind === 'twice'), [d])
-  const factsBy = useMemo(() => new Map([...families.map((f) => [f.id, familyFacts(f)] as const), ...others.map((c) => [c.id, caseFacts(c)] as const)]), [families, others])
-  const hasFact = (id: string, k: FactFilter) => k === 'all' || !!factsBy.get(id)?.[k]
   // the songs the app matched exactly: what a recording can be mapped onto
   const targets = useMemo(() => targetsOf(d.cases, (c) => matchOf(c) === 'exact'), [d])
 
@@ -255,7 +249,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   }, [d])
   const isDone = (c: ReviewCase) => done[keyOf(c)] ?? c.done
   // the Saved tab: every answer the reviewer gave, newest first – this session's at once, before the reload
-  const [view, setView] = useState<'review' | 'saved' | 'undo'>('review')
+  const [view, setView] = useState<'review' | 'saved' | 'undo' | 'notours'>('review')
   const showSaved = () => { void commit(); setView('saved') }
   // the Undo section, at the song it was opened from
   const [undoSong, setUndoSong] = useState<string | null>(null)
@@ -281,16 +275,6 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   // under "Left to check" until its last match is answered
   const fits = (st: Status, todays: boolean) => show === 'all' || (show === 'todo' ? st !== 'done' && st !== 'complete' : show === 'new' ? st === 'todo'
     : show === 'today' ? st === 'complete' && todays : st === show)
-  // v3.2.0: "Match on" counts what the list holds now – its search, Which songs, Order – each choice's songs
-  const songPool = useMemo(() => {
-    if (section !== 'songs') return { fs: [] as Family[], os: [] as ReviewCase[] }
-    const s = norm(q), only = onlyLeft(sort)
-    return {
-      fs: families.filter((f) => (!s || norm(f.title).includes(s) || f.cases.some((c) => hitIn(c, s))) && fits(statusOf(f).status, isTodays(f)) && (!only || left(f) === only)),
-      os: only ? [] : others.filter((c) => (!s || hitIn(c, s)) && fits(isDone(c) ? 'done' : 'todo', false)),
-    }
-  }, [d, q, section, show, sort, done, pending, families, others, today])   // eslint-disable-line react-hooks/exhaustive-deps
-  const factCount = (k: FactFilter) => songPool.fs.filter((f) => hasFact(f.id, k)).length + songPool.os.filter((c) => hasFact(c.id, k)).length
   const shown: Item[] = useMemo(() => {
     const s = norm(q)
     const hit = (c: ReviewCase) => hitIn(c, s)
@@ -303,9 +287,9 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
       const score = (f: Family) => sort === 'todo' ? left(f) : sort === 'least' ? (left(f) ? -left(f) : -Infinity) : 0
       const only = onlyLeft(sort)
       const fs = families.filter((f) => (!s || norm(f.title).includes(s) || f.cases.some(hit)) && keep(f.id, statusOf(f).status, isTodays(f))
-        && (f.id === selectedId || hasFact(f.id, fact)) && (!only || f.id === selectedId || left(f) === only))
+        && (!only || f.id === selectedId || left(f) === only))
         .sort((a, b) => sort === 'updated' ? at(b.id).localeCompare(at(a.id)) || byTitle(a.title, b.title) : (score(b) - score(a) || 0) || byTitle(a.title, b.title))
-      const os = only ? [] : others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c)) && (c.id === selectedId || hasFact(c.id, fact))).sort((a, b) => byTitle(a.title, b.title))
+      const os = only ? [] : others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c))).sort((a, b) => byTitle(a.title, b.title))
       return [...fs.map((f): Item => ({ id: f.id, f })), ...os.map((c): Item => ({ id: c.id, c }))]
     }
     if (section === 'newrow' || section === 'deleted') {   // answered, every one: nothing is left to check there
@@ -315,7 +299,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
     }
     const cs = loose.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c))).sort((a, b) => byTitle(a.title, b.title))
     return [...cs.map((c): Item => ({ id: c.id, c })), ...(!s && show === 'all' && d.lnv_only.length ? [{ id: 'lnv_only', lnvOnly: true }] : [])]
-  }, [d, q, section, show, sort, selectedId, done, pending, families, loose, others, newRows, deleted, typed, fact, factsBy, today])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d, q, section, show, sort, selectedId, done, pending, families, loose, others, newRows, deleted, typed, today])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- v2.6.0: one song, one person. The song on screen (and those with changes not saved yet) is kept for this user;
   // a song somebody else has open shows who has it, and the arrows go past it
@@ -327,7 +311,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   const takenBy = (x: Item) => heldBy(songOf(x)?.key)
   // with no song picked the list opens at its first free one – and stays there while the list is the same
   const first = useRef({ list: '', id: '' })
-  const sel = shown.find((x) => x.id === selectedId) ?? firstFree(shown, JSON.stringify([section, show, sort, fact, q]), (x) => !!takenBy(x), first)
+  const sel = shown.find((x) => x.id === selectedId) ?? firstFree(shown, JSON.stringify([section, show, sort, q]), (x) => !!takenBy(x), first)
   const at = sel ? shown.indexOf(sel) : -1
   const go = (delta: number) => { const x = shown[nextFree(shown, at, delta, (y) => !!takenBy(y))]; if (x && x !== sel) leave(() => setSelectedId(x.id)) }
   const waiting = useMemo(() => count ? withLog(pendingItems(pending, d), ctx).flatMap((it) => it.log?.songs ?? []) : [], [pending, d, ctx, count])
@@ -439,6 +423,22 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
     const q = others.find((x) => songRef(x).key === key)
     return q ? () => openCase(q) : null
   }
+  // ---- v3.3.0: Not our client – the matches put there (an LNV row, a recording beside none) and the whole songs answered
+  // so: out of the client's LNV, a row each on the download's "Not our client" sheet
+  const openFamily = (f: Family) => { setView('review'); setQ(''); setShow('all'); setSection('songs'); setSelectedId(f.id) }
+  const notOurs: NotOursRow[] = useMemo(() => [
+    ...families.flatMap((f) => [
+      ...(f.notOurs ?? []).map((g): NotOursRow => ({ key: g.key, song: f.title, what: `LNV row ${g.rows.join(', ')}`, title: value(g.lnv.fields.Title),
+        film: value(g.lnv.fields['Film / album']), isrc: list(g.lnv.fields.ISRC).join(' | '), by: 'You', open: () => openFamily(f) })),
+      ...f.solos.filter((x) => x.cls === 'not_ours').map((x): NotOursRow => ({ key: x.key, song: f.title, what: `${d.source} recording · beside no LNV row`, title: value(x.r.fields.Title),
+        film: value(x.r.fields['Film / album']), isrc: list(x.r.fields.ISRC).join(' | '), by: 'You', open: () => openFamily(f) })),
+    ]),
+    ...d.cases.filter((c) => c.kind !== 'names' && c.kind !== 'twice' && draftOf(c, d.picks).choice === 'not_ours').map((c): NotOursRow => {
+      const r = c.muso.find((x) => x.part === 'original') ?? c.muso[0]
+      return { key: keyOf(c), song: c.title, what: `The whole song${c.muso.length > 1 ? ` · ${c.muso.length} recordings` : ''}`, title: r ? value(r.fields.Title) : c.title,
+        film: r ? value(r.fields['Film / album']) : '', isrc: r ? list(r.fields.ISRC).join(' | ') : '', by: c.answer.by === 'you' ? 'You' : 'App', open: () => openCase(c) }
+    }),
+  ], [families, d])   // eslint-disable-line react-hooks/exhaustive-deps
   // ---- how far the song names are: what is pending and what is done, at a glance
   // (v2.5.11: with the matches – the versions – checked in the completed songs, and in those completed today)
   const states = families.reduce((t, f) => {
@@ -492,6 +492,8 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
         <button type="button" className={view === 'review' ? 'on' : ''} onClick={() => setView('review')}>Review songs<span>{n(d.cases.filter((c) => !c.auto && !isDone(c)).length)} open</span></button>
         <button type="button" className={`rv-view-saved ${view === 'saved' ? 'on' : ''}`} onClick={showSaved} title="Every saved answer and what it puts into the LNV">
           <Check size={14} />Saved to the LNV<span key={saved.length} className="rv-bump">{n(saved.length)}</span></button>
+        <button type="button" className={`rv-view-notours ${view === 'notours' ? 'on' : ''}`} onClick={() => { void commit(); setView('notours') }}
+          title="Every song marked Not our client – out of the client’s LNV, a row each on the download’s “Not our client” sheet"><Ban size={14} />Not our client<span>{n(notOurs.length)}</span></button>
         <button type="button" className={`rv-view-undo ${view === 'undo' ? 'on' : ''}`} onClick={() => showUndo(null)} title="Every change, song by song – undo any of them"><Undo2 size={14} />Undo</button>
         <SaveBar count={count} busy={flushing} flush={() => { void commit() }} />
         {(() => { const steps = <Steps steps={[
@@ -594,7 +596,8 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
       </div>}
       </div>
 
-      {view === 'undo' ? <UndoView key={undoSong ?? ''} song={undoSong} flush={() => commit()} act={act} version={d} /> : view === 'saved' ? <SavedView saved={saved} d={d} open={openCase} undo={(c) => answer(c, null, false)} flush={() => commit()} /> :
+      {view === 'undo' ? <UndoView key={undoSong ?? ''} song={undoSong} flush={() => commit()} act={act} version={d} /> : view === 'saved' ? <SavedView saved={saved} d={d} open={openCase} undo={(c) => answer(c, null, false)} flush={() => commit()} />
+        : view === 'notours' ? <NotOursView rows={notOurs} source={d.source} flush={() => commit()} /> :
       <div className={`sm-review ${listLock ? 'locked' : 'auto'} ${!listLock && listPeek.open ? 'peek' : ''} ${listLock && listW ? 'sized' : ''}`}
         style={listLock && listW ? { '--list-w': `${listW}px` } as React.CSSProperties : undefined}>
         <div className="sm-dock" ref={dockRef} {...(listLock ? {} : listPeek.handlers)}>
@@ -625,11 +628,6 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
                 ...(section === 'songs' ? [{ value: 'complete' as const, label: <DoneOpt name="Completed" songs={states.complete} versions={states.completeV} />, hint: 'Saved to the LNV after the preview' },
                   { value: 'today' as const, label: <DoneOpt name="Completed today" songs={states.today} versions={states.todayV} />, hint: `Saved to the LNV today (this computer’s date) · ${n(addedToday)} song${addedToday === 1 ? '' : 's'} added today` }] : []),
               ]} />}
-              {section === 'songs' && <Dropdown<FactFilter> className="rv-dd rv-fact" label="Match on" value={fact} onChange={(v) => { setFact(v); leave(() => setSelectedId(null)) }}
-                shown={<>{fact === 'all' ? 'Any match' : `${FACT_NAME[fact]} ${n(factCount(fact))}`}</>} options={[
-                  { value: 'all', label: <ListOpt name="Any match" count={factCount('all')} />, hint: 'Every song in the list – the others compare its LNV rows with its main version' },
-                  ...MATCH_ON.map((m) => ({ value: m.key, label: <ListOpt name={m.name} count={factCount(m.key)} />, hint: m.hint })),
-                ]} />}
               <Dropdown className="rv-dd" label="Order" value={sortShown} onChange={(v) => { setSort(v); if (onlyLeft(v)) leave(() => setSelectedId(null)) }}
                 options={sorts.map(([id, label]) => ({ value: id, label: onlyLeft(id) ? <ListOpt name={label} count={leftCount(onlyLeft(id))} /> : label,
                   ...(SORT_HINT[id] ? { hint: SORT_HINT[id] } : {}), ...(id === 'left1' ? { sep: true } : {}) }))} />
@@ -664,6 +662,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
                       <span className="sm-item-text">
                         <b>{f.title}</b>
                         <small><span className="li-n exact">Original {n(o.exact)}</span>{o.version > 0 && <span className="li-n version">Other {n(o.version)}</span>}
+                          {o.notOurs > 0 && <span className="li-n deleted" title="Not our client – out of the LNV">Not ours {n(o.notOurs)}</span>}
                           {o.deleted > 0 && <span className="li-n deleted">Deleted {n(o.deleted)}</span>}
                           {pr.left > 0 && <span className="rv-verdict">{n(pr.left)} to check</span>}</small>
                         <span className="li-st"><StatusChip small status={pr.status} done={pr.done} total={pr.total} />
@@ -1313,6 +1312,47 @@ function LnvOnly({ d }: { d: Step1 }) {
 /** Everything saved, newest first, and what each answer puts into the LNV sheet – grouped by what it does. Saved
  *  means answered: by the reviewer, or the app's own answer that goes into the LNV as it is. Each line opens its song,
  *  and the reviewer's own answers can be taken back here. */
+/** v3.3.0: one line of the "Not our client" view – a match, a recording or a whole song marked Not our client. */
+type NotOursRow = { key: string; song: string; what: string; title: string; film: string; isrc: string; by: 'You' | 'App'; open: () => void }
+/** v3.3.0: every song marked Not our client – out of the client's LNV; the download has them on a sheet of their own. */
+function NotOursView({ rows, source, flush }: { rows: NotOursRow[]; source: string; flush: () => Promise<boolean> }) {
+  const { clientId } = useClient()
+  const [q, setQ] = useState('')
+  const s = norm(q)
+  const mine = rows.filter((x) => !s || norm(`${x.song} ${x.title} ${x.film} ${x.isrc}`).includes(s))
+  return (
+    <div className="rv-saved rv-notours">
+      <div className="rv-saved-top">
+        <div className="rv-saved-sum">
+          <span><b>{n(rows.length)}</b>marked Not our client</span>
+          <span className="muted">Out of the client’s LNV – each is a row of the <b>Not our client</b> sheet in the downloaded LNV.</span>
+          <span className="grow" />
+          <Stage1Download clientId={clientId} before={flush} primary label="Download the LNV – with its Not our client sheet" />
+        </div>
+        <div className="rv-saved-tools">
+          <label className="cs-search sm-search"><Search size={15} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a song marked Not our client…" /></label>
+        </div>
+      </div>
+      <div className="rv-saved-body">
+        {!mine.length ? <p className="sm-list-none">{rows.length ? 'Nothing matches.' : <>No song marked Not our client yet.<br /><small>Press <b>Not our client</b> under a match (Where does it go?) – it shows up here.</small></>}</p> : (
+          <section className="rv-saved-group">
+            <table className="rv-versions">
+              <thead><tr><th>Song</th><th>What</th><th>Title</th><th>Film / album</th><th>ISRC</th><th>By</th><th /></tr></thead>
+              <tbody>{mine.map((x) => (
+                <tr key={x.key}>
+                  <td><button type="button" className="rv-ver-open" onClick={x.open}><b>{x.song}</b></button></td>
+                  <td className="nowrap">{x.what}</td>
+                  <td>{x.title}</td><td>{x.film || <span className="muted">—</span>}</td><td className="mono">{x.isrc || <span className="muted">—</span>}</td>
+                  <td className="nowrap"><span className={`rv-by ${x.by === 'You' ? 'you' : ''}`}>{x.by}</span></td>
+                  <td className="nowrap"><button type="button" className="rv-text-btn" onClick={x.open} title={`Open the song – press the lit Not our client to check it again (${source} vs LNV)`}>Open</button></td>
+                </tr>))}</tbody>
+            </table>
+          </section>)}
+      </div>
+    </div>
+  )
+}
+
 function SavedView({ saved, d, open, undo, flush }: {
   saved: { c: ReviewCase; draft: Draft; at: number; you: boolean }[]; d: Step1; open: (c: ReviewCase) => void; undo: (c: ReviewCase) => void
   /** save what still waits in the queue – before the download, so the file has every answer */

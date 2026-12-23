@@ -5,7 +5,7 @@ Never written over: a cell the LNV has a value in (titles, films, ISRCs, CAEs, s
 it differs and the reviewer keeps it, joins the row's Alternate Work / Alternate Movie Name. An IPRS version the LNV
 lacks gets a new row under its song's last row (green); a work the LNV lacks, put on a new row, goes at the end.
 """
-from .export import ADDED_FILL, FILLED_FILL, NAMES_NOTE, _cae, _column_named, _final_format, _put, _write_iprs_work, case_names
+from .export import ADDED_FILL, FILLED_FILL, NAMES_NOTE, _cae, _column_named, _final_format, _put, _write_iprs_work, case_names, not_ours_sheet
 from .iprs_review import ISRC_REMARK, NEED_REG, PEOPLE, _shares, chosen_alt, edits_of, same_title
 from . import typed
 from .master import read_layout
@@ -167,12 +167,17 @@ def write_final(path, master, iprs, built):
                 fill(r, b["fields"].get(key), value)
 
     new_rows = []   # (after row, work no, place)
+    not_ours = []   # v3.3.0: the IPRS works marked Not our client – a row each on the "Not our client" sheet
     for no, col in built["works"].items():
         p, w = col["place"], works[no]
         if not p:
             continue
         if p["to"] == "not_ours":
-            changes.append([None, w["title"], "Not the client’s", f"IPRS work {no} – left out"])
+            changes.append([None, w["title"], "Not our client", f"IPRS work {no} – left out, on the 'Not our client' sheet"])
+            names = lambda k: [c.get("name") for c in w.get(k) or [] if c.get("name")]
+            not_ours.append({"row": None, "song": w.get("title") or "", "what": f"IPRS work {no}",
+                             "fields": {"Title": w.get("title"), "Film / album": w.get("production"), "ISRC": isrc_list(w.get("isrc") or ""),
+                                        "Composer": names("composers"), "Lyricist": names("authors"), "Publisher": names("publishers")}})
             continue
         if p["to"] == "new" or (p["to"] == "version" and not p.get("row")):
             new_rows.append((p, no))
@@ -316,7 +321,11 @@ def write_final(path, master, iprs, built):
         changes.append([None, "", "Names", f"{cased} {NAMES_NOTE}"])
     changes, own = _final_format(ws, last, changes)
     changes.insert(0, [None, "", "Colours", "Yellow: filled from IPRS (a cell that was blank) · Green: a row added from IPRS"])
-    return ws.save(changes, ["LNV row", "Title", "Change", "Detail"], (10, 45, 22, 90), log_name="MRM changes IPRS", extra=own or details)
+    # v3.3.0: the stage 1 LNV's "Not our client" sheet (when it has one) stays as it is; the IPRS works marked so get their own
+    sheet = not_ours_sheet(not_ours, "IPRS")
+    if sheet:
+        sheet["name"] = "Not our client IPRS"
+    return ws.save(changes, ["LNV row", "Title", "Change", "Detail"], (10, 45, 22, 90), log_name="MRM changes IPRS", extra=[x for x in (own or details, sheet) if x] or None)
 
 
 def _num(v):

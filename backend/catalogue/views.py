@@ -1648,6 +1648,19 @@ def _dsp_part(decisions, master, dsp, clean):
     _new_row_alts(part, decisions)
     # Deleted in step 2: the LNV row leaves the file
     part["delete"] = sorted(set(plan["delete"]))
+    # v3.3.0: Not our client – the matches put there (out of the file like Deleted) and the whole songs answered so: a
+    # row each on the download's "Not our client" sheet
+    whole = []
+    for c in step["cases"]:
+        if c["kind"] in ("names", "twice") or c["answer"].get("choice") != "not_ours":
+            continue
+        recs = [r for r in c["muso"] if r.get("in")] or c["muso"]
+        orig = next((r for r in recs if r.get("part") == "original"), recs[0] if recs else None)
+        if orig:
+            isrcs = list(OrderedDict.fromkeys(i for r in recs for i in (r["fields"].get("ISRC") or [])))
+            whole.append({"row": None, "song": c.get("title") or "", "what": "whole song" + (f" · {len(recs)} recordings" if len(recs) > 1 else "")
+                          + (" (the app's answer)" if c["answer"].get("by") != "you" else ""), "fields": {**orig["fields"], "ISRC": isrcs}})
+    part["not_ours"] = plan.get("not_ours", []) + whole
     # the Original's one row: its other rows go, their titles join its Alternative Work Name, their ISRCs its ISRC cell
     part["merge"], part["links"] = {}, {}
     for keep, m in plan["keep"].items():

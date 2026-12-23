@@ -2,6 +2,15 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.3.0': [
+    'Match on moved from the song list to the song – beside Copy details (To check, Other version).',
+    'It orders the matches: ISRC match puts the ones with the main version’s ISRC first.',
+    'Copy details lists the rows in that same order. Same in LNV vs IPRS (Tunecode, ISWC, ISRC, Title).',
+    '“Not this song” is gone: New row to LNV, Also a version of, Map to another song are buttons now.',
+    'Where does it go? gets Not our client too – between Map to another song and Delete.',
+    'Not our client: out of the client’s LNV – each on a “Not our client” sheet in the downloaded LNV.',
+    'New tab at the top: Not our client – every song marked so, in both stages.',
+  ],
   '3.2.0': [
     'Review songs · Match on: ISRC, Song name, Movie name, Composer, Lyricist, Singer, Label, Year.',
     'Each compares the song’s LNV rows with its main version – like the “match” chip on a row.',

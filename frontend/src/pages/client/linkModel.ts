@@ -88,7 +88,7 @@ export function linkedTo(me: string, skip: string | null, families: Family[], vo
   const out: LinkedIn[] = []
   if (!vo || !Object.keys(vo).length) return out
   const has = (keys: string[]) => !!linkedOf(vo, keys)?.songs.includes(me)
-  const SECTION: Record<string, string> = { exact: 'Original', version: 'Other version', deleted: 'Deleted' }
+  const SECTION: Record<string, string> = { exact: 'Original', version: 'Other version', not_ours: 'Not our client', deleted: 'Deleted' }
   for (const x of families) {
     if (x.id === skip) continue
     const orig = originalGroupOf(x)

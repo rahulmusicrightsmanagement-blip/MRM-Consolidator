@@ -1162,8 +1162,46 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         changes.append([None, "", "Names", f"{cased} {NAMES_NOTE}"])
     # v2.2.1: the LNV Final Format – its columns in its order; the app's own columns on a sheet of their own
     changes, details = _final_format(ws, last, changes)
+    # v3.3.0: the songs marked Not our client in step 2 – out of the client's LNV, a row each on a sheet of their own
+    not_ours = not_ours_sheet((dsp or {}).get("not_ours") or [], (dsp or {}).get("source") or "Muso")
+    if not_ours:
+        changes.append([None, "", "Not our client", f"{len(not_ours['rows'])} song{'' if len(not_ours['rows']) == 1 else 's'} marked Not our client in step 2 – "
+                        f"out of this LNV, listed on the '{NOT_OURS_NAME}' sheet"])
     changes.insert(0, [None, "", "Colours", " · ".join(f"{name}: {means}" for _, _, name, means in COLOURS)])
-    return ws.save(changes, ["LNV row", "Title", "Change", "Detail"], (10, 45, 22, 90), log_name=log_name, extra=details)
+    return ws.save(changes, ["LNV row", "Title", "Change", "Detail"], (10, 45, 22, 90), log_name=log_name,
+                   extra=[x for x in (details, not_ours) if x] or None)
+
+
+# v3.3.0: the download's "Not our client" sheet – one row per match / song marked Not our client in step 2
+NOT_OURS_NAME = "Not our client"
+NOT_OURS_FIELDS = ("Title", "Film / album", "ISRC", "Composer", "Lyricist", "Singer", "Publisher", "Label", "Year")
+NOT_OURS_PEOPLE = {"Composer", "Lyricist", "Singer"}
+
+
+def not_ours_sheet(items, source="Muso"):
+    """The "Not our client" sheet ({"name", "header", "rows", "widths"}) – None when nothing is marked so. items:
+    [{"row": LNV row | None, "song", "what", "fields": {field: value | [values]}}], from review.export_plan and the whole
+    songs answered Not our client. Names as "Raju Singh" (every download)."""
+    if not items:
+        return None
+
+    def cell(field, v):
+        vals = [clean_text(x) for x in (v if isinstance(v, (list, tuple)) else [v]) if clean_text(x)]
+        vals = [name_case(x, company=field in ("Publisher", "Label")) if field in NOT_OURS_PEOPLE or field in ("Publisher", "Label") else x for x in vals]
+        return (" | " if field == "ISRC" else ", ").join(dict.fromkeys(vals))
+    rows, seen = [], set()
+    for it in items:
+        f = it.get("fields") or {}
+        key = (it.get("row"), cell("Title", f.get("Title")), cell("ISRC", f.get("ISRC")))
+        if key in seen:
+            continue
+        seen.add(key)
+        what = it.get("what") or ""
+        rows.append([it.get("row"), it.get("song") or "", "LNV row" if it.get("row") else f"{source} – {what}" if what else source,
+                     *(cell(fl, f.get(fl)) for fl in NOT_OURS_FIELDS)])
+    rows.sort(key=lambda r: (str(r[1]).lower(), r[0] or 1 << 30))
+    return {"name": NOT_OURS_NAME, "header": ["Row in the uploaded LNV", "Song", "Marked as", *NOT_OURS_FIELDS],
+            "rows": rows, "widths": (12, 34, 30, 34, 28, 26, 24, 24, 24, 24, 24, 8)}
 
 
 ARRANGE_COLUMNS = ("Main version row", "Main version title", "Row in the uploaded LNV", "Checked as")

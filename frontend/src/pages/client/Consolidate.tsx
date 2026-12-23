@@ -169,7 +169,7 @@ export default function Consolidate() {
             : !f.iprs ? <Empty>Drop the client's IPRS report on its box above: the stage 2 LNV is checked against it.</Empty>
             : <>
               <Guide id="step3-v3" title="Check the LNV against IPRS – song by song" steps={[
-                <>Each song of the stage 2 LNV – its <b>Original</b> row and its other versions – with the <b>IPRS works</b> beside it, as in Muso vs LNV. The app’s answer is outlined: take it, or put the work in <b>Original</b>, <b>Other version</b>, a <b>New row</b>, <b>Map</b> it to another song, or <b>Not the client’s</b>.</>,
+                <>Each song of the stage 2 LNV – its <b>Original</b> row and its other versions – with the <b>IPRS works</b> beside it, as in Muso vs LNV. The app’s answer is outlined: take it, or put the work in <b>Original</b>, <b>Other version</b>, a <b>New row</b>, <b>Map</b> it to another song, or <b>Not our client</b>.</>,
                 <>Each work shows the checks: tunecode on the LNV row, ISRCs, shares 25 · 25 · 50, the client’s CAE and share (<b>Client status</b>), the others (<b>General status</b>: Recredited with Less Share, Non-Member, Updated).</>,
                 <>Answer what only you can say: an IPRS title or album as an alternate one, an ISRC only IPRS has, a CAE the LNV lacks (also into the IPI / CAE list). The LNV’s own values are never written over. <b>Not in the LNV</b> lists the works the LNV lacks.</>,
               ]} />

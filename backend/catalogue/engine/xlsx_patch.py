@@ -400,7 +400,9 @@ class PatchSheet:
 
     def save(self, log_rows, log_header, log_widths, log_name="MRM changes", extra=None):
         """The workbook bytes: the first sheet with the changes, and a fresh sheet listing them. extra: one more sheet
-        before it – {"name", "header", "rows", "widths"} (v2.2.1: the MRM details)."""
+        before it – {"name", "header", "rows", "widths"} (v2.2.1: the MRM details) – or a list of them (v3.3.0: and the
+        Not our client sheet)."""
+        extras = [x for x in (extra if isinstance(extra, list) else [extra]) if x]
         with zipfile.ZipFile(self.path) as z:
             files = {i.filename: z.read(i.filename) for i in z.infolist() if not i.is_dir()}
         _drop_calc_chain(files)
@@ -411,7 +413,7 @@ class PatchSheet:
 
         # an earlier "MRM changes" sheet goes (this file may be a final LNV uploaded again) – and the MRM details
         # log_name None (v2.5.3): no change list – the file's own sheets only
-        for gone in ([log_name] if log_name else []) + ([extra["name"]] if extra else []):
+        for gone in ([log_name] if log_name else []) + [x["name"] for x in extras]:
             m = re.search(rf'<sheet\b[^>]*name="{re.escape(escape(gone))}"[^>]*/>', workbook)
             if not m:
                 continue
@@ -452,7 +454,7 @@ class PatchSheet:
             self._recolumn_notes(files, sheet_path)
 
         # the MRM details (when there are) and the change list as new sheets
-        for name, header, rows, widths in ([(extra["name"], extra["header"], extra["rows"], extra["widths"])] if extra else []) + ([(log_name, log_header, log_rows, log_widths)] if log_name else []):
+        for name, header, rows, widths in [(x["name"], x["header"], x["rows"], x["widths"]) for x in extras] + ([(log_name, log_header, log_rows, log_widths)] if log_name else []):
             n = 1
             while f"xl/worksheets/sheet{n}.xml" in files:
                 n += 1
