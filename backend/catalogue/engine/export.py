@@ -12,6 +12,7 @@ from openpyxl.utils import get_column_letter
 
 from . import review, typed
 from .dataclean import VERSION_RE, is_medley, other_films, person_key, phonetic, publisher_key, release_date, same_film, same_name, same_people, title_key
+from .ipi import typed_key
 from .iprs import SHARE_KEYS
 from .master import LINK_FIELDS, lnv_link, lnv_links, read_layout
 from .xlsx_patch import PatchSheet, compact
@@ -284,12 +285,13 @@ def _cae(ipi):
 IPI_GROUPS = {"authors": "Lyricist", "composers": "Composer", "singers": "Singer", "publishers": "Publisher"}
 
 
-def _listed(dsp, names, hints=frozenset()):
-    """Names (a DSP song's, going into the LNV) as the IPI / CAE list has them, and their IPIs."""
+def _listed(dsp, names, hints=frozenset(), typed=()):
+    """Names (a DSP song's, going into the LNV) as the IPI / CAE list has them, and their IPIs. typed (v3.3.1): names the
+    reviewer typed (ipi.typed_key) – kept as typed; only one that is the member's PA name gets its IPI."""
     index = (dsp or {}).get("ipi")
     if not index or not names:
         return list(names), []
-    new, ids, _ = index.names(list(names), (), hints)
+    new, ids, _ = index.names(list(names), (), hints, typed)
     return new, ids
 
 
@@ -581,8 +583,10 @@ def _picks(ws, layout, dsp):
             title = title_of(row)
             ipis = p.get("ipis") if "ipis" in p else None
             if ipis is None and p.get("choice") in ("muso", "custom") and (dsp.get("ipi") or None):
-                # Muso and the LNV write stage names (PP): the LNV gets the member's real name (PA) from the IPI / CAE list
-                listed, found = _listed(dsp, [str(v) for v in values], _row_hints(ws, layout, row, dsp))
+                # Muso and the LNV write stage names (PP): the LNV gets the member's real name (PA) from the IPI / CAE list.
+                # v3.3.1: never a name typed by the reviewer – it stays as typed (a suggestion taken is the PA name: its IPI)
+                mine = [typed_key(v) for v in values] if p.get("choice") == "custom" else ()
+                listed, found = _listed(dsp, [str(v) for v in values], _row_hints(ws, layout, row, dsp), mine)
                 if listed != [str(v) for v in values] or any(found):
                     values, ipis = listed, found
             more = _replace_names(ws, layout, row, PICK_SLOTS[field], values, FILLED_FILL, ipis)
@@ -630,7 +634,7 @@ def _dsp_changes(ws, layout, dsp):
             slots = layout["slots"].get(DSP_SLOTS[field], [])
             if any(clean_text(ws.cell(row, sl["name"] + 1).value) for sl in slots):
                 continue
-            names, ipis = _listed(dsp, [v.strip() for v in value.split(",") if v.strip()], _row_hints(ws, layout, row, dsp))
+            names, ipis = _listed(dsp, [v.strip() for v in value.split(",") if v.strip()], _row_hints(ws, layout, row, dsp), f.get("typed") or ())
             if names != [v.strip() for v in value.split(",") if v.strip()]:
                 value = ", ".join(names) + f" (the IPI / CAE list's names for {value})"
             if _put_names(ws, layout, row, DSP_SLOTS[field], names, FILLED_FILL, ipis):
@@ -674,13 +678,14 @@ def _write_dsp_song(ws, layout, row, song, sn, extra=None, dsp=None):
               "website": song.get("link", "") if is_link(song.get("link")) else "", **(extra or {})}
     for field, value in values.items():
         _put(ws, row, _column(ws, layout, field) if value else fields.get(field), value, ADDED_FILL)
-    for group, key in (("authors", "lyricists"), ("composers", "composers"), ("singers", "singers")):
-        names, ipis = _listed(dsp, song.get(key, []))
+    mine = song.get("typed") or {}   # v3.3.1: names typed in a correction – kept as typed
+    for group, key, field in (("authors", "lyricists", "Lyricist"), ("composers", "composers", "Composer"), ("singers", "singers", "Singer")):
+        names, ipis = _listed(dsp, song.get(key, []), typed=mine.get(field, ()))
         _put_names(ws, layout, row, group, names, ADDED_FILL, ipis)
     # v2.5.11: the publishers its recordings credit (a society or an administrator is no publisher) – they were left out
     pubs = [p for p in song.get("publishers") or [] if publisher_key(p)]
     if pubs:
-        names, ipis = _listed(dsp, pubs)
+        names, ipis = _listed(dsp, pubs, typed=mine.get("Publisher", ()))
         _put_names(ws, layout, row, "publishers", names, ADDED_FILL, ipis)
         for slot in layout["slots"].get("publishers", [])[:len(names)]:
             _put(ws, row, slot["role"], "E", ADDED_FILL)

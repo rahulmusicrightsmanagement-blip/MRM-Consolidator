@@ -688,7 +688,9 @@ def _new_row(song):
     return {"Title": o["title"], "Film / album": o.get("album", ""), "Lyricist": (o.get("lyricists") or song.get("lyricists", []))[:6],
             "Composer": (o.get("composers") or song.get("composers", []))[:6], "Singer": o.get("singers", [])[:6], "ISRC": o.get("isrcs", []),
             "Year": o.get("year", ""), "Release date": dataclean.release_date(o.get("dates") or [], o.get("year", "")),
-            "Length": o.get("duration", ""), "Label": o.get("label", "")}
+            "Length": o.get("duration", ""), "Label": o.get("label", ""),
+            # v3.3.1: the names typed in a correction – kept as typed
+            **({"typed": t} if (t := {f: x for f in ("Lyricist", "Composer", "Singer") if (x := dataclean.typed_of(song, o, f))}) else {})}
 
 
 def _updates(fills_by_row, rows):

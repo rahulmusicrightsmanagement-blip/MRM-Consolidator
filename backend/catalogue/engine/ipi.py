@@ -26,6 +26,11 @@ HEADERS = {"sr": ("SR_NO", "SR NO", "SRNO", "S NO", "SN"), "internal": ("INTERNA
            "role": ("ROLE", "ROLE CODE")}
 
 
+def typed_key(name):
+    """A name as the reviewer typed it, case and spacing aside: the names typed are kept as they are (v3.3.1)."""
+    return re.sub(r"\s+", " ", clean_text(name)).strip().casefold()
+
+
 class IpiFormatError(ValueError):
     pass
 
@@ -289,11 +294,22 @@ class Index:
         """The members a song's own CAE numbers name: they decide a name two members share."""
         return frozenset(m for i in ipis if (m := self.member_of_ipi(i)))
 
-    def names(self, names, ipis=(), hints=frozenset()):
-        """A list of written names as the list has them: (names, ipis, changed). Two names of one member become one."""
+    def names(self, names, ipis=(), hints=frozenset(), keep=()):
+        """A list of written names as the list has them: (names, ipis, changed). Two names of one member become one.
+        keep: names the reviewer typed (typed_key) – they stay as typed, never turned into the list's name; one that is
+        the member's PA name itself (a suggestion taken) gets its IPI."""
         out, ids, changed = [], [], False
+        kept = set(keep)
         for n, name in enumerate(names):
             r = self.resolve(name, ipis[n] if n < len(ipis) else "", hints)
+            if kept and typed_key(name) in kept:
+                new = clean_text(name)
+                if new in out:
+                    changed = True
+                    continue
+                out.append(new)
+                ids.append(norm_ipi(ipis[n]) if n < len(ipis) and ipis[n] else r["ipi"] if r and typed_key(r["name"]) == typed_key(name) else "")
+                continue
             new = r["name"] if r else name
             if r and new != clean_text(name):
                 changed = True
@@ -318,9 +334,10 @@ def annotate(record, index, hints=frozenset()):
     names the file wrote (an LNV name is looked up by its CAE number first)."""
     out = {}
     cae = record.get("cae") or {}
+    typed = record.get("edited") or {}
     for f in NAME_FIELDS:
         names = record["fields"].get(f) or []
-        if not isinstance(names, list) or not names:
+        if not isinstance(names, list) or not names or f in typed:   # v3.3.1: names the reviewer typed stay as typed
             continue
         new, ids, changed = index.names(names, cae.get(f) or [], hints)
         if changed:
@@ -349,7 +366,7 @@ def annotate_step(step, index):
         if row:
             for f in ("Lyricist", "Composer", "Singer"):
                 if isinstance(row.get(f), list) and row[f]:
-                    row[f] = index.names(row[f], (), hints)[0]
+                    row[f] = index.names(row[f], (), hints, (row.get("typed") or {}).get(f, ()))[0]
     for x in step.get("moved", []):
         hints = index.hints([i for r in x["lnv"] for ids in (r.get("cae") or {}).values() for i in ids if i])
         for r in [*x["lnv"], x["muso"]]:

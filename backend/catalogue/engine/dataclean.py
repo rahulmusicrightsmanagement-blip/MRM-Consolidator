@@ -18,6 +18,7 @@ from functools import lru_cache
 
 from rapidfuzz import fuzz
 
+from .ipi import typed_key
 from .master import lnv_link
 from .normalize import alternate_titles, clean_text, duration_hms, duration_mmss, is_link, isrc_list, norm_date, pipe_isrcs, show_date
 from .xlsx import Book, TooBig
@@ -627,6 +628,17 @@ def edited_rows(rows, edits):
     return out
 
 
+def _typed(edits, idxs):
+    """v3.3.1: the names the reviewer typed in these rows' corrections, per field ({"Singer": [typed key, …]}): the IPI /
+    CAE list never turns them into its own names – it only suggests while they are typed."""
+    out = {}
+    for i in idxs:
+        for f, v in (edits.get(i) or {}).items():
+            if f in EDIT_NAMES:
+                out.setdefault(f, set()).update(typed_key(x) for x in (v if isinstance(v, list) else [v]) if x)
+    return {f: sorted(v) for f, v in out.items() if v}
+
+
 def _apply_edits(songs, rows, edits):
     """The songs' values with the corrections in: what goes into the LNV. The match, the song's key and its name are the
     sheet's own – a correction never moves a song, splits it or loses an answer."""
@@ -640,10 +652,14 @@ def _apply_edits(songs, rows, edits):
                  isrcs=list(OrderedDict.fromkeys(t for i in idxs for t in rows[i]["isrcs"])), lyricists=names("lyricists"),
                  composers=names("composers"), singers=p["singers"], year=years[0] if years else "", link=p["link"],
                  duration=p["duration"], publishers=list(OrderedDict.fromkeys(x for i in idxs for x in rows[i].get("publishers", []))))
+        if typed := _typed(edits, idxs):
+            s["typed"] = typed
         for part in [s["original"], *s["parts"]]:
             if not part or not edits.keys() & set(part["rows"]):
                 continue
             part.update({k: v for k, v in _part(rows, part["rows"], part["type"]).items() if k not in ("raw_isrcs", "lnv_row")})
+            if typed := _typed(edits, part["rows"]):
+                part["typed"] = typed
             for f, k in (("Lyricist", "lyricists"), ("Composer", "composers")):   # this recording's own writers, not the song's pooled ones
                 fixed = [i for i in part["rows"] if f in edits.get(i, {})]
                 if fixed:
@@ -1467,7 +1483,7 @@ def _song_brief(s):
             "publishers": s["publishers"][:4], "near": s.get("near", []),
             "base": s["base"], "original": s["original"], "parts": s["parts"], "origin": s.get("origin"),
             "recheck": s.get("recheck", []), "raw_title": s.get("raw_title") or s["title"],
-            "off": s.get("off", []), "was": s.get("was", []), "held": s.get("held", [])}
+            "off": s.get("off", []), "was": s.get("was", []), "held": s.get("held", []), **({"typed": s["typed"]} if s.get("typed") else {})}
 
 
 def lnv_versions(result, master_songs, moves=None):
@@ -1971,6 +1987,17 @@ def _isrc_plan(lnv, songs, lnv_links):
     return plan, held, given
 
 
+# the fills' name fields and the corrections' (v3.3.1: a name typed in a correction fills a blank as typed)
+FILL_NAMES = {"Singers": "Singer", "Lyricists": "Lyricist", "Composers": "Composer"}
+
+
+def typed_of(song, rec, field):
+    """v3.3.1: the names typed for a field where a recording's names come from: its own (singers always, writers when
+    it has its own) – else the song's."""
+    own = field == "Singer" or rec.get({"Lyricist": "lyricists", "Composer": "composers"}.get(field, ""))
+    return ((rec if own else song).get("typed") or {}).get(field) or []
+
+
 def _fills(lnv, songs, lnv_links, plan):
     """Blank LNV fields the matched DSP song can fill: a version's row from that version's recordings, the song's
     own row from the original's – a remix's ISRC never goes onto the original. The writers are the song's."""
@@ -1994,9 +2021,10 @@ def _fills(lnv, songs, lnv_links, plan):
         ]
         for field, blank, value in offers:
             if blank and value:
+                kept = typed_of(s, rec, FILL_NAMES.get(field, ""))
                 out.append({"key": f"fill:{l['row']}:{field}", "row": l["row"], "title": l["title"], "field": field,
                             "value": value, "song": rec.get("title") or s["title"], "song_key": s["key"], "score": link.get("score"),
-                            "more": 0,
+                            "more": 0, **({"typed": kept} if kept else {}),
                             "auto": {"choice": "accept", "why": f"Empty in the LNV; {field.lower()} of the matched song"}})
     out.sort(key=lambda f: (f["row"], f["field"]))
     return out

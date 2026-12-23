@@ -1048,7 +1048,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       : `${rowsLabel(g)} is an other version${m.kind ? ` · ${m.kind}` : ''} – a row of its own`, 'good')
   }
   /** The three buttons under a match – Original · Other version · Delete: its section is lit, the suggested one ringed.
-   *  From To check a click puts it there at once (Delete asks first); moving it again, or back to check, asks first. */
+   *  From To check a click puts it there at once (Delete asks first); moving it again, or back to check, asks first.
+   *  v3.3.2: Not our client never asks – it goes out of the LNV at once (Put back brings it back). */
   // v3.3.0: Original · Other version · (New row to LNV · Also a version of · Map to another song) · Not our client · Delete –
   // every answer a button of its own, no "Not this song" fold any more
   const classBtns = (what: string, cls: MatchClass | null, def: MatchClass | null, pick: (to: MatchClass | null, ask: boolean) => void, mid?: ReactNode) => (
@@ -1058,7 +1059,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         {k === 'not_ours' && mid}
         <button type="button" className={`cls-btn ${k} ${cls === k ? 'on' : !cls && def === k ? 'now' : ''}`} aria-pressed={cls === k} disabled={busy}
           title={cls === k ? `In ${CLASS_NAME[k]} – click to check it again (back to To check)` : `${!cls && def === k ? 'Suggested – ' : ''}${CLASS_EFFECT[k]}`}
-          onClick={() => (cls === k ? pick(null, true) : pick(k, !!cls || isOut(k)))}>
+          onClick={() => (cls === k ? pick(null, true) : pick(k, k !== 'not_ours' && (!!cls || isOut(k))))}>
           {cls === k ? <CircleCheck size={14} /> : k === 'deleted' ? <Trash2 size={14} /> : k === 'not_ours' ? <Ban size={14} /> : !cls && def === k ? <Circle size={14} /> : <ArrowRight size={14} />}{CLASS_BTN[k]}</button>
         </Fragment>
       ))}
