@@ -4,6 +4,7 @@ import type {
 import { noteServerVersion } from './release'
 import { askAgain, noteTrouble } from './server'
 import { PAGE } from './page'
+import type { WebResult } from '../pages/client/webModel'
 import type { BlockedT, ChangedT, SongHold, WorkerT } from './workingModel'
 
 export class ApiError extends Error {
@@ -77,6 +78,8 @@ const stamp = (s?: Stamp | number): Stamp => typeof s === 'object' ? s : { page:
 export interface TaskPatch { state?: TaskState; owner?: string; due_date?: string | null; note?: string }
 
 export const api = {
+  /** v3.4.0: one ISRC or Spotify track link, looked up on the web. */
+  webSong: (q: string) => request<WebResult>(`/api/web-song/?${new URLSearchParams({ q })}`),
   me: () => request<{ user: User | null }>('/api/auth/me/').then((d) => d.user),
   login: (email: string, password: string) => request<{ user: User }>('/api/auth/login/', send({ email, password })).then((d) => d.user),
   logout: () => request('/api/auth/logout/', send({})),

@@ -10,6 +10,7 @@ import { cellOf, inList, list, n, norm } from './Block'
 import { EditLine, MusoField, TypeIn } from './EditParts'
 import { labelOf, typedText } from './editModel'
 import { mapClassItems } from './matchModel'
+import { Find } from './WebSearch'
 
 /** The parts of one song's screen in step 2, top to bottom: ① the main version (the DSP's original), ② the LNV rows
  *  that may be it, ③ the song's other DSP versions, … ⑤ the titles that go into the LNV, and the popup that maps a
@@ -80,7 +81,7 @@ export function Links({ urls, from }: { urls: (string | undefined | null)[]; fro
   return (
     <span className="lk">
       {from && <small className="lk-from">{from}</small>}
-      {shown.map((u) => <a key={u} className="lk-a" href={u} target="_blank" rel="noreferrer" title={u} onClick={(e) => e.stopPropagation()}>{linkName(u)}<ExternalLink size={12} /></a>)}
+      {shown.map((u) => <a key={u} className="lk-a" href={u} target="_blank" rel="noreferrer" title={u} onClick={(e) => e.stopPropagation()}>{linkName(u)}<ExternalLink size={12} /></a>).flatMap((a, i) => [a, <Find key={`find-${shown[i]}`} q={shown[i]} />])}
     </span>
   )
 }
@@ -104,7 +105,7 @@ export function Fields({ r, main, fields = CARD_FIELDS, all }: { r: CaseRecord; 
           <Fragment key={f}>
             <dt>{labelOf(f)}</dt>
             <dd className={`${whole ? 'cv-diff' : ''} ${f === 'ISRC' ? 'mono' : ''} ${f === 'Title' ? 'cv-ftitle' : ''}`}>
-              <MusoField r={r} f={f}>{v.length ? v.map((x, j) => <Fragment key={j}>{j > 0 && (f === 'ISRC' ? ' | ' : ', ')}<span className={odd(x) ? 'cv-odd' : ''}>{x}</span></Fragment>) : <span className="muted">— blank</span>}</MusoField>
+              <MusoField r={r} f={f}>{v.length ? v.map((x, j) => <Fragment key={j}>{j > 0 && (f === 'ISRC' ? ' | ' : ', ')}<span className={odd(x) ? 'cv-odd' : ''}>{x}</span>{f === 'ISRC' && <Find q={x} />}</Fragment>) : <span className="muted">— blank</span>}</MusoField>
               {whole && <small className="cv-main">Main version: {m.join(', ')}</small>}
             </dd>
           </Fragment>
@@ -589,7 +590,7 @@ export function Compare({ cols, fields = SHOW, base = 0 }: { cols: Col[]; fields
               const own = list(c.r.fields[f]), typed = c.edit?.now(f)
               const v = typed ?? own
               const cell = ref && i !== base && f === 'Title' ? cellOf(f, list(ref.fields[f]), v) : ''
-              const shown = v.length ? v.map((x, j) => <Fragment key={j}>{j > 0 && ', '}<span className={odd(f, i, x) ? 'rvc-odd' : ''}>{x}</span></Fragment>) : <span className="muted">—</span>
+              const shown = v.length ? v.map((x, j) => <Fragment key={j}>{j > 0 && ', '}<span className={odd(f, i, x) ? 'rvc-odd' : ''}>{x}</span>{f === 'ISRC' && <Find q={x} />}</Fragment>) : <span className="muted">—</span>
               const k = `${i}:${f}`
               return <td key={i} className={`${cell ? `c-${cell}` : ''} ${f === 'Title' ? 'rvc-title' : ''} ${f === 'ISRC' || f === 'IPRS code' || f === 'ISWC' ? 'mono' : ''} ${typed ? 'rvc-edited' : ''}`}>
                 {!c.edit ? shown : typing === k ? (
