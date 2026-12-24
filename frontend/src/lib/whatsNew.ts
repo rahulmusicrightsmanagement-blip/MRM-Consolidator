@@ -2,6 +2,10 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.5.3': [
+    'IPRS report, Verification: no more false errors – it reads the downloaded LNV’s own columns.',
+    'Verification of a big LNV takes seconds, and no longer fills the server’s memory.',
+  ],
   '3.5.2': [
     'Alternative work name and Alternate Film / album: take the Muso song’s own name, or the Original’s.',
     'Both are in the “Keep” dropdown, with the name each gives – or leave it blank, or type your own.',
