@@ -39,6 +39,7 @@ import { UndoView } from './UndoView'
 import { AddSong } from './AddSong'
 import { typedBy, typedKind, typedPlace } from './addSongModel'
 import { saveBlob } from '../../lib/files'
+import { WebMark, WebSearch, useWebSaved } from './WebSearch'
 import { doneToday, isToday, localDay } from '../../lib/today'
 
 export { useStored }
@@ -151,6 +152,9 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   const families = useMemo(() => familiesOf(d.cases, d.typed, d.moved, classesNow(d, pending), atNow(d, pending)), [d, pending.cls, pending.at])   // eslint-disable-line react-hooks/exhaustive-deps
   // the song names saved to the LNV after their preview: completed while every match of them stays checked
   const completed = useMemo(() => new Set(d.completed ?? []), [d.completed])
+  // v3.4.0: a song saved – its searches on the web go: a song name completed, any other song answered
+  const webSaved = useMemo(() => new Set([...families.filter((f) => completed.has(familyKey(f))).map((f) => f.id), ...d.cases.filter((c) => c.done).map((c) => c.id)]), [d, completed])   // eslint-disable-line react-hooks/exhaustive-deps
+  useWebSaved(1, clientId, webSaved)
   // v2.5.4: the ones marked completed today (this computer's date)
   const today = useMemo(() => doneToday(d.completed_at), [d.completed_at])
   const isTodays = (f: Family) => today.has(familyKey(f))
@@ -705,15 +709,15 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
             <p className="rv-why">A song typed with Add a song, in “{sel.t.to_title}” – {typedPlace(sel.t) === 'original' ? 'its Original (merged into the song’s row)' : `an Other version (${typedKind(sel.t)}) – a new LNV row`}. Open the song to move it or link it.</p></div>
             <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}
               head={families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>} /></div></div>
-          : sel?.f ? <FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
+          : sel?.f ? <WebSearch key={`web-${sel.f.id}`} stage={1} client={clientId} song={sel.f.id}><FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
             wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} gone={gone} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))}
-            leaveGuard={leaveGuard} skipped={skipped.current} />
-          : sel?.c ? <CaseView key={`${sel.c.id}-${sel.c.done}-${JSON.stringify(sel.c.answer)}-${sel.c.merge?.status}-${sel.c.muso.length}`} c={sel.c} source={d.source} done={isDone(sel.c)} picks={d.picks} savedCount={saved.length} showSaved={showSaved}
+            leaveGuard={leaveGuard} skipped={skipped.current} /></WebSearch>
+          : sel?.c ? <WebSearch key={`web-${sel.c.id}`} stage={1} client={clientId} song={sel.c.id}><CaseView key={`${sel.c.id}-${sel.c.done}-${JSON.stringify(sel.c.answer)}-${sel.c.merge?.status}-${sel.c.muso.length}`} c={sel.c} source={d.source} done={isDone(sel.c)} picks={d.picks} savedCount={saved.length} showSaved={showSaved}
             titles={d.titles ?? {}} d={d} p={pending} families={families} linkCases={linkCases} targets={targets} mapped={(all, t) => { toast(`${all ? 'Every version' : 'The version'} now belongs to “${t.title}”${t.row != null ? ` (LNV row ${t.row})` : ''}`, 'good'); if (all && sel.c) next(sel.c) }}
             linked={(t) => toast(`“${sel.c!.title}” is now the same song as LNV row ${t.row} “${t.title}” – it is under Songs`, 'good')}
             toast={toast} showUndo={() => showUndo(songRef(sel.c!, familyOf.get(sel.c!.id)).key)}
             pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)} possible={matchOf(sel.c) === 'possible'} answer={(draft) => answer(sel.c!, draft)} last={last} undoLast={undoLast} save={save}
-            wideBtn={null} />
+            wideBtn={null} /></WebSearch>
             : <div className="sm-detail sm-detail-none muted">Nothing to show.</div>}
       </div>}
       {previewAll && <Stage1Preview clientId={clientId} before={() => commit()} rows={previewAll} close={() => setPreviewAll(null)} />}
@@ -1067,6 +1071,7 @@ function CaseView({ c, source, done, pos, total, prev, next, possible, answer, l
         <div className="sm-detail-nav">
           <h3>{c.title}</h3>
           {done ? <span className="st done"><CircleCheck size={13} />Done</span> : <span className="st todo"><Circle size={13} />{ready(c, draftOf(c)) ? 'To confirm' : 'Needs an answer'}</span>}
+          <WebMark />
           <span className="grow" />
           <button type="button" className="btn sm" onClick={showUndo} title="The changes made to this song – undo any of them"><Undo2 size={14} />Undo</button>
           <span className="muted rv-pos">{n(pos)} of {n(total)}</span>

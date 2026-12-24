@@ -2,6 +2,25 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.5.2': [
+    'Alternative work name and Alternate Film / album: take the Muso song’s own name, or the Original’s.',
+    'Both are in the “Keep” dropdown, with the name each gives – or leave it blank, or type your own.',
+  ],
+  '3.5.1': [
+    'Searched on the web: two sections, ISRC and Spotify, each with its count – the last searched opens.',
+  ],
+  '3.5.0': [
+    'Web search asks Spotify itself now: a Spotify link shows its exact ISRC.',
+    'An ISRC shows the first album it came out on at Spotify – the real film before a compilation.',
+  ],
+  '3.4.0': [
+    'Search icon beside every ISRC and Spotify link: looks it up on the web – not LNV, Muso or IPRS.',
+    'Title, artists, album, label, date, length of that very ISRC or link; writers from Apple Music.',
+    '“≈” – found by the same title, artist and length, not by the ISRC: check it.',
+    'The popup moves, sizes and stays over the song; the newest search is on top.',
+    'Minimise it: the yellow search mark beside the song’s counts opens it again.',
+    'Kept in your browser until the song is saved to the LNV. Same in LNV vs IPRS.',
+  ],
   '3.3.3': [
     'Version number only – the same as 3.3.2.',
   ],

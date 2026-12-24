@@ -127,3 +127,26 @@ export function newRowChoices(fl: string, auto: string, taken: string | undefine
   const none = { fields: {} } as CaseRecord
   return fieldChoices(fl, { lnv: none, recs: [], trs: [], entries: [], rows: [] } as unknown as Group, taken === undefined ? undefined : taken ? [taken] : [], source, auto)
 }
+
+/** v3.5.2: a name the Alternative work name / Alternate Film / album can take over: the {source} song's own, or the one of
+ *  what it is compared with (the Original – or the main version while there is no Original). */
+export type AltFrom = { side: 'muso' | 'base'; tag: string; text: string; v: string[] }
+/** recs: the recordings of this column. base: what it is compared with – null for the Original itself. now: the name the
+ *  row keeps (base null): the same name is no alternative to it. Two alike are offered once; one the choices already hold
+ *  (automatic, the LNV's own) is not offered again. */
+export function altSources(fl: string, recs: CaseRecord[], base: { tag: string; title: string; film: string } | null, fc: Choices, source: string, now = ''): AltFrom[] {
+  const f = fl === 'Alternate title' ? 'Title' : 'Film / album', what = f === 'Title' ? 'title' : 'film / album'
+  const held = [fc.auto, fc.lv].filter((v) => v.length).map((v) => v.join(' | '))
+  const out: AltFrom[] = []
+  for (const r of recs) {
+    const t = list(r.fields[f]).join(', ')
+    if (t && t !== now && !held.includes(t) && !out.some((x) => x.v[0] === t)) out.push({ side: 'muso', tag: source, text: `From the ${source} song – its ${what}`, v: [t] })
+  }
+  const b = base ? (f === 'Title' ? base.title : base.film) : ''
+  const alike = out.find((x) => x.v[0] === b)
+  if (alike) alike.text = `From the ${source} song and the ${base!.tag} – the same ${what}`
+  else if (b && !held.includes(b)) out.push({ side: 'base', tag: base!.tag, text: `From the ${base!.tag} – its ${what}`, v: [b] })
+  return out
+}
+/** Which of them the field keeps now (-1: none – typed, blank …). */
+export const altAt = (from: AltFrom[], fc: Choices) => fc.mode === 'custom' ? from.findIndex((x) => x.v.join(' | ') === fc.now.join(' | ')) : -1

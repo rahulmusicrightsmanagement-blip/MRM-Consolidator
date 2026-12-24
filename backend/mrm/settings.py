@@ -267,6 +267,10 @@ CACHES = {
     }
 }
 
+# v3.5.0: the web search asks Spotify's own API with these (websong.py); without them it reads Spotify's public page.
+SPOTIFY_CLIENT_ID = os.environ.get('MRM_SPOTIFY_CLIENT_ID', '').strip()
+SPOTIFY_CLIENT_SECRET = os.environ.get('MRM_SPOTIFY_CLIENT_SECRET', '').strip()
+
 # React dev server (Vite) during development; the built app is served by Django.
 CORS_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'] if DEBUG else []
 FRONTEND_DIST = Path(os.environ.get('MRM_FRONTEND_DIST', BASE_DIR.parent / 'frontend' / 'dist'))

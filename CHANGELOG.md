@@ -1,5 +1,17 @@
 # MRM changelog
 
+## 3.5.2 – 2026-12-24 (patch)
+- Alternative work name and Alternate Film / album: the Keep dropdown offers the Muso song's own name and the Original's
+
+## 3.5.1 – 2026-12-24 (patch)
+- Searched on the web popup: two sections, ISRC and Spotify, each with its count
+
+## 3.5.0 – 2026-12-24 (minor)
+- Web search asks Spotify's API (keys in .env): a Spotify link shows its exact ISRC, an ISRC its first album on Spotify
+
+## 3.4.0 – 2026-12-24 (minor)
+- Search icon beside every ISRC and Spotify link: that recording looked up on the web (Deezer, MusicBrainz, Spotify, Apple Music) in a popup that moves, sizes and minimises to a yellow search mark; kept in the browser until the song is saved
+
 ## 3.3.3 – 2026-12-23 (patch)
 - Version set to 3.3.3 (same features as 3.3.2)
 

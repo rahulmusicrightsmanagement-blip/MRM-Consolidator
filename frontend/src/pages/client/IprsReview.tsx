@@ -26,6 +26,7 @@ import { typedField, typedPatch, typedPatchProblem } from './addSongModel'
 import { ALT_FILM } from './editModel'
 import { useKinds } from './kinds'
 import { whenText } from './when'
+import { Find, Isrcs, WebMark, WebSearch, useWebSaved } from './WebSearch'
 import { XNav, XScroll, useXScroll } from './xscroll'
 import type { XScrollT } from './xscroll'
 
@@ -105,6 +106,9 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
     if (x.ready) { setD(x); setWhy(null) } else setWhy(x.why)
   }).catch((e) => setWhy((e as Error).message)), [clientId])
   useEffect(() => { void load() }, [load])
+  // v3.4.0: a song completed, a work without an LNV song answered – its searches on the web go
+  const webSaved = useMemo(() => d && new Set([...d.families.filter((f) => f.state === 'complete').map((f) => f.key), ...Object.values(d.works).filter((w) => w.answer).map(songOfWork)]), [d])
+  useWebSaved(2, clientId, webSaved)
   const openCount = d?.counts.open
   useEffect(() => { if (openCount != null) onNeeds?.(openCount) }, [openCount, onNeeds])
 
@@ -415,8 +419,8 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
           {!sel ? <div className="sm-detail sm-detail-none muted">Nothing to show.</div>
             : takenBy(sel) ? <div className="sm-detail rv-case"><SongTaken who={takenBy(sel)!} title={titleOf(sel)} next={() => go(1)} /></div>
             : stale && !popupsOpen() ? <div className="sm-detail sm-detail-none muted" role="status"><span><span className="spinner small-dark" /> {stale.by || 'Somebody'} changed this song – their answers are loading…</span></div>
-            : sel.f ? <SongPanel key={sel.f.key} f={sel.f} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} />
-            : <NewWork key={sel.w!.no} w={sel.w!} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} />}
+            : sel.f ? <WebSearch key={`web-${sel.f.key}`} stage={2} client={clientId} song={sel.f.key}><SongPanel key={sel.f.key} f={sel.f} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} /></WebSearch>
+            : <WebSearch key={`web-w:${sel.w!.no}`} stage={2} client={clientId} song={songOfWork(sel.w!)}><NewWork key={sel.w!.no} w={sel.w!} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} /></WebSearch>}
         </div>}
       <ConfirmDialog open={asking === 'confirm'} tone="primary" title={`Take the app’s answer on ${n(sure.length)} IPRS works?`} confirmLabel="Take them all"
         onCancel={() => setAsking(null)} onConfirm={() => { setAsking(null); takeSure() }}>
@@ -551,6 +555,7 @@ function SongPanel({ f, fams, pos, total, go, showUndo, leaveGuard, skipped }: {
           <span className="fam-count checked">Checked <b>{n(f.answered)}</b></span>
           {typed.length > 0 && <a href="#ir-typed" className="fam-count version" title="Songs typed with Add a song">Added by you <b>{n(typed.length)}</b></a>}
           <span className="muted fam-songs">{n(f.rows.length)} LNV row{f.rows.length === 1 ? '' : 's'}{f.album ? ` · ${f.album}` : ''}</span>
+          <WebMark />
           <span className="grow" />
         </div>
       </div>
@@ -664,6 +669,7 @@ function IprsCopy({ f, todo: fromTodo = false, close }: { f: IprsFamily; todo?: 
 
 const people = (ps: IprsPerson[]) => ps.length ? ps.map((p, i) => <div key={i}>{p.name}{p.ipi && <small className="muted mono"> · {p.ipi.replace(/^0+/, '')}</small>}{p.perf != null && <small className="muted"> · {pct(p.perf)}</small>}</div>) : <span className="muted">—</span>
 const contribs = (cs: IprsContributor[]) => cs.length ? cs.map((c, i) => <div key={i} className={c.society === 'NS' ? 'ir-ns' : ''}>{c.show}<small className="muted"> · {c.role}{c.ipi && <span className="mono"> · {c.ipi.replace(/^0+/, '')}</span>} · {c.society || '—'} · {pct(c.per)}</small></div>) : <span className="muted">—</span>
+const isrcs = (v: string | string[]) => { const x = (Array.isArray(v) ? v : [v]).filter(Boolean); return x.length ? <Isrcs v={x} /> : plain(x) }
 const plain = (v: string | string[]) => { const x = (Array.isArray(v) ? v : v ? [v] : []).filter(Boolean); return x.length ? x.join(' | ') : <span className="muted">—</span> }
 
 /** How a value is typed: names (comma between – the IPI / CAE list suggests), names with | between (IPRS writes
@@ -692,7 +698,7 @@ const FIELDS: Field[] = [
     work: { key: g, mode: 'pipe-names', now: (w) => w.contributors.filter(has).map((c) => c.name), show: (w) => contribs(w.contributors.filter(has)) } })),
   { label: 'Singer', lnv: { key: 'singers', mode: 'names', now: (r) => r.singers.map((p) => p.name), show: (r) => people(r.singers) },
     work: { key: 'performer', mode: 'names', now: (w) => w.performer.split(',').map((x) => x.trim()).filter(Boolean), show: (w) => plain(w.performer) } },
-  { label: 'ISRC', mono: true, lnv: { key: 'isrc', mode: 'isrc', now: (r) => split(r.isrc_cell), show: (r) => plain(r.isrcs) }, work: { key: 'isrc', mode: 'isrc', now: (w) => one(w.isrc), show: (w) => plain(w.isrc) },
+  { label: 'ISRC', mono: true, lnv: { key: 'isrc', mode: 'isrc', now: (r) => split(r.isrc_cell), show: (r) => isrcs(r.isrcs) }, work: { key: 'isrc', mode: 'isrc', now: (w) => one(w.isrc), show: (w) => isrcs(w.isrc) },
     same: (r, w) => !w.isrc || r.isrcs.includes(w.isrc), workNote: (w) => <IsrcNote w={w} /> },
   { label: 'ISWC', mono: true, lnv: { key: 'iswc', mode: 'text', now: (r) => one(r.iswc), show: (r) => plain(r.iswc) }, work: { key: 'iswc', mode: 'text', now: (w) => one(w.iswc), show: (w) => plain(w.iswc) } },
   { label: 'IPRS tunecode', mono: true, lnvOnly: (r) => r.codes.length ? r.codes.map((c) => <div key={c.slot}>{c.code || '—'}<small className="muted"> · block {c.slot}{c.isrc ? ` · ${c.isrc}` : ''}</small></div>) : <span className="muted">—</span>,
@@ -1111,7 +1117,7 @@ function NewWork({ w, fams, pos, total, go, showUndo }: { w: IprsWork; fams: Map
     <div className="sm-detail rv-case fam ir-song">
       <div className="sm-detail-top fam-top">
         <div className="sm-detail-nav"><h3>{w.title}</h3>
-          <span className={`st ${w.answer ? 'done' : 'todo'}`}>{w.answer ? 'Answered' : 'Needs an answer'}</span>
+          <span className={`st ${w.answer ? 'done' : 'todo'}`}>{w.answer ? 'Answered' : 'Needs an answer'}</span><WebMark />
           {upd && <span className="muted fam-upd" title={`Last updated ${whenText(upd, true)}`}><Clock size={13} />{whenText(upd)}</span>}
           <span className="grow" /><span className="muted rv-pos">{n(pos)} of {n(total)}</span>
           <button type="button" className="sm-nav" disabled={total < 2} onClick={() => go(-1)} title="Previous (↑)"><ArrowLeft size={15} /></button>
@@ -1157,7 +1163,7 @@ function PreviewModal({ f, close, mark, todo, leaving, goOn }: { f: IprsFamily; 
   const cell = (row: string, fl: string, c: IprsPreviewCell | undefined) => {
     if (!c) return <span className="muted">—</span>
     const filled = c.filled.length > 0
-    const shown = c.v.length ? <>{c.v.map((x, i) => <span key={i} className={c.filled.includes(x) ? 'ir-fill' : ''}>{i ? (MODE_OF[fl] === 'names' ? ', ' : ' | ') : ''}{x}</span>)}</> : <span className="muted">—</span>
+    const shown = c.v.length ? <>{c.v.map((x, i) => <span key={i} className={c.filled.includes(x) ? 'ir-fill' : ''}>{i ? (MODE_OF[fl] === 'names' ? ', ' : ' | ') : ''}{x}{fl === 'ISRC' && <Find q={x} />}</span>)}</> : <span className="muted">—</span>
     if (!c.key) return shown
     return <Typed k={c.key} label={fl} mode={c.key.startsWith('e:w') && ['Composer', 'Lyricist', 'Publisher'].includes(fl) ? 'pipe-names' : MODE_OF[fl] ?? 'text'}
       now={c.v.filter((x) => !filled || !c.filled.includes(x))} shown={shown} where={row} song={f.key} title={f.title} />
