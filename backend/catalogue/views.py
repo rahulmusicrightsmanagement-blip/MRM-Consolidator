@@ -84,11 +84,12 @@ def _date(v):
 
 
 def _int_list(v):
-    """Whole numbers of a list field; None when one of them is not a number."""
+    """Whole numbers of a list field; None when one of them is not a number – or one the database cannot hold."""
     try:
-        return [int(x) for x in _list(v)]
-    except (TypeError, ValueError):
+        out = [int(x) for x in _list(v)]
+    except (TypeError, ValueError, OverflowError):
         return None
+    return out if all(abs(x) < 2 ** 31 for x in out) else None
 
 
 def _list(v):
@@ -2009,7 +2010,10 @@ def run_detail(request, run_id):
         if "report_date" in data:
             run.report_date = _date(data["report_date"])
         if "confirmed_step" in data:
-            run.confirmed_step = max(0, min(int(data["confirmed_step"]), len(STEPS.get(run.society, []))))
+            step = _int_list([data["confirmed_step"]])
+            if step is None:
+                return JsonResponse({"error": "confirmed_step must be a number"}, status=400)
+            run.confirmed_step = max(0, min(step[0], len(STEPS.get(run.society, []))))
         if "completed" in data:
             run.completed_at = timezone.now() if data["completed"] else None
         run.save()
@@ -2139,7 +2143,10 @@ def decide(request, run_id):
     action = data.get("action")
     if not internal_no or action not in ("link", "reject", "clear"):
         return JsonResponse({"error": "internal_no and action (link / reject / clear) are required"}, status=400)
-    row = int(data["master_row"]) if data.get("master_row") is not None else None
+    row = _int_list([data["master_row"]]) if data.get("master_row") is not None else [None]
+    if row is None:
+        return JsonResponse({"error": "master_row must be a row number"}, status=400)
+    row = row[0]
     title = next((s["title"] for s in compute(run)["master"]["songs"] if s["row"] == row), "") if row and action == "link" else ""
     with transaction.atomic():
         _, blocked = _run_guard(request, run, data, [internal_no])
@@ -2172,7 +2179,7 @@ def master_edits(request, run_id):
     edits = _list(body.get("edits"))
     for e in edits:
         if not isinstance(e, dict) or e.get("field") not in MasterEdit.FIELDS or e.get("choice") not in (MasterEdit.IPRS, MasterEdit.MASTER, None) \
-                or not isinstance(e.get("master_row"), int):
+                or not isinstance(e.get("master_row"), int) or _int_list([e["master_row"]]) is None:
             return JsonResponse({"error": "Each edit needs master_row, field and choice (iprs / master / null)"}, status=400)
     about = lambda e: str(e.get("internal_no") or f"M{e['master_row']}")
     with transaction.atomic():
@@ -2196,6 +2203,8 @@ def song_flags(request, run_id):
         return JsonResponse({"error": "This report has no client"}, status=409)
     data = _body(request)
     keys = [str(k) for k in _list(data.get("keys"))]
+    if any(len(k) > SongFlag._meta.get_field("key").max_length for k in keys):
+        return JsonResponse({"error": "keys must be songs of this report"}, status=400)
     titles = {r["key"]: r["title"] for r in (compute(run).get("final") or {}).get("rows", [])} if data.get("on") else {}
     # a song only IPRS has ("I2158…") is that work; the others are their LNV row
     about = {k: k[1:] if k[:1] == "I" and k[1:].isdigit() else k for k in keys}

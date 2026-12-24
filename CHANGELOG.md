@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.5.3 – 2026-12-24 (patch)
+- Verify step of the IPRS report: reads the downloaded LNV's own columns (no more false errors), 0.6 s and 150 MB instead of 43 s and 6 GB; wrong values sent to a report are refused, not a server error
+
 ## 3.5.2 – 2026-12-24 (patch)
 - Alternative work name and Alternate Film / album: the Keep dropdown offers the Muso song's own name and the Original's
 

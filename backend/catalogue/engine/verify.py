@@ -57,13 +57,81 @@ def _columns(layout, ncols, header):
     return cols
 
 
+class _Cell:
+    __slots__ = ("value",)
+
+    def __init__(self, value):
+        self.value = value
+
+
+class _Sheet:
+    """A file's first sheet, its values only: an LNV can be 16,000 columns wide, nearly all blank – openpyxl's own sheet
+    makes every cell that is asked for, gigabytes of them."""
+
+    def __init__(self, source):
+        book = openpyxl.load_workbook(source, read_only=True)
+        try:
+            ws = book.worksheets[0]
+            ws.reset_dimensions()   # what the file says of its size may be wrong
+            self.rows = [self._trim(r) for r in ws.iter_rows(values_only=True)]
+        finally:
+            book.close()
+        while self.rows and not self.rows[-1]:
+            self.rows.pop()
+        self.max_row = len(self.rows)
+        self.width = max(map(len, self.rows), default=0)
+
+    @staticmethod
+    def _trim(values):
+        n = len(values)
+        while n and values[n - 1] in (None, ""):
+            n -= 1
+        return list(values[:n])
+
+    def cell(self, r, c):
+        row = self.rows[r - 1] if r <= self.max_row else ()
+        return _Cell(row[c - 1] if c <= len(row) else None)
+
+
+class _Aligned(_Sheet):
+    """The generated file read with the uploaded LNV's columns. Its own are the LNV Final Format's: another order, other
+    names, some the LNV does not have. header: the LNV's, then the generated file's other columns that hold anything;
+    at: where each of them is in the generated file (0-based; None: a column that is not there any more)."""
+
+    def __init__(self, source, header):
+        from .export import LNV_FORMAT, _format_map, _hkey
+        super().__init__(source)
+        rows = self.rows
+        head = (rows[0] if rows else []) + [None] * (self.width - len(rows[0]) if rows else 0)
+        if [_hkey(h) for h in head[:len(header)]] == [_hkey(h) for h in header]:   # the same columns: as they are
+            at = {c: c for c in range(len(header))}
+        else:
+            at = {src: i for i, src in _format_map(header).items()}
+            left = [i for i in range(len(LNV_FORMAT), len(head)) if head[i] not in (None, "")]   # kept after the format's
+            for c, h in enumerate(header):
+                if c not in at and h not in (None, ""):
+                    i = next((i for i in left if _hkey(head[i]) == _hkey(h)), None)
+                    if i is not None:
+                        at[c] = i
+                        left.remove(i)
+        seen = set(at.values())
+        more = [i for i in range(len(head)) if i not in seen and any(i < len(r) and r[i] not in (None, "") for r in rows[1:])]
+        self.at = [at.get(c) for c in range(len(header))] + more
+        self.header = list(header) + [head[i] for i in more]
+        self.rows = [[r[i] if i is not None and i < len(r) else None for i in self.at] for r in rows]
+
+    def letter(self, c):
+        """The column's letter in the generated file."""
+        return get_column_letter(self.at[c] + 1) if self.at[c] is not None else "–"
+
+
 def verify(master_path, out_bytes, iprs, mapping, final, fill, tunecodes, edits, client, amend_bytes=None, reg_bytes=None):
-    before_wb = openpyxl.load_workbook(master_path)
-    after_wb = openpyxl.load_workbook(io.BytesIO(out_bytes))
-    before, after = before_wb.worksheets[0], after_wb.worksheets[0]
-    header = [c.value for c in before[1]]
-    ncols = len(header)
+    before = _Sheet(master_path)
+    header = [before.cell(1, c).value for c in range(1, before.width + 1)]
     layout = read_layout(header)
+    after = _Aligned(io.BytesIO(out_bytes), header)
+    header = after.header
+    ncols = len(header)
     cols = _columns(layout, ncols, header)
     iprs_blocks = [b for b in layout["blocks"] if b["society"] == "IPRS"]
     works = {w["internal_no"]: w for w in iprs["works"]}
@@ -216,12 +284,8 @@ def verify(master_path, out_bytes, iprs, mapping, final, fill, tunecodes, edits,
           f"{len(before_rows)} master songs + {len(final['added'])} new from IPRS = {expect_rows}; the file has {len(after_rows)}", lost)
 
     # ---- cell-level lineage: every changed cell must be explained
-    # Read each sheet once (openpyxl's max_row and per-cell lookups are slow on 1 400 columns).
-    def grid(ws):
-        out = {}
-        for r, values in enumerate(ws.iter_rows(min_row=1, max_col=ncols, values_only=True), start=1):
-            out[r] = [_text(v) for v in values] + [""] * (ncols - len(values))
-        return out
+    def grid(sheet):
+        return {r: [_text(v) for v in values] + [""] * (ncols - len(values)) for r, values in enumerate(sheet.rows, start=1)}
     before_grid, after_grid = grid(before), grid(after)
     BLANK = [""] * ncols
     added_set = set(added_rows)
@@ -259,7 +323,7 @@ def verify(master_path, out_bytes, iprs, mapping, final, fill, tunecodes, edits,
             state = "changed" if why else "unexpected"
             if not why:
                 unexplained.append({"row": r, "title": title_of(after, r),
-                                    "detail": f"{get_column_letter(c + 1)} {_text(header[c])}: '{b}' → '{a}'"})
+                                    "detail": f"{after.letter(c)} {_text(header[c])}: '{b}' → '{a}'"})
             changed.append(r)
             preview_cells[r].append([c, b, a, "added" if r in added_rows else state, why or "Not explained by any step"])
     check(3, "lineage", "Every changed cell is explained (nothing else was touched)", FAIL if unexplained else PASS,
@@ -272,8 +336,7 @@ def verify(master_path, out_bytes, iprs, mapping, final, fill, tunecodes, edits,
                                      ("reg_report", "Registration report has every song to register", reg_bytes, "Registration")):
         if data is None:
             continue
-        ws = openpyxl.load_workbook(io.BytesIO(data)).worksheets[0]
-        n = len(_rows(ws))
+        n = len(_rows(_Sheet(io.BytesIO(data))))
         check(4, cid, label, PASS if n == status_count[status] else FAIL,
               f"{n} rows in the file, {status_count[status]} songs with IPRS status {status}")
     check(4, "final_count", "Final master = our master + songs added from IPRS",
@@ -284,7 +347,7 @@ def verify(master_path, out_bytes, iprs, mapping, final, fill, tunecodes, edits,
     groups = []
     for c in sorted(used_cols):
         info = cols[c]
-        groups.append({"col": c, "letter": get_column_letter(c + 1), "header": _text(header[c]) or info["role"], "group": info["group"]})
+        groups.append({"col": c, "letter": after.letter(c), "header": _text(header[c]) or info["role"], "group": info["group"]})
     preview_rows = [{"row": r, "title": title_of(after, r), "kind": "added" if r in added_set else "master",
                      "changed": sum(1 for x in preview_cells[r] if x[3] != "same"),
                      "unexpected": sum(1 for x in preview_cells[r] if x[3] == "unexpected"),
