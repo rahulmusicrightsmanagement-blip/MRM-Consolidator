@@ -12,7 +12,7 @@ import { n, norm } from './Block'
 import { Credits, SongTagFields, TAG_COLUMN, useLnvPeople } from './Credits'
 import { creditsOf, creditsProblem, peopleOf } from './creditsModel'
 import type { Credit } from './creditsModel'
-import { GROUPS, addToSongItems, blankPerson, blankSong, canAddToSong, canNewRow, homeOf, isrcOf, newRowPickItems, picksFor, picksWithIsrc, problems, typedBy, typedKind, typedPlace } from './addSongModel'
+import { GROUPS, addToSongItems, blankPerson, blankSong, canAddToSong, canNewRow, homeOf, isrcOf, newRowPickItems, picksFor, picksWithIsrc, problems, placeName, typedBy, typedPlace } from './addSongModel'
 import type { Pick } from './addSongModel'
 import type { Family, Pending } from './Families'
 import { RemarkPick } from './MapTo'
@@ -59,18 +59,18 @@ export function AddSong({ f, families, loose, gone = [], d, p, edit, commit, act
   return (
     <Drawer open onClose={onClose} title={editing ? <>Edit “{editing.data.title}”</> : <>Add a song to “{f.title}”</>}
       actions={editing && !outside ? <button type="button" className="btn sm ghost" onClick={tryBack} title="Back to Add a song (Esc)"><ArrowLeft size={14} />Back to the list</button> : undefined}
-      subtitle={<span className="muted">{editing ? `Added by ${typedBy(editing)} – ${typedPlace(editing) === 'original' ? 'the song’s Original' : `an Other version (${typedKind(editing)})`}. A change shows in Original / Other version and in Added by you.` : 'Tick the songs from the uploaded sheets – then add them to this song or give each a new row. Or type all its details.'}</span>}>
-      <div className="rv-tabs as-tabs" role="tablist" aria-label="How to add the song">
+      subtitle={<span className="muted">{editing ? `Added by ${typedBy(editing)} – ${placeName(editing)}. A change shows in Original / Other version and in Added by you.` : 'Tick the songs from the uploaded sheets – then add them to this song or give each a new row. Or type all its details.'}</span>}>
+      {!editing?.data.split && <div className="rv-tabs as-tabs" role="tablist" aria-label="How to add the song">
         <button type="button" role="tab" aria-selected={tab === 'sheet'} className={tab === 'sheet' ? 'on' : ''} onClick={() => setTab('sheet')}>{editing ? 'Choose from the sheet instead' : 'Choose from the sheet'}{sel.length > 0 && <b className="as-tab-n">{n(sel.length)}</b>}</button>
         <button type="button" role="tab" aria-selected={tab === 'type'} className={tab === 'type' ? 'on' : ''} onClick={() => setTab('type')}>{editing ? 'Typed details' : 'Type all details'}</button>
-      </div>
+      </div>}
       {/* v2.5.17: the songs typed into this one – corrected from here, back here when saved or cancelled */}
       {tab === 'sheet' && !editing && f.typed.length > 0 && (
         <div className="as-typed" aria-label="Songs added by typing">
           <b>Typed into “{f.title}”</b>
           {f.typed.map((t) => (
             <span key={t.key} className="as-typed-i">
-              <span className={`ty-place ${typedPlace(t)}`}>{typedPlace(t) === 'original' ? 'Original' : `Other version · ${typedKind(t)}`}</span>
+              <span className={`ty-place ${typedPlace(t)}`}>{placeName(t)}</span>
               <b>{t.data.title}</b><small className="muted">added by {typedBy(t)}</small>
               <button type="button" className="rv-text-btn" onClick={() => { setEditing(t); setTab('type') }} title="Correct it – Save or Cancel comes back here"><Pencil size={13} />Edit</button>
             </span>))}
@@ -240,10 +240,10 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
   const autoKind = versionKindOf([t.title])
   const origRow = f.exact[0]?.rows[0]
   const origSolo = (f.solos ?? []).find((x) => x.cls === 'exact')
-  const origNote = origRow != null ? `Merged into the Original, LNV row ${origRow} – its title goes into the Alternative work name, its ISRC into the ISRC cell`
+  const origNote = t.split ? 'A new row in the LNV, never merged into the song it left' : origRow != null ? `Merged into the Original, LNV row ${origRow} – its title goes into the Alternative work name, its ISRC into the ISRC cell`
     : origSolo ? `Merged into the Original’s new row (“${value(origSolo.r.fields.Title)}”) – its title in the Alternative work name, its ISRC in the ISRC cell`
       : 'No Original yet – it becomes the song’s row (a new row in the LNV)'
-  const placeText = (x: TypedData) => x.place === 'original' ? 'Original' : `Other version · ${x.kind || versionKindOf([x.title])}`
+  const placeText = (x: TypedData) => placeName({ data: x })
   const save = async (): Promise<boolean> => {
     setTried(true)
     if (Object.keys(problems(t)).length || crProblem) { window.setTimeout(() => document.querySelector('.as-form .bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0); return false }
@@ -273,11 +273,11 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
     try { const k = await addKind(name, kinds); put({ place: 'version', kind: k }); setNewKind('') } catch (e) { setServer({ place: (e as Error).message }) }
   }
   const field = (k: 'title' | 'album' | 'isrc' | 'alt_title' | 'alt_movie', label: string, ph: string, must = true) => (
-    <label className={`as-f ${wrong[k] ? 'bad' : ''}`}><span>{label} {must ? <i className="as-req">required</i> : <i className="as-opt">optional</i>}</span>
+    <label className={`as-f ${wrong[k] ? 'bad' : ''}`}><span>{label} {must && (k === 'title' || k === 'isrc' || !t.split) ? <i className="as-req">required</i> : <i className="as-opt">optional</i>}</span>
       <input value={t[k] ?? ''} onChange={(e) => put({ [k]: e.target.value })} placeholder={ph} aria-label={label} aria-invalid={!!wrong[k]} />{wrong[k] && <small>{wrong[k]}</small>}</label>
   )
   // v2.5.14: an ISRC the sheets have already – the song is there: choose it rather than type it again
-  const isrcHits = useMemo(() => hits(t.isrc), [hits, t.isrc])
+  const isrcHits = useMemo(() => t.split ? [] : hits(t.isrc), [hits, t.isrc, t.split])
   if (failed) return <div className="alert bad">{failed}</div>
   if (!form) return <div className="loading"><span className="spinner" />Reading the LNV’s fields…</div>
   const tagCols = new Set(Object.values(TAG_COLUMN))
@@ -328,7 +328,7 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
         {wrong.place && <small>{wrong.place}</small>}
       </fieldset>
       <fieldset className={`as-set ${wrong.links ? 'bad' : ''}`}>
-        <legend>Song links <i className="as-req">required</i></legend>
+        <legend>Song links {!t.split && <i className="as-req">required</i>}</legend>
         {t.links.map((u, i) => (
           <div key={i} className="as-line"><input value={u} onChange={(e) => put({ links: t.links.map((x, j) => (j === i ? e.target.value : x)) })} placeholder="https://open.spotify.com/… or any other platform" aria-label={`Song link ${i + 1}`} />
             {t.links.length > 1 && <button type="button" className="icon-btn" onClick={() => put({ links: t.links.filter((_, j) => j !== i) })} aria-label={`Remove link ${i + 1}`}><Trash2 size={15} /></button>}</div>

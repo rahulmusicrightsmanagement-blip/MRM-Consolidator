@@ -2,6 +2,14 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.6.0': [
+    'More than one ISRC in a cell: press ⋯, pick the ISRC, then Edit, Search or Create new metadata.',
+    'Create new metadata: a popup filled from the song and the web search – change any field.',
+    'Send it to Original, Other version, Also a version of, Not our client or Delete.',
+    'Check details later keeps it in To check, with all its details.',
+    'That ISRC leaves its old cell, the others stay. Remove the new song and it is back.',
+    'Same in Muso vs LNV and LNV vs IPRS. Preview in LNV shows the new rows.',
+  ],
   '3.5.3': [
     'IPRS report, Verification: no more false errors – it reads the downloaded LNV’s own columns.',
     'Verification of a big LNV takes seconds, and no longer fills the server’s memory.',

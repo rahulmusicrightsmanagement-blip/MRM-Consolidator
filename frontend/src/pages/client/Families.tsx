@@ -15,9 +15,13 @@ import { Checks, Links, LnvRowDetails, MapDialog, Part, VersionDetails, differs,
 import type { Target } from './CaseParts'
 import { PICKABLE, PICK_SHOWN, draftOf, isNewRow, itemsOf, matchOf, pickItem, pickKey, shownOf } from './reviewModel'
 import { AddSong } from './AddSong'
+import { IsrcMore, SplitContext, useIsrcMore } from './IsrcMore'
+import { NewMetadata } from './NewMetadata'
+import { movedIsrcs } from './splitModel'
+import type { Split, SplitSrc } from './splitModel'
 import { CopyDetails } from './CopyDetails'
 import type { CopyCol } from './copyModel'
-import { linksOf, typedBy, typedEditable, typedField, typedIn, typedKind, typedLinkKey, typedPatch, typedPatchProblem, typedPlace } from './addSongModel'
+import { homeOf, linksOf, placeName, typedBy, typedEditable, typedField, typedIn, typedKind, typedLinkKey, typedOpen, typedPatch, typedPatchProblem, typedPlace } from './addSongModel'
 import { EditBox, EditLine, MusoContext, MusoField, TypeIn } from './EditParts'
 import type { MusoEditing } from './EditParts'
 import { ALT_FIELDS, ALT_FILM, autoAltFilm, autoAlternative, editItem, filmsOf, isLink, labelOf, otherFilms, rawOf, typedText } from './editModel'
@@ -360,9 +364,9 @@ const gLocked = (g: Group) => g.entries.every(locked)
 export const gChecked = (_p: Pending, g: Group) => g.chosen
 /** Every card of a song name, in LNV row order. */
 export const groupsIn = (f: Family) => f.groups
-export const toCheck = (p: Pending, f: Family) => groupsIn(f).filter((g) => !gChecked(p, g)).length + (f.solos ?? []).filter((x) => !x.chosen).length
+export const toCheck = (p: Pending, f: Family) => groupsIn(f).filter((g) => !gChecked(p, g)).length + (f.solos ?? []).filter((x) => !x.chosen).length + typedOpen(f.typed ?? [])
 /** A song name's checked matches – with the songs the reviewer typed into it (the ones turned down are counted apart). */
-export const checkedIn = (p: Pending, f: Family) => groupsIn(f).filter((g) => gChecked(p, g)).length + (f.solos ?? []).filter((x) => x.chosen).length + f.typed.length
+export const checkedIn = (p: Pending, f: Family) => groupsIn(f).filter((g) => gChecked(p, g)).length + (f.solos ?? []).filter((x) => x.chosen).length + f.typed.length - typedOpen(f.typed)
 /** The LNV rows of a song on screen as its own (not its versions'): linking one leaves the others to check. */
 const ownRows = (c: ReviewCase) => entriesOf(c).filter((e) => !e.v).map((e) => e.row)
 /** How far a song name is: its matches (the ones turned down too), how many are answered, and what is left. */
@@ -373,14 +377,14 @@ export const STATUS: Record<Status, string> = { todo: 'Left to check', part: 'Pa
 export const familyKey = (f: Family) => f.id.slice(2)
 export const completeKey = (f: Family) => `complete:${familyKey(f)}`
 export function progressOf(p: Pending, f: Family, completed?: ReadonlySet<string> | string[]) {
-  const total = groupsIn(f).length + (f.solos ?? []).length + f.out.length, left = toCheck(p, f)
+  const total = groupsIn(f).length + (f.solos ?? []).length + f.out.length + typedOpen(f.typed ?? []), left = toCheck(p, f)
   const done = !!completed && (Array.isArray(completed) ? completed.includes(familyKey(f)) : completed.has(familyKey(f)))
   return { total, left, done: total - left, status: (!left ? (done ? 'complete' : 'done') : left === total ? 'todo' : 'part') as Status }
 }
 /** A song name's matches by section now: to check, Original, Other version, Deleted. */
 export const openOf = (p: Pending, f: Family) => ({ todo: toCheck(p, f), exact: f.exact.length + f.solos.filter((x) => x.cls === 'exact').length + typedIn(f.typed, 'original').length,
-  version: f.version.length + f.solos.filter((x) => x.cls === 'version').length + typedIn(f.typed, 'version').length, deleted: f.deleted.length + f.solos.filter((x) => x.cls === 'deleted').length,
-  notOurs: (f.notOurs ?? []).length + f.solos.filter((x) => x.cls === 'not_ours').length })
+  version: f.version.length + f.solos.filter((x) => x.cls === 'version').length + typedIn(f.typed, 'version').length, deleted: f.deleted.length + f.solos.filter((x) => x.cls === 'deleted').length + typedIn(f.typed, 'deleted').length,
+  notOurs: (f.notOurs ?? []).length + f.solos.filter((x) => x.cls === 'not_ours').length + typedIn(f.typed, 'not_ours').length })
 /** When a match is put in a section – a click: the first one put in Original is the song's row. */
 let clock = 0
 const now = () => (clock = Math.max(clock + 1, Date.now()))
@@ -625,6 +629,20 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const [moving, setMoving] = useState<{ g?: Group; x?: Solo; to: MatchClass | null } | null>(null)
   // v2.2.1: put in Other version – first what kind of version it is (or its kind changed): the popup
   const [kindAsk, setKindAsk] = useState<{ g?: Group; x?: Solo; t?: TypedSong; auto: string; now: string | null; change?: boolean } | null>(null)
+  // v3.6.0: "Create new metadata" – the ISRC picked and the cell it is in; the ISRCs of this song made songs of their own
+  const [splitting, setSplitting] = useState<{ src: SplitSrc; isrc: string; edit?: TypedSong } | null>(null)
+  const moved = movedIsrcs(f.typed)
+  /** The ISRCs of v that left a cell: it was the one they were taken from, or never had them by itself. */
+  const leftFrom = (v: string[], own: string[], from: (s: Split) => boolean) => !moved.size ? [] : v.filter((x) =>
+    f.typed.some((t) => t.data.split?.isrc === x && (from(t.data.split) || !own.includes(x))))
+  const leftRow = (g: Group, v: string[]) => leftFrom(v, list(g.lnv.fields.ISRC), (s) => s.kind === 'lnv' && s.rows.some((r) => g.rows.includes(r)))
+  const leftRec = (r: CaseRecord, v: string[]) => leftFrom(v, rawOf(r, 'ISRC'), (s) => s.kind === 'muso' && s.id === r.id)
+  /** An ISRC cell's value typed or put back (null), without the ones that left it – said when one was asked for. */
+  const without = (given: string[] | null, raw: string[], out: string[]) => {
+    if (!out.length) return given
+    if (given) toast(`${out.join(', ')}: a song of its own now – remove that song and it is back here`, 'bad')
+    return (given ?? raw).filter((x) => !out.includes(x))
+  }
   const kinds = useKinds(d.version_kinds)
   // v2.5.14: "Also a version of…" – the match whose linked songs are being picked
   const [linking, setLinking] = useState<{ keys: string[]; what: string; g?: Group; x?: Solo; own: string | null } | null>(null)
@@ -736,12 +754,16 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   // v2.5.9: the Original's: its LNV row's own and the film / album names of the rows and recordings merged into it
   const mergedAlts: Alts = { title: mergedAlt, film: keepG && merged ? autoAltFilm(choicesOf(merged, 'Film / album', mergedRows, undefined, true).now[0] ?? '', keepG.lnv,
     [...f.exact.flatMap((g) => filmsOf(g.lnv, uniq([...g.trs, ...g.recs]))), ...solosIn('exact').map((x) => value(x.r.fields['Film / album']))]) : '' }
-  const choosePick = (g: Group, fl: string, v: string[] | null) => set((q) => {
-    let out: Pending = q
-    g.rows.forEach((row) => { const k = pickKey(row, fl); out = { ...out, picks: put(out.picks, k, v ? (v.length === 1 ? v[0] : v) : null, d.picks[k] ?? null) } })
-    if (v && !gTicked(out, g)) out = tickGroup(out, g, true, d.picks)   // a value kept from it: it is the same song
-    return out
-  })
+  const choosePick = (g: Group, fl: string, given: string[] | null) => {
+    // v3.6.0: an ISRC made a song of its own does not come back to the row ("Put back" and "All ISRCs" too)
+    const own = list(g.lnv.fields.ISRC), v = fl === 'ISRC' ? without(given, own, leftRow(g, given ?? own)) : given
+    set((q) => {
+      let out: Pending = q
+      g.rows.forEach((row) => { const k = pickKey(row, fl); out = { ...out, picks: put(out.picks, k, v ? (v.length === 1 ? v[0] : v) : null, d.picks[k] ?? null) } })
+      if (v && !gTicked(out, g)) out = tickGroup(out, g, true, d.picks)   // a value kept from it: it is the same song
+      return out
+    })
+  }
 
   // ---- the DSP's own data corrected: saved at once, with the queue; titles that follow it are carried along
   const saveEdit = async (r: CaseRecord, fl: string, v: string[] | null) => {
@@ -760,7 +782,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const pairedOf = (r: CaseRecord) => r.id == null || r.id === main.id ? [] : f.version.filter((g) => g.recs.some((x) => x.id === r.id))
   const editing: MusoEditing = {
     source, busy,
-    save: (r, fl, v) => {
+    save: (r, fl, given) => {
+      const v = fl === 'ISRC' ? without(given, rawOf(r, fl), leftRec(r, given ?? rawOf(r, fl))) : given   // v3.6.0
       const gs = v != null && fl !== 'Link' ? pairedOf(r) : []
       if (gs.length) setSyncing({ r, fl, v: v!, gs })
       else void saveEdit(r, fl, v)
@@ -825,7 +848,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     setBusy(true)
     const ok = await commit([{ key: t.key, choice: null }])
     setBusy(false)
-    if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good')
+    if (ok) toast(t.data.split ? `“${t.data.title}” is removed – ${t.data.split.isrc} is back where it was` : `“${t.data.title}” is removed – Undo brings it back`, 'good')
   }
   const typedAuto = (t: TypedSong) => versionKindOf([t.data.title])
   /** Its kind of version: the dropdown – saved at once. */
@@ -849,26 +872,34 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     return (
       <div className="cls-btns" role="group" aria-label={`Where “${t.data.title}” goes`}>
         {(['exact', 'version'] as const).map((k) => {
-          const on = (k === 'exact') === (at === 'original')
+          const on = (k === 'exact' ? 'original' : k) === at
           return (
             <button key={k} type="button" className={`cls-btn ${k} ${on ? 'on' : ''}`} aria-pressed={on} disabled={busy || on}
               title={on ? `In ${CLASS_NAME[k]}` : TYPED_EFFECT[k]}
               onClick={() => k === 'version' ? setKindAsk({ t, auto: typedAuto(t), now: t.data.kind || null })
-                : void typedSave(t, { place: 'original', kind: '' }, `“${t.data.title}” is in Original – merged into the song’s row`)}>
+                : void typedSave(t, { place: 'original', kind: '' }, t.data.split ? `“${t.data.title}” is a song of its own – a new row` : `“${t.data.title}” is in Original – merged into the song’s row`)}>
               {on ? <CircleCheck size={14} /> : <ArrowRight size={14} />}{CLASS_BTN[k]}</button>)
         })}
+        {/* v3.6.0: made from one ISRC – it can leave the LNV too */}
+        {t.data.split && ([['not_ours', 'Not our client', Ban], ['deleted', 'Delete', Trash2], ['check', 'Check details later', Clock]] as const).map(([k, label, Icon]) => (
+          <button key={k} type="button" className={`cls-btn ${k === 'check' ? '' : 'deleted'} ${at === k ? 'on' : ''}`} aria-pressed={at === k} disabled={busy || at === k}
+            onClick={() => void typedSave(t, { place: k }, `“${t.data.title}”: ${label}`)}><Icon size={14} />{label}</button>))}
       </div>
     )
   }
   /** What becomes of it in the LNV, said shortly. */
-  const typedNote = (t: TypedSong) => typedPlace(t) === 'version' ? 'A row of its own in the LNV, under the Original – checked'
+  const typedNote = (t: TypedSong) => typedPlace(t) === 'check' ? `Made from ISRC ${t.data.split?.isrc ?? ''} – check its details, then say where it goes. Until then: a row in the LNV, not checked`
+    : typedPlace(t) === 'not_ours' ? 'No row in the LNV – on the “Not our client” sheet' : typedPlace(t) === 'deleted' ? 'No row in the LNV'
+    : t.data.split && typedPlace(t) === 'original' ? 'A song of its own – a new row in the LNV'
+    : typedPlace(t) === 'version' ? 'A row of its own in the LNV, under the Original – checked'
     : keepG ? `Merged into LNV row ${keepG.rows[0]} – its title in the Alternative work name, its ISRC in the ISRC cell`
       : leadSolo ? `Merged into the Original’s new row (“${value(leadSolo.r.fields.Title)}”)` : 'The song’s row – a new row in the LNV'
   const typedLink = (t: TypedSong) => linkCtl([typedLinkKey(t)], `“${t.data.title}” (added by ${typedBy(t)})`, {}, mainTitleNow)
+  const typedOpenEdit = (t: TypedSong) => t.data.split ? setSplitting({ src: t.data.split, isrc: t.data.split.isrc, edit: t }) : setAdding({ edit: t })
   const typedActs = (t: TypedSong) => (
     <div className="fx-acts ty-acts">
-      <button type="button" className="btn sm" disabled={busy} onClick={() => setAdding({ edit: t })} title="Correct what was typed – it changes here and in Added by you"><Pencil size={13} />Edit</button>
-      <button type="button" className="btn sm danger" disabled={busy} onClick={() => void typedRemove(t)} title="Take the typed song away – Undo brings it back"><Trash2 size={13} />Remove</button>
+      <button type="button" className="btn sm" disabled={busy} onClick={() => typedOpenEdit(t)} title="Correct what was typed – it changes here and in Added by you"><Pencil size={13} />Edit</button>
+      <button type="button" className="btn sm danger" disabled={busy} onClick={() => void typedRemove(t)} title={t.data.split ? `Take it away – ISRC ${t.data.split.isrc} goes back where it was` : 'Take the typed song away – Undo brings it back'}><Trash2 size={13} />Remove</button>
     </div>
   )
   /** One of its fields as typed. */
@@ -1293,7 +1324,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     const now = lnvNow(g, fl)
     const ls = fl === 'Title' ? titleLinesOf(g) : []
     return <LnvValue key={`${g.key}-${fl}-${now.v.join('|')}`} fl={fl} r={g.lnv} now={now.v} typed={now.typed} source={source}
-      save={(v) => choosePick(g, fl, v)}
+      save={(v) => choosePick(g, fl, v)} src={{ kind: 'lnv', rows: g.rows, had: now.v, title: titleFinal(g) }}
       back={() => { choosePick(g, fl, null); if (fl === 'Title' && ls[0] && modeOf(ls[0]) === 'custom') chooseTitle(ls, ls[0].def === 'custom' ? 'lnv' : ls[0].def) }} />
   }
 
@@ -1312,7 +1343,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const musoDiff = (g: Group, fl: string, kept: string[]) => {
     const r = g.recs[0]
     if (!r || ALT_FIELDS.has(fl)) return null
-    const v = fl === 'Link' ? (r.link ? [r.link] : list(r.fields.Link)) : list(r.fields[fl])
+    const v = fl === 'Link' ? (r.link ? [r.link] : list(r.fields.Link)) : fl === 'ISRC' ? list(r.fields[fl]).filter((x) => !leftRec(r, [x]).length) : list(r.fields[fl])
     if (!v.length || (kept.length && (fl === 'ISRC' ? v.every((x) => kept.includes(x)) : fl === 'Link' ? v.every((x) => kept.includes(x)) : !differs(fl, kept, v)))) return null
     return <small className="fx-other muso-diff" title={`${source} has another value for this recording – to read; pick it in the dropdown to keep it`}>
       <i className="keep-tag muso">{source}</i>{fl === 'Link' ? <Links urls={v} /> : typedText(fl, v)}</small>
@@ -1334,7 +1365,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       const fc = choicesOf(g, fl)
       return (
         <td key={g.key} className={`${mark(fl, fc.now, g.lnv) ? 'fx-dm' : ''} ${fl === 'ISRC' ? 'mono' : ''}`}>
-          <FieldChoice key={`${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={fc} from={altFrom(fl, g.recs, fc, g)} source={source} pick={(v) => choosePick(g, fl, v)} text={g.lnv.isrc_text} />
+          <FieldChoice key={`${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={fc} from={altFrom(fl, g.recs, fc, g)} source={source} pick={(v) => choosePick(g, fl, v)} src={{ rows: g.rows, title: titleFinal(g) }} text={g.lnv.isrc_text} />
           {musoDiff(g, fl, fc.now)}
         </td>
       )
@@ -1345,7 +1376,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       const fc = choicesOf(merged!, fl, mergedRows, mergedAlts, true)
       return (
         <td key="merged" className={`fx-merged ${fl === 'ISRC' ? 'mono' : ''}`}>
-          <FieldChoice key={`m-${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={fc} from={altFrom(fl, merged!.recs, fc, g)} source={source} pick={(v) => choosePick(g, fl, v)} text={g.lnv.isrc_text} />
+          <FieldChoice key={`m-${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={fc} from={altFrom(fl, merged!.recs, fc, g)} source={source} pick={(v) => choosePick(g, fl, v)} src={{ rows: g.rows, title: titleFinal(g) }} text={g.lnv.isrc_text} />
         </td>
       )
     }
@@ -1373,7 +1404,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       const v = typedValue(t, fl)
       return <td key={t.key} className={`fx-ty ${isTag(fl) ? 'fx-tag' : ''} ${mark(fl, v, t.record) ? 'fx-dm' : ''} ${fl === 'ISRC' ? 'mono' : ''} ${fl === 'Title' ? 'fx-t' : ''}`}>
         {isTag(fl) ? typedTagPick(t, fl) : typedEditable(fl) ? typedPen(t, fl) : <Values fl={fl} v={v} />}
-        {fl === 'Title' && typedPlace(t) === 'original' && (keepG || leadSolo) && <small className="fx-alt-note">→ Alternative work name</small>}</td>
+        {fl === 'Title' && typedPlace(t) === 'original' && !t.data.split && (keepG || leadSolo) && <small className="fx-alt-note">→ Alternative work name</small>}</td>
     }
     const cell = (c: Col, fl: string) => c.kind === 'merged' ? mergedCell(c.g, fl) : c.kind === 'lnv' ? (kind === 'todo' ? editCell(c.g, fl) : kind === 'exact' ? srcCell(c.g, fl) : lnvCell(c.g, fl))
       : c.kind === 'muso' ? musoCell(c.r, c.key, fl, c.solo) : c.kind === 'typed' ? typedCell(c.t, fl) : <OutCell key={c.key} o={c.o} fl={fl} source={source} />
@@ -1451,11 +1482,12 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
                 {!c.solo?.main && score(recScore(kind, c.r, c.solo))}
               </th>
             ) : c.kind === 'typed' ? (
-              <th key={c.key} className="fx-col fx-tcol on">
-                {kind === 'exact' && <span className={`fx-order ${keepG || leadSolo ? 'alt' : 'first'}`}>{keepG || leadSolo ? 'Alternative title' : '1st · a new row, the song’s'}</span>}
+              <th key={c.key} className={`fx-col fx-tcol ${typedPlace(c.t) === 'check' ? '' : 'on'}`}>
+                {kind === 'exact' && <span className={`fx-order ${!c.t.data.split && (keepG || leadSolo) ? 'alt' : 'first'}`}>{c.t.data.split ? 'A song of its own' : keepG || leadSolo ? 'Alternative title' : '1st · a new row, the song’s'}</span>}
                 <span className="cv-badge typed" title={`Typed by ${typedBy(c.t)} with “Add a song” – it shows in Added by you too`}>Added by {typedBy(c.t)}</span>
                 <b className="fx-rec plain">{c.t.data.title}</b>
-                <span className="muted fx-none">Typed · {typedPlace(c.t) === 'version' ? 'a new row' : keepG || leadSolo ? 'merged into the Original' : 'the song’s new row'} · <span className="st done"><CircleCheck size={13} />Checked</span></span>
+                <span className="muted fx-none">{c.t.data.split ? 'From one ISRC' : 'Typed'} · {c.t.data.split || typedPlace(c.t) === 'version' ? 'a new row' : keepG || leadSolo ? 'merged into the Original' : 'the song’s new row'} · {typedPlace(c.t) === 'check'
+                  ? <span className="st todo"><Circle size={13} />Left to check</span> : <span className="st done"><CircleCheck size={13} />Checked</span>}</span>
               </th>
             ) : (
               <th key={c.key} className="fx-col out">
@@ -1515,7 +1547,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
                 {!(c.solo.cls === 'exact' && !hasNewRow(c.solo)) && !isOut(c.solo.cls) && recLink(c.r, c.solo, 'none')}</td>
               : c.kind === 'muso' ? <td key={c.key} className="fx-out"><small className="muted">Answered under {c.rows.length > 1 ? 'its LNV rows' : `LNV row ${c.rows[0]}`} →</small></td>
               : c.kind === 'merged' ? <td key={c.key} className={`fx-merged ${gChecked(p, c.g) ? 'on' : ''}`}>{groupBtns(c.g, true)}<small className="fx-hint">LNV row {c.g.rows[0]} is the song’s row{goneG.length ? `; row${goneG.length > 1 ? 's' : ''} ${exactRows(goneG).join(', ')} merged into it – out of the file` : ''}.</small>{groupLink(c.g)}</td>
-              : c.kind === 'typed' ? <td key={c.key} className="on">{typedBtns(c.t)}{typedPlace(c.t) === 'version' && typedKindPick(c.t)}<small className="fx-hint">{typedNote(c.t)}</small>{typedPlace(c.t) === 'version' && typedLink(c.t)}</td>
+              : c.kind === 'typed' ? <td key={c.key} className={typedPlace(c.t) === 'check' ? '' : 'on'}>{typedBtns(c.t)}{typedPlace(c.t) === 'version' && typedKindPick(c.t)}<small className="fx-hint">{typedNote(c.t)}</small>{typedPlace(c.t) === 'version' && typedLink(c.t)}</td>
               : <td key={c.key} className="fx-out"><b className="fx-out-why">{c.o.text}</b></td>)}
           </tr>
           <tr className="fx-act">
@@ -1541,7 +1573,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     for (const g of gs) if (!(kind === 'exact' && g.key === keepG?.key)) out.push({ kind: 'lnv', key: g.key, g, at: g.rows[0] })
     solosIn(kind === 'todo' ? null : kind).forEach((x) => out.push({ kind: 'muso', key: x.key, r: x.r, rows: [], solo: x, at: Number.MAX_SAFE_INTEGER }))
     // v2.5.17: the songs typed by a reviewer, after the matches
-    if (kind !== 'todo') typedIn(f.typed, kind === 'exact' ? 'original' : 'version').forEach((t) => out.push({ kind: 'typed', key: t.key, t, at: Number.MAX_SAFE_INTEGER }))
+    typedIn(f.typed, kind === 'todo' ? 'check' : kind === 'exact' ? 'original' : 'version').forEach((t) => out.push({ kind: 'typed', key: t.key, t, at: Number.MAX_SAFE_INTEGER }))
     // v3.3.0: in the order "Match on" asks – the Original's one row stays first
     return [...out.filter((c) => c.kind === 'merged'), ...orderByMatch(out.filter((c) => c.kind !== 'merged'), orderOn, main, colRec)]
   }
@@ -1599,7 +1631,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
                   if (ALT_FIELDS.has(fl) || fl === 'ISRC') return (   // written by themselves: the LNV's column says what it gets
                     <tr key={fl}><th>{labelOf(fl)}</th>
                       <td className={fl === 'ISRC' ? 'mono' : ''}>{fl === 'ISRC' ? (g.recs.length === 1 ? <MusoField r={g.recs[0]} f={fl}><Values fl={fl} v={list(g.recs[0].fields[fl])} /></MusoField> : variants(fl, g.recs).map((v, i) => <div key={i}><Values fl={fl} v={v} /></div>)) : <span className="muted">—</span>}</td>
-                      <td className={fl === 'ISRC' ? 'mono' : ''}><FieldChoice key={`${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={choicesOf(g, fl)} from={altFrom(fl, g.recs, choicesOf(g, fl), g)} source={source} pick={(v) => choosePick(g, fl, v)} text={g.lnv.isrc_text} /></td></tr>)
+                      <td className={fl === 'ISRC' ? 'mono' : ''}><FieldChoice key={`${fl}-${JSON.stringify(pickOf(pickKey(g.rows[0], fl)) ?? null)}`} fl={fl} fc={choicesOf(g, fl)} from={altFrom(fl, g.recs, choicesOf(g, fl), g)} source={source} pick={(v) => choosePick(g, fl, v)} src={{ rows: g.rows, title: titleFinal(g) }} text={g.lnv.isrc_text} /></td></tr>)
                   const fc = choicesOf(g, fl)
                   return (
                     <tr key={fl}>
@@ -1637,7 +1669,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       ))}
       {/* v2.5.17: the songs typed by a reviewer, put here */}
       {typedIn(f.typed, 'version').map((t) => (
-        <TypedCard key={t.key} t={t} busy={busy} edit={() => setAdding({ edit: t })} remove={() => void typedRemove(t)} field={(fl) => typedPen(t, fl)}>
+        <TypedCard key={t.key} t={t} busy={busy} edit={() => typedOpenEdit(t)} remove={() => void typedRemove(t)} field={(fl) => typedPen(t, fl)}>
           <div className="pc-solo-btns">{typedBtns(t)}{typedKindPick(t)}{typedLink(t)}</div>
         </TypedCard>))}
       </div>
@@ -1659,6 +1691,12 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
             <span className="muted">beside no LNV row</span><span className="st out">{k === 'deleted' ? <><Trash2 size={13} />Deleted</> : <><Ban size={13} />Not our client</>}</span></div></header>
           <div className="pc-out"><b className="fx-out-why">{k === 'deleted' ? 'Gets no row in the LNV' : 'Not our client – no row in the LNV, a row on the “Not our client” sheet'}</b><span className="muted">{[value(x.r.fields['Film / album']), value(x.r.fields.Year), list(x.r.fields.ISRC).join(' | ')].filter(Boolean).join(' · ')}</span>
             {soloBtns(x)}</div>
+        </article>))}
+      {/* v3.6.0: the songs made from one ISRC, put here */}
+      {typedIn(f.typed, k).map((t) => (
+        <article key={t.key} className="pc out del">
+          <header className="pc-head"><div className="pc-pair"><span className="cv-badge typed">From one ISRC</span><b className="pc-title">{t.data.title}</b><span className="mono muted">{t.data.isrc}</span></div></header>
+          <div className="pc-out"><b className="fx-out-why">{typedNote(t)}</b>{typedBtns(t)}{typedActs(t)}</div>
         </article>))}
     </div>
   )
@@ -1693,7 +1731,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       const fc = one ? choicesOf(merged!, fl, mergedRows, mergedAlts, true) : choicesOf(g, fl)
       // the Original's one row: the ISRCs of the rows and recordings merged into it join its ISRC cell (unless chosen)
       const v = one && fl === 'ISRC' && pickOf(pickKey(g.rows[0], fl)) == null && !g.lnv.isrc_text
-        ? [...new Set([...fc.now, ...goneG.flatMap((x) => list(x.lnv.fields.ISRC)), ...solosIn('exact').flatMap((x) => list(x.r.fields.ISRC))])] : fc.now
+        ? [...new Set([...fc.now, ...goneG.flatMap((x) => list(x.lnv.fields.ISRC)), ...solosIn('exact').flatMap((x) => list(x.r.fields.ISRC))])].filter((x) => !leftRow(g, [x]).length) : fc.now
       return [fl, { v, edit: (x: string[]) => choosePick(g, fl, x), blank: true }]
     })) }
   }
@@ -1728,8 +1766,21 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   const [copying, setCopying] = useState<null | 'all' | 'todo'>(null)
   const groupOfKey = new Map([...(keepG ? [keepG] : []), ...f.version, ...f.todo].map((g) => [g.key, g]))
   const soloOfKey = new Map(solos.map((x) => [`r:${x.r.id}`, x]))
-  const typedCols = (): CopyCol[] => [...typedIn(f.typed, 'original'), ...typedIn(f.typed, 'version')].map((t) => ({
-    key: `t:${t.key}`, label: `Added by ${typedBy(t)}`, note: `${typedPlace(t) === 'original' ? 'Original · merged into its row' : `Other version · ${typedKind(t)}`} – “${t.data.title}”`, tone: 'typed' as const,
+  /** v3.6.0: "Create new metadata". The Original's one row also gets the ISRCs of the rows and recordings merged into it
+   *  (while its cell is not chosen): they stay when one of its own leaves. */
+  const openSplit = (src: SplitSrc, isrc: string) => {
+    const row = src.kind === 'lnv' && src.rows[0] === keepG?.rows[0] ? previewRows.find((r) => r.key === keepG.key) : undefined
+    setSplitting({ src: { ...src, had: [...new Set([...src.had, ...(row?.cells.ISRC?.v ?? [])])] }, isrc })
+  }
+  /** The songs typed, or made from one ISRC (v3.6.0), that get a row of their own – in the preview too. */
+  const typedRows: PreviewRow[] = [...typedIn(f.typed, 'original').filter((t) => t.data.split), ...typedIn(f.typed, 'version'), ...typedIn(f.typed, 'check')].map((t) => {
+    const own = typedPlace(t) === 'original', links = own ? [] : linkedNow([typedLinkKey(t)])
+    return { key: `t:${t.key}`, label: 'New row', tone: 'new', note: `Added by ${typedBy(t)} · ${own ? 'a song of its own' : typedPlace(t) === 'check' ? 'still to check' : 'under the song'}`,
+      kind: own ? 'Original' : typedKind(t), orig: own ? t.data.title : originalTitle(mainTitleNow, links),
+      cells: Object.fromEntries(PREVIEW_FIELDS.map((fl) => [fl, isTag(fl) ? { v: typedField(t.data, fl), node: typedTagPick(t, fl) } : { v: typedField(t.data, fl), edit: (v: string[]) => typedEdit(t, fl, v), blank: true }])) }
+  })
+  const typedCols = (): CopyCol[] => [...typedIn(f.typed, 'original'), ...typedIn(f.typed, 'version'), ...typedIn(f.typed, 'check')].map((t) => ({
+    key: `t:${t.key}`, label: `Added by ${typedBy(t)}`, note: `${typedPlace(t) === 'original' && !t.data.split ? 'Original · merged into its row' : placeName(t)} – “${t.data.title}”`, tone: 'typed' as const,
     values: Object.fromEntries(PREVIEW_FIELDS.map((fl) => [fl, typedField(t.data, fl)])), can: (fl: string) => typedEditable(fl) || isTag(fl) }))
   // v3.1.1: the matches still to check too – an LNV row as the LNV has it (a value pasted is what the row keeps, like its
   // pencil), a recording beside no LNV row as Muso has it (its data corrected)
@@ -1835,6 +1886,8 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   /** The rows the song's answers leave out of the LNV. */
   const leftOut = [...goneG.map((g) => `${rowsLabel(g)} – merged into LNV row ${keepG!.rows[0]}`), ...f.deleted.map((g) => `${rowsLabel(g)} – deleted`),
     ...solosIn('deleted').map((x) => `“${value(x.r.fields.Title)}” – deleted, no row`),
+    ...typedIn(f.typed, 'deleted').map((t) => `“${t.data.title}” (${t.data.isrc}) – deleted, no row`),
+    ...typedIn(f.typed, 'not_ours').map((t) => `“${t.data.title}” (${t.data.isrc}) – not our client, no row`),
     ...f.notOurs.map((g) => `${rowsLabel(g)} – not our client (the “Not our client” sheet)`),
     ...solosIn('not_ours').map((x) => `“${value(x.r.fields.Title)}” – not our client, no row (the “Not our client” sheet)`),
     // v2.5.13: the matches answered "not this one" that give this song no row
@@ -1899,6 +1952,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 
   return (
     <MusoContext.Provider value={editing}>
+    <SplitContext.Provider value={{ open: openSplit, busy }}>
     <div className={`sm-detail rv-case fam ${secHelp ? '' : 'terse'}`}>
       {/* two lines: the song, where it is and what to do with it – then its counts; Undo and Delete in its ⋯ */}
       <div className="sm-detail-top fam-top">
@@ -2042,9 +2096,9 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
 
         {f.typed.length > 0 && (
           <section className="fam-sec" id="fam-typed">
-            <header className="fam-sec-head"><div className="grow"><h4>Added by you : {n(f.typed.length)}<InfoTip wide label="What “Added by you” means"><>Songs typed with <b>Add a song</b>. Each shows in <b>Original</b> (merged into the song’s row) or <b>Other version</b> (a new row of its own) too – a change made here shows there, and the other way round.</></InfoTip></h4></div></header>
+            <header className="fam-sec-head"><div className="grow"><h4>Added by you : {n(f.typed.length)}<InfoTip wide label="What “Added by you” means"><>Songs typed with <b>Add a song</b>. Songs made with <b>Create new metadata</b> are here too. Each typed song shows in <b>Original</b> (merged into the song’s row) or <b>Other version</b> (a new row of its own) too – a change made here shows there, and the other way round.</></InfoTip></h4></div></header>
             <div className="ty">{f.typed.map((t) => (
-              <TypedCard key={t.key} t={t} busy={busy} edit={() => setAdding({ edit: t })} remove={() => void typedRemove(t)} field={(fl) => typedPen(t, fl)}>
+              <TypedCard key={t.key} t={t} busy={busy} edit={() => typedOpenEdit(t)} remove={() => void typedRemove(t)} field={(fl) => typedPen(t, fl)}>
                 {typedBtns(t)}{typedPlace(t) === 'version' && typedKindPick(t)}<small className="fx-hint">{typedNote(t)}</small>{typedPlace(t) === 'version' && typedLink(t)}
               </TypedCard>))}</div>
           </section>
@@ -2093,6 +2147,23 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         return <CopyDetails song={f.title} cols={cols} fields={PREVIEW_FIELDS.map((fl) => ({ id: fl, label: labelOf(fl), mono: fl === 'ISRC' }))} apply={pasteCopy} close={() => setCopying(null)}
           start={from} startTo={copying === 'todo' ? cols.filter((c) => todoKeys.has(c.key) && c.key !== from).map((c) => c.key) : undefined} />
       })()}
+      {splitting && (() => {
+        const { src, isrc, edit } = splitting, home = homeOf(f)?.answer.song
+        const g = src.kind === 'lnv' ? f.groups.find((x) => x.rows[0] === src.rows[0]) : undefined
+        const r = src.kind === 'muso' ? f.recs.find((x) => x.id === src.id) ?? main : g?.lnv
+        const base = g ?? keepG ?? originalGroupOf(f)
+        // what is on screen for it: the row as the LNV gets it – a recording as Muso has it
+        const shown = { ...Object.fromEntries([...FIELDS, 'Duration'].map((fl) => [fl, r ? shownOf(r, fl) : []])),
+          ...(copyCols().find((c) => c.key === (g?.key ?? `r:${r?.id}`))?.values ?? {}) }
+        return <NewMetadata stage={1} clientId={clientId} src={src} isrc={isrc} base={base?.rows[0] ?? null} shown={shown} edit={edit?.data} to={edit?.data.to ?? home ?? ''} toTitle={f.title} lists={d.song_lists} close={() => setSplitting(null)}
+          songs={linkAll.filter((x) => x.key !== familyKey(f)).map((x) => ({ key: x.key, title: x.title, note: [x.film, x.where !== 'Songs' && x.where].filter(Boolean).join(' · ') }))}
+          save={async (data, also) => {
+            const ok = await commit([]) && await act(() => api.saveSong(clientId, data, { songs: [{ key: f.id, title: f.title }],
+              text: edit ? `“${data.title}” (from ISRC ${isrc}) corrected – ${placeName({ data })}` : `New metadata from ISRC ${isrc}: “${data.title}” – ${placeName({ data })}` }, edit?.key, d.rev, also))
+            if (ok) toast(`“${data.title}” (${isrc}): ${placeName({ data })}${edit ? '' : ` – the ISRC left “${src.title || f.title}”`}`, 'good')
+            return ok
+          }} />
+      })()}
       {adding && <AddSong f={f} families={families} loose={loose} gone={gone} d={d} p={p} edit={adding.edit} commit={commit} act={act} close={() => setAdding(null)} done={(t) => toast(t, 'good')} />}
       <ConfirmDialog open={!!deleting} title={deleting && deleting.length > 1 ? `Delete the ${n(deleting.length)} songs of “${f.title}”?` : `Delete “${deleting?.[0]?.title ?? ''}”?`}
         confirmLabel="Delete" onCancel={() => setDeleting(null)} onConfirm={() => del(deleting ?? [])}>
@@ -2104,7 +2175,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       {kindAsk && <KindDialog kinds={kinds} auto={kindAsk.auto} now={kindAsk.now} change={!!kindAsk.change}
         what={kindAsk.g ? `${rowsLabel(kindAsk.g)} – “${titleFinal(kindAsk.g)}”` : kindAsk.x ? `“${value(kindAsk.x.r.fields.Title)}”${kindAsk.x.main ? ' (the main version)' : ''}`
           : kindAsk.t ? `“${kindAsk.t.data.title}” (added by ${typedBy(kindAsk.t)})` : ''}
-        from={kindAsk.change ? null : kindAsk.t ? (typedPlace(kindAsk.t) === 'original' ? 'exact' : null) : (kindAsk.g ?? kindAsk.x)?.cls ?? null}
+        from={kindAsk.change ? null : kindAsk.t ? ({ original: 'exact', not_ours: 'not_ours', deleted: 'deleted' } as Record<string, MatchClass>)[typedPlace(kindAsk.t)] ?? null : (kindAsk.g ?? kindAsk.x)?.cls ?? null}
         add={(name) => addKind(name, kinds)} fail={(e) => toast(e, 'bad')} close={() => setKindAsk(null)}
         pick={(kind) => {
           const k = kindAsk
@@ -2128,7 +2199,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       </ConfirmDialog>
       {previewing && <LnvPreview f={f} d={d} source={source} busy={busy} todo={todo} completed={completed} close={closePreview} mark={(on) => void markComplete(on)}
         leaving={!!leaving} goOn={goOn}
-        rows={previewRows} mainTitle={keepG ? titleFinal(keepG) : finalOf(mainLine)} left={leftOut} prog={prog} />}
+        rows={[...previewRows, ...typedRows]} mainTitle={keepG ? titleFinal(keepG) : finalOf(mainLine)} left={leftOut} prog={prog} />}
       {/* the same correction on the LNV row the recording matches: one row in the LNV, never two */}
       {syncing && (
         <div className="modal-backdrop" onClick={onBackdrop(() => setSyncing(null))}>
@@ -2148,6 +2219,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         </div>
       )}
     </div>
+    </SplitContext.Provider>
     </MusoContext.Provider>
   )
 }
@@ -2456,9 +2528,11 @@ function ScoreChip({ lines, base, children }: { lines: ScoreLine[]; base: string
 
 /** v2.2.1: an LNV row's own value (To check), with its pencil – the LNV row's value is changed, not Muso's. A changed one
  *  says what the file has, with Put back. */
-function LnvValue({ fl, r, now, typed, source, save, back }: {
+function LnvValue({ fl, r, now, typed, source, save, back, src }: {
+  src: SplitSrc
   fl: string; r: CaseRecord; now: string[]; typed: boolean; source: string; save: (v: string[]) => void; back: () => void
 }) {
+  const more = useIsrcMore(fl, now)   // v3.6.0
   const [typing, setTyping] = useState<string | null>(null)
   if (typing != null) return fl === 'Title'
     ? <EditBox initial={typing} label="Title of the LNV row" placeholder="Type the LNV row's title" done={(t) => { setTyping(null); if (t && t !== now.join(', ')) save([t]) }} />
@@ -2470,7 +2544,8 @@ function LnvValue({ fl, r, now, typed, source, save, back }: {
         : fl === 'Title' ? (raw.length ? <b>{raw.join(', ')}</b> : <span className="muted">—</span>) : <Listed r={r} fl={fl} source={source} />
   return (
     <div className={`lv ${typed ? 'typed' : ''}`}>
-      <EditLine label={`LNV ${labelOf(fl).toLowerCase()}`} what="change the LNV row’s value" edit={() => setTyping(typedText(fl, now))}>{shown}</EditLine>
+      {more ? <IsrcMore v={now} src={src} save={save} />
+        : <EditLine label={`LNV ${labelOf(fl).toLowerCase()}`} what="change the LNV row’s value" edit={() => setTyping(typedText(fl, now))}>{shown}</EditLine>}
       {typed && <small className="lv-was">{now.length ? 'Changed' : 'Left blank'} – the LNV file: {raw.length ? typedText(fl, raw) : 'blank'}
         <button type="button" className="rv-text-btn" onClick={back} title="Back to the LNV file’s value"><Undo2 size={12} />Put back</button></small>}
     </div>
@@ -2681,7 +2756,7 @@ export function TypedCard({ t, busy, edit, remove, head, field, children }: { t:
   return (
     <article className={`ty-card ${at}`}>
       <header><span className="cv-badge typed" title={`Typed by ${typedBy(t)} with “Add a song”`}>Added by {typedBy(t)}</span><b>{t.data.title}</b>
-        <span className={`ty-place ${at}`} title={at === 'original' ? 'In Original – the song itself' : 'In Other version – a row of its own'}>{at === 'original' ? 'Original' : `Other version · ${typedKind(t)}`}</span>
+        <span className={`ty-place ${at}`} >{placeName(t)}{t.data.split && ' · from one ISRC'}</span>
         <span className="grow" />{head}
         <button type="button" className="btn sm" disabled={busy} onClick={edit}><Pencil size={13} />Edit</button>
         <button type="button" className="btn sm danger" disabled={busy} onClick={remove}><Trash2 size={13} />Remove</button></header>
@@ -2851,7 +2926,9 @@ function Listed({ r, fl, source }: { r: CaseRecord; fl: string; source: string }
 /** One field of an exact match as it goes into the LNV: the value – edited in place with its pencil – and under it a
  *  dropdown saying what the LNV keeps: the LNV's own value, the DSP's, the IPI / CAE list's name, or a customised
  *  (typed) one. */
-function FieldChoice({ fl, fc, from = [], source, pick, text }: { fl: string; fc: Choices; source: string; pick: (v: string[] | null) => void
+function FieldChoice({ fl, fc, from = [], source, pick, text, src }: { fl: string; fc: Choices; source: string; pick: (v: string[] | null) => void
+  /** v3.6.0: the LNV rows it is for – ⋯ on several ISRCs */
+  src?: { rows: number[]; title: string }
   /** v3.5.2: the names an alternate can take over – the song's own, the Original's */
   from?: AltFrom[]
   /** an ISRC cell that holds other text: the app never writes over it by itself */
@@ -2859,6 +2936,7 @@ function FieldChoice({ fl, fc, from = [], source, pick, text }: { fl: string; fc
 }) {
   const [typing, setTyping] = useState<string | null>(null)
   const { lv, opts, ipis, mode, now, keep, def, all, auto } = fc
+  const more = useIsrcMore(fl, now) && !!src
   const others = fc.rows ?? []
   const name = labelOf(fl), at = altAt(from, fc)
   const options: DropOption[] = [
@@ -2889,6 +2967,7 @@ function FieldChoice({ fl, fc, from = [], source, pick, text }: { fl: string; fc
       <Dropdown className="fc-dd" tone={at >= 0 ? (from[at].side === 'muso' ? 'muso' : 'lnv') : keep === 'blank' ? '' : keep === 'all' ? 'ipi' : keep === 'auto' ? 'ipi' : keep} value={at >= 0 ? `f${at}` : mode} options={options} label={`What the LNV keeps for ${name}`} menuWidth={310}
         shown={<><i className="dd-dot" />Keep: {at >= 0 ? from[at].tag : /^l\d+$/.test(mode) ? `LNV row ${others[Number(mode.slice(1))]?.row}` : keep === 'all' && fl === 'Link' ? 'All links' : keepText(keep, source)}</>} onChange={choose} />
       {typing != null ? <TypeIn fl={fl} initial={typing} now={now} blank done={(v) => { setTyping(null); if (v) pick(v) }} />
+        : more ? <IsrcMore v={now} src={{ kind: 'lnv', rows: src!.rows, had: now, title: src!.title }} save={pick}>{note && <small className="fx-fill-note">{note}</small>}</IsrcMore>
         : <EditValue fl={fl} value={now} note={note} edit={edit} />}
       {ip && <small className="fx-other ipi">IPI List – {ip.from} wrote: {ip.raw.join(', ')}</small>}
       {lv.length > 0 && fl !== 'Link' && (mode === 'custom' || mode.startsWith('m')) && <small className="fx-other lnv">LNV: {typedText(fl, lv)}</small>}

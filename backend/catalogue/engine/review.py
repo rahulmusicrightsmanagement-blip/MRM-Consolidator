@@ -704,11 +704,11 @@ def _updates(fills_by_row, rows):
     return out
 
 
-def _isrcs(cases, clean, songs_by_row, item_of):
+def _isrcs(cases, clean, songs_by_row, item_of, moved=()):
     """What an LNV row gets from the recordings that land on it: the release date and link it lacks ("date_add",
     "link_add") and, in its ISRC cell besides its own ("isrc_add"): the ISRCs of the recordings that land on it, the
     ones another LNV row has aside – as dataclean._isrc_plan writes them for a linked row, and for a row not linked yet
-    as it would."""
+    as it would. moved (v3.6.0): the ISRCs made songs of their own – added to no row."""
     plan, held, given = clean.get("isrcs") or {}, clean.get("isrc_rows") or {}, clean.get("isrc_given") or {}
 
     def mark(record, part):
@@ -720,7 +720,7 @@ def _isrcs(cases, clean, songs_by_row, item_of):
         add = [t for t in plan.get(row, []) if t not in own] if row in plan else \
             [t for t in (part or {}).get("isrcs") or [] if t not in own and not set(held.get(t, [])) - {row} and given.get(t, row) == row]
         record["fields"]["ISRC"] = own
-        record["isrc_add"] = add
+        record["isrc_add"] = [t for t in add if t not in moved]
         # what fills a blank release date or link (none: nothing does)
         dates = (part or {}).get("dates") or []
         record["date_add"] = "" if record["fields"].get("Release date") else dataclean.release_date(dates, songs_by_row[row].get("release_year"))
@@ -954,7 +954,7 @@ def build(dsp, analysis, decisions, clean, master):
             c["off_lnv"] = [back(r) for r in dict.fromkeys(int(x) for x in c["off"]) if r in songs_by_row]
             c["off_then"] = (d.get("data") or {}).get("then")
     _keep_held(cases, dataclean.holds_of(decisions), item_of, rec, songs_by_row)
-    _isrcs(cases, clean, songs_by_row, item_of)
+    _isrcs(cases, clean, songs_by_row, item_of, typed.moved(decisions))
     join_songs(cases, decisions)
     rid_by_id = {x: rid for rid, x in enumerate(ids)}
     moved_list = moved_out(cases, decisions, lambda x: recording(rid_by_id[x]) if x in rid_by_id and x in moved else None, rec, songs_by_row)

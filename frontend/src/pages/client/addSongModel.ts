@@ -1,6 +1,6 @@
 import { ALT_FILM, durationOf, isrcsOf, pipe } from './editModel'
 import type { CleanDecisionIn } from '../../lib/api'
-import type { CaseRecord, ReviewCase, Step1, TypedData, TypedPerson, TypedPlace, TypedSong } from '../../types'
+import type { CaseRecord, ReviewCase, Step1, TypedData, TypedPerson, TypedPlace } from '../../types'
 import { list, norm } from './Block'
 import { value, writersOf } from './CaseParts'
 import { CLASS_NAME, NO_PENDING, chooseClass, chooseSoloClass, gTicked, pendingItems, putBackItems, tickGroup } from './Families'
@@ -164,7 +164,11 @@ export const blankSong = (to: string, toTitle: string): TypedData => ({ title: '
 
 /** Where a typed song is: the song's Original (merged into its row) or an Other version (a row of its own). A song
  *  typed before v2.5.17 has none: an Other version, as it was written. */
-export const typedPlace = (t: { data: TypedData }): TypedPlace => t.data.place === 'original' ? 'original' : 'version'
+export const typedPlace = (t: { data: TypedData }): TypedPlace => t.data.place || 'version'
+/** Its place in words. */
+export const placeName = (t: { data: TypedData }) => ({ original: 'Original', version: `Other version · ${typedKind(t)}`, not_ours: 'Not our client', deleted: 'Deleted', check: 'To check' })[typedPlace(t)]
+/** v3.6.0: made from one ISRC, its details still to check. */
+export const typedOpen = (typed: { data: TypedData }[]) => typed.filter((t) => typedPlace(t) === 'check').length
 /** Its kind of version: the one picked, else what its title says. */
 export const typedKind = (t: { data: TypedData }) => t.data.kind?.trim() || versionKindOf([t.data.title])
 /** The key its links to other songs are saved under ("versionof:t<its key>"). */
@@ -172,7 +176,7 @@ export const typedLinkKey = (t: { key: string }) => `t${t.key.replace(/^song:/, 
 /** "Added by …": who typed it (a song typed before v2.5.17: you). */
 export const typedBy = (t: { data: TypedData }) => t.data.by?.trim() || 'you'
 /** The typed songs of a song name in Original or Other version. */
-export const typedIn = (typed: TypedSong[], place: TypedPlace) => typed.filter((t) => typedPlace(t) === place)
+export const typedIn = <T extends { data: TypedData }>(typed: T[], place: TypedPlace) => typed.filter((t) => typedPlace(t) === place)
 
 /* ---------- v2.5.17: a typed song's fields in step 2's tables – each with its pencil, like an LNV row's ---------- */
 
@@ -251,13 +255,13 @@ const digits = (t: string) => t.replace(/[\s.]/g, '')
 export function problems(t: TypedData): Record<string, string> {
   const out: Record<string, string> = {}
   if (!t.title.trim()) out.title = 'Title is required'
-  if (!t.album.trim()) out.album = 'Album is required'
+  if (!t.album.trim() && !t.split) out.album = 'Album is required'
   if (!t.isrc.trim()) out.isrc = 'ISRC is required'
   else if (!isrcOf(t.isrc) || isrcsOf(t.isrc).wrong.length) out.isrc = 'ISRC must be 12 characters, e.g. INH100510220'
   const links = t.links.map((x) => x.trim()).filter(Boolean)
   const badLink = links.find((x) => !/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(x))
   if (badLink) out.links = `Not a link: ${badLink.slice(0, 60)}`
-  else if (!links.length) out.links = 'At least one song link is required'
+  else if (!links.length && !t.split) out.links = 'At least one song link is required'
   for (const g of GROUPS) {
     for (const p of t.people[g.id]) {
       const name = p.name.trim(), ipi = digits(p.ipi)
@@ -267,8 +271,8 @@ export function problems(t: TypedData): Record<string, string> {
       for (const s of [p.perf, p.mech]) if (String(s ?? '').trim() && !(Number(s) >= 0 && Number(s) <= 100)) out[g.id] = `${g.label} ${name}: a share must be a number from 0 to 100`
     }
   }
-  if (![...t.people.composers, ...t.people.authors].some((p) => p.name.trim() || p.ipi.trim())) out.composers ??= 'At least one composer or lyricist is required'
+  if (!t.split && ![...t.people.composers, ...t.people.authors].some((p) => p.name.trim() || p.ipi.trim())) out.composers ??= 'At least one composer or lyricist is required'
   // v2.5.17: asked – Original or Other version
-  if (t.place !== 'original' && t.place !== 'version') out.place = 'Choose where it goes: Original or Other version'
+  if (!t.split && t.place !== 'original' && t.place !== 'version') out.place = 'Choose where it goes: Original or Other version'
   return out
 }

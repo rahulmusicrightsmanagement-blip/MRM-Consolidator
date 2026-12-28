@@ -1,3 +1,4 @@
+import type { Split } from './pages/client/splitModel'
 // Shapes returned by the Django API (catalogue/engine).
 
 export type FileKind = 'iprs' | 'master' | 'prs'
@@ -728,10 +729,13 @@ export interface TypedData {
   place?: TypedPlace | ''
   /** v2.5.17: its kind of version (Remix, Lofi …) – Other version only */
   kind?: string
+  /** v3.6.0: made from one ISRC of a cell that had several – where it was taken from; also: the other songs it is a version of (stage 2) */
+  split?: Split; also?: { key: string; title: string }[]
   /** v2.5.17: who added it – "Added by …" (set by the server) */
   by?: string
 }
-export type TypedPlace = 'original' | 'version'
+/** v3.6.0: not_ours, deleted, check (details checked later) – only a song made from one ISRC (split) */
+export type TypedPlace = 'original' | 'version' | 'not_ours' | 'deleted' | 'check'
 export interface TypedSong { key: string; data: TypedData; record: CaseRecord; family: string | null; to: string; to_title: string; rows: number[]; add: string | null }
 export interface SongForm { more: { key: string; label: string }[]; slots: Record<string, number> }
 export interface ChangeT {

@@ -4,7 +4,7 @@ one composer or lyricist (v2.5.17: a CAE / IPI number is optional – when typed
 it goes – the song's Original (merged into its row) or an Other version of it (a row of its own, of a kind: Remix …)."""
 import re
 
-from .master import _key, read_layout
+from .master import WORK_FIELDS, _key, read_layout
 from .normalize import clean_text, is_link, isrc_list, isrc_rest, norm_ipi, pipe_isrcs, to_number
 
 GROUPS = {"composers": ("Composer", "C"), "authors": ("Lyricist", "A"), "singers": ("Singer", "S"), "publishers": ("Publisher", "E")}
@@ -13,6 +13,13 @@ OWN = {"SN", "WORK", "ISRC", "MOVIENAME", "WEBSITE1", "WEBSITE2", "YOUTUBE", "SP
        # v2.5.14: the Alternative work name and Alternate Film / album have boxes of their own, beside the title and album
        "ALTERNATEWORK", "ALTERNATEMOVIENAME", "ALTERNATEFILMALBUM"}
 MAX_LINKS = 20
+# v3.6.0: a song made from one ISRC of a row that has several ("Create new metadata", data.split) can go to more places:
+# a song of its own (original), an Other version, out of the LNV (not_ours, deleted), or left to check (check)
+SPLIT_PLACES = ("original", "version", "not_ours", "deleted", "check")
+# columns that say which recording / song a row is – and that recording's IDs on the platforms and files: never copied from
+# the row an ISRC is taken from
+NOT_COPIED = {"VERSION", "ORGINALTITLE", "ORIGINALTITLE", "TRACKVERSION", "YOUTUBEASSETID", "APPLEID", "AMAZONID", "SHARECHATMOJTRACKID", "FACEBOOKTRACKID",
+              "HUNGAMATRACKID", "WYNKTRACKID", "JIOSAAVNTRACKID", "GAANATRACKID", "UPC", "ALBUMARTWORKFILENAME", "AUDIOFILENAME"}
 
 
 class TypedError(ValueError):
@@ -34,8 +41,57 @@ def form(header):
     return {"more": more, "slots": {g: len(layout["slots"].get(g, [])) for g in GROUPS}}
 
 
-def clean(data, header):
-    """The typed song, tidied – or TypedError naming every field that is missing or wrong."""
+def split_of(raw):
+    """v3.6.0: where a song's ISRC was taken from, as it is kept: {"isrc", "kind": lnv | muso, "rows" | "id", "had": the
+    ISRCs the cell had, "title"} – TypedError when it cannot be read or nothing would be left in the cell."""
+    raw = raw if isinstance(raw, dict) else {}
+    isrc, had = isrc_list(raw.get("isrc")), isrc_list([x for x in raw["had"] if isinstance(x, str)][:60] if isinstance(raw.get("had"), list) else None)
+    num = lambda x: isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 1 << 31
+    out = {"isrc": isrc[0] if len(isrc) == 1 else "", "had": had, "title": clean_text(raw.get("title"))[:300]}
+    if raw.get("kind") == "muso" and num(raw.get("id")):
+        out.update(kind="muso", id=raw["id"])
+    elif raw.get("kind") == "lnv" and isinstance(raw.get("rows"), list) and 0 < len(raw["rows"]) <= 200 and all(num(r) and r > 1 for r in raw["rows"]):
+        out.update(kind="lnv", rows=raw["rows"])
+    if "kind" not in out or out["isrc"] not in had or len(had) < 2:
+        raise TypedError({"isrc": "This ISRC cannot be taken out: the cell needs at least two ISRCs, this one among them"})
+    return out
+
+
+def moved(decisions):
+    """v3.6.0: the ISRCs made songs of their own in Muso vs LNV."""
+    return {d["data"]["split"]["isrc"] for k, d in decisions.items() if k.startswith("song:") and d.get("choice") == "typed" and (d.get("data") or {}).get("split")}
+
+
+def also_of(raw):
+    """v3.6.0: the other songs it is a version of too: [{"key", "title"}]."""
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        if isinstance(x, dict) and isinstance(x.get("key"), str) and x["key"] and not any(y["key"] == x["key"] for y in out):
+            out.append({"key": x["key"][:200], "title": clean_text(x.get("title"))[:300]})
+    return out[:50]
+
+
+def from_row(header, raw, song):
+    """v3.6.0: an LNV row's details as a typed song's: title, names with CAE / IPI and shares, every other column. Its
+    links and ISRCs are its own recording's: not copied."""
+    more = {}
+    for m in form(header)["more"]:
+        k = m["key"]
+        if k in NOT_COPIED:
+            continue
+        at = next(i for i, h in enumerate(header) if _key(h or "") == k)
+        v = song.get(WORK_FIELDS[k]) if k in WORK_FIELDS else clean_text(raw[at]) if at < len(raw) else ""
+        if v:
+            more[k] = str(v)[:500]
+    share = lambda v: "" if v is None else f"{v:g}"
+    return {"title": song["title"], "album": song.get("movie") or "", "alt_title": song.get("alt_title") or "", "alt_movie": song.get("alt_movie") or "",
+            "more": more, "people": {g: [{"name": p["name"], "ipi": p["ipi"], "joshua": p.get("joshua") or "", "perf": share(p["perf"]), "mech": share(p["mech"])}
+                                         for p in song.get(g, [])] for g in GROUPS}}
+
+
+def clean(data, header, split=None):
+    """The typed song, tidied – or TypedError naming every field that is missing or wrong. split (v3.6.0): it is one ISRC
+    of a row, moved – only its title and ISRC are needed (its details can be checked later)."""
     wrong = {}
     f = form(header)
     text = lambda k, n=300: clean_text(data.get(k))[:n]
@@ -43,7 +99,7 @@ def clean(data, header):
            # v2.5.14: optional – its Alternative work name and Alternate Film / album ("A | B" for several)
            "alt_title": text("alt_title", 500), "alt_movie": text("alt_movie", 500)}
     for k, label in (("title", "Title"), ("album", "Album")):
-        if not out[k]:
+        if not out[k] and (k == "title" or not split):
             wrong[k] = f"{label} is required"
     out["isrc"] = pipe_isrcs(isrc_list(data.get("isrc"))[:20])   # one, or several with | between them
     if not clean_text(data.get("isrc")):
@@ -60,7 +116,7 @@ def clean(data, header):
         elif u not in links:
             links.append(u)
     out["links"] = links[:MAX_LINKS]
-    if not links:
+    if not links and not split:
         wrong.setdefault("links", "At least one song link is required")
     people = data.get("people") if isinstance(data.get("people"), dict) else {}
     out["people"] = {}
@@ -88,13 +144,16 @@ def clean(data, header):
         if len(rows) > f["slots"][g]:
             wrong[g] = f"The LNV has room for {f['slots'][g]} {label.lower()}s"
         out["people"][g] = rows
-    if not out["people"]["composers"] and not out["people"]["authors"]:
+    if not split and not out["people"]["composers"] and not out["people"]["authors"]:
         wrong.setdefault("composers", "At least one composer or lyricist is required")
     more, known = data.get("more") if isinstance(data.get("more"), dict) else {}, {m["key"] for m in f["more"]}
     out["more"] = {k: clean_text(v)[:500] for k, v in more.items() if k in known and clean_text(v)}
     # v2.5.17: Original (merged into the song's row) or Other version (a row of its own) – and the kind of version
     out["place"] = "original" if data.get("place") == "original" else "version"
-    out["kind"] = text("kind", 60) if out["place"] == "version" else ""
+    if split:
+        out["place"] = data["place"] if data.get("place") in SPLIT_PLACES else "check"
+        out["split"] = split
+    out["kind"] = text("kind", 60) if out["place"] in ("version", "check") else ""
     out["to"], out["to_title"] = text("to", 120), text("to_title")
     if not out["to"]:
         wrong["to"] = "The song it is added to is missing"
@@ -119,7 +178,7 @@ def record(data):
         "Alternate title": data.get("alt_title") or (data.get("more") or {}).get("ALTERNATEWORK", ""), "Alternate Film / album": data.get("alt_movie", ""),
         "Lyricist": names("authors"), "Composer": names("composers"),
         "Singer": names("singers"), "Publisher": names("publishers"), "ISRC": isrc_list(data.get("isrc")),
-        "Year": (data.get("more") or {}).get("RELEASEYEARYYYY", "")}}
+        "Year": (data.get("more") or {}).get("RELEASEYEARYYYY", ""), "Label": (data.get("more") or {}).get("LABEL", "")}}
 
 
 def write(ws, layout, header, row, sn, song, original, put, fill, cae):
@@ -136,7 +195,7 @@ def write(ws, layout, header, row, sn, song, original, put, fill, cae):
     if not rest:   # only YouTube links: the website column has the first too
         rest = tube[:1]
     values = {"SN": sn, "WORK": song["title"], "ISRC": song["isrc"], "MOVIENAME": song["album"], "SPOTIFYID": spotify_id(links),
-              "YOUTUBE": ", ".join(tube), **({"WEBSITE1": rest[0], "WEBSITE2": ", ".join(rest[1:])} if "WEBSITE2" in at else {"WEBSITE1": ", ".join(rest)})}
+              "YOUTUBE": ", ".join(tube), **({"WEBSITE1": rest[0] if rest else "", "WEBSITE2": ", ".join(rest[1:])} if "WEBSITE2" in at else {"WEBSITE1": ", ".join(rest)})}
     if original:
         values["VERSION"] = "MOD"
     elif song.get("place") == "original":   # v2.5.17: the song itself, no Original row to merge into

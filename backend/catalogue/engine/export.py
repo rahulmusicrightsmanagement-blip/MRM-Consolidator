@@ -1100,10 +1100,12 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         for f in ("alt_title", "alt_movie"):   # v2.5.14: its Alternative work name, its Alternate Film / album
             if t["data"].get(f):
                 _put(ws, last, _column(ws, layout, f), t["data"][f], ADDED_FILL)
-        answered[last] = "Typed by you"
+        if not t.get("open"):   # v3.6.0: "Check details later" – in the file, not as checked
+            answered[last] = "Typed by you"
         # v2.5.17: the kind of version picked for it (else what its title says) – Original when it is the song itself
         track[last] = "Original" if t.get("place") == "original" or not o else (t["data"].get("kind") or review.version_kind([t["data"]["title"]]))
-        changes.append([last, t["data"]["title"], "Added song (typed)", "Typed by the reviewer" + (f", added to '{o['title']}'" + (f" (row {o['row']})" if o.get("row") else "") if o else "")
+        changes.append([last, t["data"]["title"], "Added song (typed)", ("Its details are still to check – made from one ISRC" if t.get("open") else
+                        "Made from one ISRC" if t["data"].get("split") else "Typed by the reviewer") + (f", added to '{o['title']}'" + (f" (row {o['row']})" if o.get("row") else "") if o else "")
                         + f" (ISRC {t['data']['isrc']})"])
         if arrange is not None and t.get("family"):
             arrange = {**arrange, "rows": {**(arrange.get("rows") or {}), last: t["family"]}}
