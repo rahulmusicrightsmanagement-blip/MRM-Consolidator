@@ -1538,14 +1538,14 @@ def lnv_versions(result, master_songs, moves=None):
             if seen & set(p["isrcs"]):
                 continue
             seen.update(p["isrcs"])
-            rows.append({"lyricists": song["lyricists"], "composers": song["composers"], **p, "original": chosen(p) or original})
+            rows.append({"lyricists": song["lyricists"], "composers": song["composers"], **p, **typed_in(song, p), "original": chosen(p) or original})
     open_ = [c["song"] for c in result["check"] if choice(c) != "same"] + [m for m in result["missing"] if choice(m) is None]
     for song in open_:
         for p in song.get("parts", []) if moves else ():
             o = None if p["lnv_row"] or seen & set(p["isrcs"]) else chosen(p)
             if o:
                 seen.update(p["isrcs"])
-                rows.append({"lyricists": song["lyricists"], "composers": song["composers"], **p, "original": o})
+                rows.append({"lyricists": song["lyricists"], "composers": song["composers"], **p, **typed_in(song, p), "original": o})
     return {"rows": rows, "named": named}
 
 
@@ -1568,11 +1568,14 @@ def part_of(result, rid, original=False):
     return None
 
 
-def isrcs_once(versions, adds, plan, held):
+def isrcs_once(versions, adds, plan, held, asked=None):
     """The rows to be added with each ISRC on one row only: one the LNV has – or a linked row gets – is not added again,
     and one that several added rows list (a DSP row of three ISRCs, and each of them a re-release of its own) stays on
     the row it is the only or first ISRC of. A row always keeps one: two songs sharing their only ISRC are a question
-    for the reviewer, not something to decide here. Returns (versions, adds)."""
+    for the reviewer, not something to decide here. asked (v3.7.0): {recording (sheet row): the ISRCs the reviewer kept
+    on it though the Original has them} – its row keeps those. A row that loses one says so ("had": all it had, v3.8.0).
+    Returns (versions, adds)."""
+    asked = asked or {}
     taken = set(held) | {t for ts in plan.values() for t in ts}
     rows = [m["original"] for m in adds if m.get("original")] + list(versions.get("rows", []))
     rank = {}   # ISRC -> the added row it belongs to
@@ -1584,8 +1587,9 @@ def isrcs_once(versions, adds, plan, held):
 
     def only(r, n):
         own = r.get("isrcs") or []
-        kept = [t for t in own if t not in taken and rank[t][2] == n]
-        return {**r, "isrcs": kept or own[:1]} if kept != own else r
+        mine = {t for x in r.get("sheet") or () for t in asked.get(x) or ()}
+        kept = [t for t in own if t in mine or (t not in taken and rank[t][2] == n)]
+        return {**r, "isrcs": kept or own[:1], "had": own} if kept != own else r
     done = iter([only(r, n) for n, r in enumerate(rows)])
     adds = [{**m, "original": next(done)} if m.get("original") else m for m in adds]
     return {**versions, "rows": list(done)}, adds
@@ -1996,6 +2000,13 @@ def typed_of(song, rec, field):
     it has its own) – else the song's."""
     own = field == "Singer" or rec.get({"Lyricist": "lyricists", "Composer": "composers"}.get(field, ""))
     return ((rec if own else song).get("typed") or {}).get(field) or []
+
+
+def typed_in(song, rec):
+    """v3.7.0: the names typed for a recording's new row, per field – its own, and the song's where the song's names go in
+    (the writers of a version with none of its own): {"typed": {field: [typed key, …]}}, or nothing."""
+    typed = {f: x for f in ("Lyricist", "Composer", "Singer", "Publisher") if (x := typed_of(song, rec, f))}
+    return {"typed": typed} if typed else {}
 
 
 def _fills(lnv, songs, lnv_links, plan):

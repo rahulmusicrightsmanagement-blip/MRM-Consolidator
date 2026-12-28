@@ -448,7 +448,7 @@ def export_plan(cases, decisions, fam):
         k = root(c.get("family")) if c.get("family") else None
         if k in mains:
             by_fam.setdefault(k, []).append(c)
-    out = {"keep": {}, "rank": {}, "rows": {}, "solo": {}, "isrc_rank": {}, "checked": {}, "isrc_checked": {}, "isrc_family": {}, "solo_rows": [],
+    out = {"keep": {}, "rank": {}, "rows": {}, "solo": {}, "solo_as": {}, "isrc_rank": {}, "checked": {}, "isrc_checked": {}, "isrc_family": {}, "solo_rows": [],
            "delete": [], "gone": set(), "films": {}, "not_ours": []}
     # v2.5.13: the new rows of the matches a song name turned down – a song sent to a new row, a version given a row of
     # its own – are that name's (the Completed songs download): its name as the screen has it (a song of versions only
@@ -534,6 +534,8 @@ def export_plan(cases, decisions, fam):
                 out["solo_rows"].append(row)
                 if x == "exact":
                     lead = row
+                # v3.8.0: by the recording itself – two new rows can have one ISRC (kept so by the reviewer)
+                out["solo_as"][r["id"]] = {"rank": 0 if x == "exact" else 1, "as": checked_as(x, kinds.get(f"class:m{r['id']}")), "family": k}
                 for i in r["fields"].get("ISRC") or []:
                     out["isrc_checked"][i] = checked_as(x, kinds.get(f"class:m{r['id']}"))
                     out["isrc_family"][i] = k   # v2.3.0: whose new row it is (the Completed songs download)
@@ -574,6 +576,12 @@ def export_plan(cases, decisions, fam):
 def completed_of(decisions):
     """The song names the reviewer marked completed after the preview ("complete:<song name key>")."""
     return sorted(k[9:] for k, d in decisions.items() if k.startswith("complete:") and d.get("choice") == "yes")
+
+
+def same_isrc_of(decisions):
+    """v3.8.0: the Other versions the reviewer kept with an ISRC the Original has too: {"<LNV row>" | "m<recording id>" |
+    "t<typed song>": [the ISRCs]} ("sameisrc:<which>" = keep, data.value). Another ISRC shared later is asked again."""
+    return {k[9:]: list((d.get("data") or {}).get("value") or []) for k, d in decisions.items() if k.startswith("sameisrc:") and d.get("choice") == "keep"}
 
 
 def join_songs(cases, decisions):
@@ -690,7 +698,7 @@ def _new_row(song):
             "Year": o.get("year", ""), "Release date": dataclean.release_date(o.get("dates") or [], o.get("year", "")),
             "Length": o.get("duration", ""), "Label": o.get("label", ""),
             # v3.3.1: the names typed in a correction – kept as typed
-            **({"typed": t} if (t := {f: x for f in ("Lyricist", "Composer", "Singer") if (x := dataclean.typed_of(song, o, f))}) else {})}
+            **dataclean.typed_in(song, o)}
 
 
 def _updates(fills_by_row, rows):
@@ -1000,6 +1008,8 @@ def build(dsp, analysis, decisions, clean, master):
         "version_of": version_of(decisions),
         # the song names marked completed after their preview in the LNV
         "completed": completed_of(decisions),
+        # v3.8.0: the Other versions kept with the Original's ISRC
+        "same_isrc": same_isrc_of(decisions),
         # the title the reviewer chose for a recording (its id): mode main · muso · lnv · custom, and the title itself
         "titles": {str(k): v for k, v in dataclean.titles_of(decisions, songmerge.titles_now(dsp, analysis, decisions)).items()},
         "wins": _wins(clean, decisions),

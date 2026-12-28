@@ -664,6 +664,8 @@ export interface Step1 {
   /** v2.5.14: the songs a match is also an other version of – linked by a reviewer: "<LNV row>" · "m<recording id>" ->
    *  their song name keys and their titles (its Orginal Title names each, a "|" between) */
   version_of?: Record<string, { songs: string[]; titles: string[] }>
+  /** v3.8.0: the Other versions kept with an ISRC the Original has too ("<LNV row>" · "m<recording id>" · "t<typed song>" -> the ISRCs) */
+  same_isrc?: Record<string, string[]>
   /** v2.5.6: the values reviewers added to the Language, Type of Work and Work type lists, for everyone */
   song_lists?: Record<string, string[]>
   /** v2.2.1: the kinds of version reviewers added (beside the app's own), one list for every user */

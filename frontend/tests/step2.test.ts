@@ -108,7 +108,8 @@ test('each choice saves the decision the export reads: lnv · ipi (with its IPIs
   const muso = rec({ Singer: ['RK'] }, { ipi: { Singer: { names: ['Ram Krishna'], ids: ['00111111111'] } } })
   assert.equal(pickItem('pick:4:Singer', ['RAM KRISHNA'], [muso], lnv).choice, 'lnv')
   assert.deepEqual(pickItem('pick:4:Singer', ['Ram Krishna'], [muso], lnv), { key: 'pick:4:Singer', choice: 'ipi', data: { value: ['Ram Krishna'], ipis: ['00111111111'] } })
-  assert.equal(pickItem('pick:4:Singer', 'RK', [muso], lnv).choice, 'muso')
+  assert.equal(pickItem('pick:4:Singer', 'RK', [muso], lnv).choice, 'custom')   // v3.7.0: the list has another name for it – it was typed
+  assert.equal(pickItem('pick:4:Singer', 'RK', [rec({ Singer: ['RK'] })], lnv).choice, 'muso')
   assert.equal(pickItem('pick:4:Singer', ['Typed Name'], [muso], lnv).choice, 'custom')
 })
 

@@ -31,6 +31,7 @@ import { whenText } from './when'
 import { PICK_SHOWN, draftOf, isDeleted, isNewRow, itemsOf, keyOf, matchOf, pickItem, pickKey, ready } from './reviewModel'
 import type { Choice, Draft } from './reviewModel'
 import { CompleteBar, Stage1Download, Stage1Preview } from './LnvStages'
+import { ReviewContext } from './SameIsrcSongs'
 import { EACH, LIST_NAMES, listCount, sheetsOf } from './lists'
 import type { ListId, Lists } from './lists'
 import { MapTo, RemarkPick } from './MapTo'
@@ -369,6 +370,11 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
     setSection(f || c.kind === 'names' || c.kind === 'twice' ? 'songs' : isDeleted(c) ? 'deleted' : isNewRow(c) ? 'newrow' : 'new')
     setSelectedId(f ? f.id : c.id)
   }
+  // v3.8.0: a song of the download's "same ISRC" list, opened to check it
+  const openShared = (key: string) => {
+    setView('review'); setQ(''); setShow('all'); setSection('songs'); setMore(false)
+    setSelectedId(families.find((f) => familyKey(f) === key)?.id ?? `f:${key}`)
+  }
   // the song list: closes by itself to a slim strip (it opens while the pointer is on it) – or locked open beside the song
   const [listLock, setListLock] = useFlag('mrm-list-lock', false)
   const listPeek = usePeek(60, 360)
@@ -490,6 +496,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   const sortShown = sorts.some(([id]) => id === sort) ? sort : 'az'
 
   return (
+    <ReviewContext.Provider value={{ open: openShared, reload, kept: d.same_isrc }}>
     <section className="cs-body rv">
       {/* the two views of the step: the songs to review, and everything saved – what goes into the LNV */}
       <div className="rv-top">
@@ -729,6 +736,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
         <p>They all move to Done. You can still open any one of them there and change it.</p>
       </ConfirmDialog>
     </section>
+    </ReviewContext.Provider>
   )
 }
 

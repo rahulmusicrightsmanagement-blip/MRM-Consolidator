@@ -448,9 +448,15 @@ def _merge_isrcs(ws, layout, dsp):
     plan = {int(r): list(v) for r, v in (dsp.get("isrcs") or {}).items()}
     # v2.3.0: the ISRCs the LNV itself has for a row – also the ones only in its society columns ("ISRC 1" …)
     lnv = {int(r): list(v) for r, v in (dsp.get("lnv_isrcs") or {}).items()}
+    chosen = dsp.get("lnv_kept") or {}
     for row in range(2, len(ws.rows) + 1):
         old = clean_text(ws.cell(row, col).value)
         own = isrc_list(old)
+        if not old and isrc_list(chosen.get(row)):   # the LNV's own, chosen: its ISRC cell has it too
+            _put(ws, row, fields["isrc"], pipe_isrcs(isrc_list(chosen[row])), FILLED_FILL)
+            changes.append([row, clean_text(ws.cell(row, fields["title"] + 1).value) if "title" in fields else "", "ISRC filled",
+                            f"{pipe_isrcs(isrc_list(chosen[row]))} – the LNV's own ISRC from its society columns (ISRC 1 …), chosen by the reviewer"])
+            continue
         if (row, "ISRC") in kept or (old and isrc_rest(old)):
             continue
         if not own:   # a blank ISRC cell: the row's ISRCs as the screens show them – the LNV's own, a linked song's too
@@ -583,10 +589,10 @@ def _picks(ws, layout, dsp):
             title = title_of(row)
             ipis = p.get("ipis") if "ipis" in p else None
             if ipis is None and p.get("choice") in ("muso", "custom") and (dsp.get("ipi") or None):
-                # Muso and the LNV write stage names (PP): the LNV gets the member's real name (PA) from the IPI / CAE list.
-                # v3.3.1: never a name typed by the reviewer – it stays as typed (a suggestion taken is the PA name: its IPI)
-                mine = [typed_key(v) for v in values] if p.get("choice") == "custom" else ()
-                listed, found = _listed(dsp, [str(v) for v in values], _row_hints(ws, layout, row, dsp), mine)
+                # v3.3.1: a name typed by the reviewer stays as typed (a suggestion taken is the PA name: it gets its IPI)
+                # v3.7.0: a value the reviewer saved for the row is never changed, whoever wrote it first (typed as Muso
+                # writes it, it was saved as Muso's): only the names of the uploaded files take the PA name by themselves
+                listed, found = _listed(dsp, [str(v) for v in values], _row_hints(ws, layout, row, dsp), [typed_key(v) for v in values])
                 if listed != [str(v) for v in values] or any(found):
                     values, ipis = listed, found
             more = _replace_names(ws, layout, row, PICK_SLOTS[field], values, FILLED_FILL, ipis)
@@ -1000,6 +1006,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             changes += _write_fill_row(ws, iprs_blocks, last, plan[r["key"]])
     added = {}   # song key -> its new row, for the versions naming it
     answered = {}   # new rows of songs the reviewer answered themselves: the "Checked as" column
+    who = {}   # v3.8.0: new row -> whose it is: {"ids": [recordings]} or {"typed": key, "place"}, "isrcs": every ISRC it had
     track = {}   # v2.2.1: the new rows' "Track version" – Original, or the kind of version (Lofi, Remix …)
     why = {int(r): list(ns) for r, ns in ((dsp or {}).get("remarks") or {}).items()}   # row -> its remarks
 
@@ -1063,6 +1070,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
         last += 1
         sn += 1
         remark(last, v.get("remark"))
+        who[last] = {"ids": list(v.get("sheet") or ()), "isrcs": v.get("had") or v.get("isrcs") or []}
         # v2.5.13: a version of a song the reviewer sent to a new row: checked with it
         if set(v.get("sheet") or ()) & mine:
             answered[last] = "New row"
@@ -1093,6 +1101,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             continue
         last += 1
         sn += 1
+        who[last] = {"typed": t.get("key"), "place": "check" if t.get("open") else t.get("place"), "isrcs": isrc_list(t["data"].get("isrc"))}
         o = t.get("original")
         if o and o.get("add"):
             o = {**o, "row": added.get(o["add"])}
@@ -1160,7 +1169,7 @@ def final_report(master_path, iprs=None, final=None, edits=(), fill=None, dsp=No
             ws.order = [r for r in range(2, last + 1) if r not in merged and r not in deleted]
     if arrange is not None:
         changes = _arrange(ws, layout, last, uploaded, {**arrange, "dropped": set(merged) | deleted, "checked": {**(arrange.get("checked") or {}), **answered},
-                                                        "track": track}, changes, by=order)
+                                                        "track": track, "who": who}, changes, by=order)
     if dsp:
         _remark_column(ws, why, uploaded)
     # v2.5.3: every name "Raju Singh" – the LNV's own too
@@ -1364,6 +1373,44 @@ _ISRC = re.compile(r"[A-Z]{2}[A-Z0-9]{3}\d{7}")
 _sort_text = lambda t: re.sub(r"\s+", " ", re.sub(r"[\W_]+", " ", (t or "").lower())).strip()
 
 
+def same_isrcs(order, uploaded, who, is_as, done_of, family_of, new_of, get, fam):
+    """v3.8.0: the songs of the file with an Other version that has the Original's ISRC, and is not kept so by the reviewer
+    ("same_isrc"): [{"family", "title", "isrcs", "row", "versions": [{"keys": what "sameisrc:<key>" answers it, "title",
+    "kind", "film", "row": its row in the file, "lnv": in the uploaded LNV, "shared": [ISRCs]}]}]. Only rows the reviewer
+    put in Original or Other version – as the song's own preview (recheckModel.ts)."""
+    from . import review
+    answered = fam.get("same_isrc") or {}
+    songs = {}
+    for x in order:
+        r, w, k = x["row"], who.get(x["row"]) or {}, family_of(x)
+        if not k or not done_of(x):
+            continue
+        if r <= uploaded:
+            at, keys = x["rank"], [str(r)]
+        elif w.get("typed"):
+            at, keys = 1 if w["place"] == "version" else 2, ["t" + str(w["typed"])[5:]]
+        else:
+            s = is_as(r)
+            at, keys = s["rank"] if s else 2, [f"m{i}" for i in w.get("ids") or ()]
+        if at in (0, 1):
+            songs.setdefault(k, ([], []))[at].append((x, keys, x["isrcs"] | set(w.get("isrcs") or ())))
+    out = []
+    for k, (originals, versions) in songs.items():
+        own = {i for _, _, isrcs in originals for i in isrcs}
+        hits = []
+        for x, keys, isrcs in versions:
+            shared = sorted((isrcs & own) - {i for key in keys for i in answered.get(key) or ()})
+            if shared:
+                done = done_of(x)
+                kind = (fam.get("track") or {}).get(x["row"]) if done == "Typed by you" else review.track_version(done, x["title"])
+                hits.append({"keys": keys, "title": x["title"], "kind": kind or "", "film": get(x["row"], "movie"), "row": new_of[x["row"]],
+                             "lnv": x["row"] if x["row"] <= uploaded else None, "shared": shared})
+        if hits:
+            o = originals[0][0]
+            out.append({"family": k, "title": o["title"], "row": new_of[o["row"]], "isrcs": sorted(own & {i for h in hits for i in h["shared"]}), "versions": hits})
+    return out
+
+
 def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
     """The LNV in alphabetical order with each song's rows together: the songs A–Z by their main version's title,
     the main version's row first, then the song's other rows A–Z. by="album": the albums A–Z (Movie name; rows with
@@ -1389,6 +1436,9 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
         while k in joins:
             k = joins[k]
         return k
+    # v3.8.0: a new row by the recording it is (its section, its song name) – its ISRC may be another row's too
+    who, solo_as = fam.get("who") or {}, fam.get("solo_as") or {}
+    is_as = lambda r: next((solo_as[i] for i in (who.get(r) or {}).get("ids") or () if i in solo_as), None)
     rows = []
     for r in range(2, last + 1):
         if r in dropped:
@@ -1401,7 +1451,7 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
             key = joins[key]
         rows.append({"row": r, "title": title, "key": key or key_of(title), "fixed": bool(key), "isrcs": isrcs,
                      "year": (get(r, "release_year") or "")[:4],
-                     "rank": rank.get(r, next((isrc_rank[i] for i in sorted(isrcs) if i in isrc_rank), 3) if r > uploaded else 3)})
+                     "rank": is_as(r)["rank"] if is_as(r) else rank.get(r, next((isrc_rank[i] for i in sorted(isrcs) if i in isrc_rank), 3) if r > uploaded else 3)})
     # a name only the LNV's versions carry joins the shorter name it starts with ('Maula Mere Maula Anwar Flip'), as
     # step 2 does for the DSP's
     names = sorted({x["key"] for x in rows if x["key"]}, key=len)
@@ -1448,11 +1498,11 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
         at = {x["row"]: i for i, x in enumerate(order)}
         album = lambda x: _sort_text(get(x["row"], "movie"))
         order.sort(key=lambda x: (not album(x), album(x), at[x["row"]]))
-    done_of = lambda x: checked.get(x["row"]) or (None if x["row"] <= uploaded else next((isrc_checked[i] for i in sorted(x["isrcs"]) if i in isrc_checked), None))
+    done_of = lambda x: checked.get(x["row"]) or (is_as(x["row"]) or {}).get("as") or (None if x["row"] <= uploaded else next((isrc_checked[i] for i in sorted(x["isrcs"]) if i in isrc_checked), None))
     only = bool(fam.get("only_checked"))
     families, isrc_family = fam.get("only_families"), fam.get("isrc_family") or {}
     # v2.3.0: the song name a checked row belongs to – its LNV row's, else (a new row) its ISRC's
-    family_of = lambda x: moved_rows.get(x["row"]) or (next((isrc_family[i] for i in sorted(x["isrcs"]) if i in isrc_family), None) if x["row"] > uploaded else None)
+    family_of = lambda x: moved_rows.get(x["row"]) or (is_as(x["row"]) or {}).get("family") or (next((isrc_family[i] for i in sorted(x["isrcs"]) if i in isrc_family), None) if x["row"] > uploaded else None)
     if only:   # the songs checked in step 2 only (or only the completed ones): every other row is left out of the file
         order = [x for x in order if done_of(x) and (families is None or family_of(x) in families)]
         inside = {x["row"] for x in order}
@@ -1466,6 +1516,9 @@ def _arrange(ws, layout, last, uploaded, fam, changes, by="song"):
     if sn_col is not None:
         for n, x in enumerate((x for x in order if x["title"]), start=1):
             ws.cell(x["row"], sn_col + 1).value = n
+
+    if fam.get("found") is not None:
+        fam["found"] += same_isrcs(order, uploaded, who, is_as, done_of, family_of, new_of, get, fam)
 
     # the app's columns (the MRM details sheet), each once – an LNV downloaded before and uploaded again has them
     col = {h: _column_named(ws, h) for h in ARRANGE_COLUMNS}

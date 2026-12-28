@@ -855,7 +855,7 @@ def client_stage2(request, client_id):
 # ---------------------------------------------------------------- data clean (step 1: today's LNV against one DSP sheet)
 
 # Decisions that point at rows of the LNV: they go when a new LNV arrives. Name, junk and missing-song decisions stay.
-ROW_DECISIONS = ("dup:", "isrc:", "fill:", "link:", "pick:", "off:", "hold:", "class:", "complete:")
+ROW_DECISIONS = ("dup:", "isrc:", "fill:", "link:", "pick:", "off:", "hold:", "class:", "complete:", "sameisrc:")
 CLEAN_CHOICES = {"dup": {"duplicate", "different"}, "isrc": {"owner", "neither"}, "name": {"same", "different"},
                  "junk": {"fix", "ok"}, "missing": {"add", "not_ours", "deleted"}, "fill": {"accept", "reject"}, "link": {"same", "none"},
                  "merge": {"accepted", "rejected", "pending"}, "type": {"set"}, "version": {"same", "none"},
@@ -875,6 +875,9 @@ CLEAN_CHOICES = {"dup": {"duplicate", "different"}, "isrc": {"owner", "neither"}
                  "class": set(review.CLASSES),
                  # a song name marked completed after its preview in the LNV: "complete:<song name key>"
                  "complete": {"yes"},
+                 # v3.8.0: an Other version kept with an ISRC the Original has too: "sameisrc:<LNV row>", "sameisrc:m<recording
+                 # id>" or "sameisrc:t<typed song>" – data.value: those ISRCs
+                 "sameisrc": {"keep"},
                  # v2.5.6: the language, Type of Work, Work type of a recording beside no LNV row – its new row's:
                  # "tag:m<recording id>:<field>" (v2.5.9: its Alternate title and Alternate Film / album too)
                  "tag": {"set"},
@@ -915,8 +918,8 @@ def _checked(key, choice, data):
     if kind in ("title", "map", "type") and not rest.isdigit():
         raise BadDecision(f"{key!r} names no recording")
     # (v2.5.17: a song typed by the reviewer can be linked too – "versionof:t<its key>")
-    if kind in ("class", "versionof") and not (rest.isdigit() or (rest[:1] == "m" and rest[1:].isdigit())
-                                               or (kind == "versionof" and re.fullmatch(r"t[0-9a-f]{1,40}", rest))):
+    if kind in ("class", "versionof", "sameisrc") and not (rest.isdigit() or (rest[:1] == "m" and rest[1:].isdigit())
+                                               or (kind != "class" and re.fullmatch(r"t[0-9a-f]{1,40}", rest))):
         raise BadDecision(f"{key!r} names no LNV row or recording")
     if kind == "tag":
         rid, _, field = rest.partition(":")
@@ -971,6 +974,10 @@ def _checked(key, choice, data):
         if not isinstance(v, (str, int, float, list)) or isinstance(v, bool) or (isinstance(v, list) and (len(v) > 100 or not all(isinstance(x, str) for x in v))):
             raise BadDecision("A value must be text")
         data["value"] = [x[:500] for x in v] if isinstance(v, list) else str(v)[:2000]
+    if kind == "sameisrc":
+        data = {"value": isrc_list(data.get("value") or [])}
+        if not data["value"]:
+            raise BadDecision("The ISRC it keeps is missing")
     if kind == "versionof" and (not data.get("songs") or not isinstance(data.get("value"), list) or len(data["value"]) != len(data["songs"])):
         raise BadDecision("The songs it is a version of are missing")
     if kind == "muso":
@@ -1586,7 +1593,7 @@ def _typed_part(songs, parsed, arrange, plan=None):
             continue
         place = "original" if data.get("place") == "original" else "version"
         if place == "original" and data.get("split"):   # v3.6.0: a song of its own – never merged back into the one it left
-            out.append({"data": data, "family": None, "original": None, "place": place})
+            out.append({"key": t["key"], "data": data, "family": None, "original": None, "place": place})
             continue
         if place == "original" and plan is not None:
             isrcs = isrc_list(data.get("isrc"))
@@ -1597,21 +1604,21 @@ def _typed_part(songs, parsed, arrange, plan=None):
                 m["names"] = [*m["names"], *[x for x in names if clean_text(x)]]
                 m["isrcs"] = list(OrderedDict.fromkeys([*m["isrcs"], *isrcs]))
                 m["links"] = list(OrderedDict.fromkeys([*(m.get("links") or []), *(data.get("links") or [])]))
-                out.append({"data": data, "family": fam, "original": None, "place": place, "merged": keep})
+                out.append({"key": t["key"], "data": data, "family": fam, "original": None, "place": place, "merged": keep})
                 continue
             lead = next((x for x in plan["solo_rows"] if x.get("family") == fam and x["class"] == "exact"), None)
             if lead is not None:
                 lead["alt"] = [*lead["alt"], *[x for x in names if clean_text(x) and x not in lead["alt"]]]
                 lead["isrcs"] = list(OrderedDict.fromkeys([*lead["isrcs"], *isrcs]))
-                out.append({"data": data, "family": fam, "original": None, "place": place, "merged": "new"})
+                out.append({"key": t["key"], "data": data, "family": fam, "original": None, "place": place, "merged": "new"})
                 continue
         if place == "original":   # no row of the song in the LNV: it is the song's row
-            out.append({"data": data, "family": fam, "original": None, "place": place})
+            out.append({"key": t["key"], "data": data, "family": fam, "original": None, "place": place})
             continue
         home = next((by_row[r] for r in t["rows"] + (arrange["mains"].get(fam) or {}).get("rows", []) if r in by_row), None)
         original = {"title": home["title"], "album": home.get("movie", ""), "row": home["row"], "add": None} if home \
             else {"title": t["to_title"], "album": "", "row": None, "add": t["add"]} if t["to_title"] else None
-        out.append({"data": data, "family": fam, "original": original, "place": place, **({"open": True} if data.get("place") == "check" else {})})
+        out.append({"key": t["key"], "data": data, "family": fam, "original": original, "place": place, **({"open": True} if data.get("place") == "check" else {})})
     return out
 
 
@@ -1661,6 +1668,9 @@ def _dsp_part(decisions, master, dsp, clean):
                   for k, d in decisions.items() if k.startswith("pick:") and d.get("choice") in ("muso", "custom", "ipi", "blank")],
         # the fields where the reviewer chose a value (the LNV's own too): the IPI / CAE list does not change their names
         "kept": sorted({(int(k.split(":")[1]), k.split(":", 2)[2]) for k, d in decisions.items() if k.startswith("pick:")}),
+        # v3.8.0: the LNV's own ISRC kept by the reviewer – written where the row has it only in its society columns
+        "lnv_kept": {int(k.split(":")[1]): (d.get("data") or {})["value"] for k, d in decisions.items()
+                     if k.startswith("pick:") and k.endswith(":ISRC") and d.get("choice") == "lnv" and (d.get("data") or {}).get("value")},
         "ipi": ipilist.index(),
         # every ISRC of each linked row, the LNV's and the DSP's
         "isrcs": clean.get("isrcs") or {},
@@ -1720,7 +1730,7 @@ def _dsp_part(decisions, master, dsp, clean):
             home = by_row.get(x["home"])
             original = {"title": home["title"], "album": home.get("movie", ""), "row": home["row"], "add": None, "language": home.get("language", "")} if home \
                 else {"title": x["main"], "album": "", "row": None, "add": None, "language": ""}
-            row = {"lyricists": song["lyricists"], "composers": song["composers"], **p, "original": original}
+            row = {"lyricists": song["lyricists"], "composers": song["composers"], **p, **dataclean.typed_in(song, p), "original": original}
             part["versions"]["rows"].append(row)
             have.update(p.get("sheet") or ())
         if x.get("lead"):   # v2.2.1: the main version as the Original's new row – the song itself, no version
@@ -1752,7 +1762,10 @@ def _dsp_part(decisions, master, dsp, clean):
     # why a song was mapped: the Remark column, on the row the song has or gets
     part["remarks"], part["versions"], part["adds"] = dataclean.place_remarks(
         clean, part["versions"], part["adds"], {k: v["name"] for k, v in remarks.of(decisions).items()})
-    part["versions"], part["adds"] = dataclean.isrcs_once(part["versions"], part["adds"], part["isrcs"], clean.get("isrc_rows") or {})
+    # v3.8.0: a recording kept in Other version with the Original's ISRC ("sameisrc:m<id>") has it on its new row
+    arrange["same_isrc"], arrange["solo_as"] = review.same_isrc_of(decisions), plan["solo_as"]
+    asked = {int(k[1:]): v for k, v in arrange["same_isrc"].items() if k[:1] == "m"}
+    part["versions"], part["adds"] = dataclean.isrcs_once(part["versions"], part["adds"], part["isrcs"], clean.get("isrc_rows") or {}, asked)
     _song_tags(part, decisions, plan, by_row)
     _new_row_alts(part, decisions)
     # Deleted in step 2: the LNV row leaves the file
@@ -1864,8 +1877,9 @@ def _song_tags(part, decisions, plan, by_row):
             v["original"] = {**o, **added[o["add"]]}
 
 
-def _stage1_lnv(client, order="song", rows="all"):
-    """The stage 1 LNV: the client's LNV as uploaded with step 2's answers written in, the rows A–Z by song (each song's
+def _stage1_lnv(client, order="song", rows="all", found=None):
+    """found (v3.8.0): a list that gets the songs whose Other version has the Original's ISRC (export.same_isrcs).
+    The stage 1 LNV: the client's LNV as uploaded with step 2's answers written in, the rows A–Z by song (each song's
     rows together under its main version) or by album. None without the LNV."""
     decisions = _clean_decisions(client)
     master, dsp, clean = _clean_result(client, decisions)
@@ -1877,7 +1891,7 @@ def _stage1_lnv(client, order="song", rows="all"):
     only = {"only_checked": rows in ("checked", "completed")}
     if rows == "completed":
         only["only_families"] = set(review.completed_of(decisions))
-    return export.final_report(master.file.path, dsp=part, arrange={**arrange, **only}, order=order)
+    return export.final_report(master.file.path, dsp=part, arrange={**arrange, **only, "found": found}, order=order)
 
 
 ORDERS = ("song", "album")
@@ -1896,11 +1910,14 @@ def lnv_update_export(request, client_id):
         if request.GET.get("stage") == "1":
             # the songs checked in step 2 (the default) – or ?rows=all, every row of the LNV
             rows = request.GET.get("rows") if request.GET.get("rows") in ("all", "completed") else "checked"
-            content = _stage1_lnv(client, order, rows)
+            found = []
+            content = _stage1_lnv(client, order, rows, found)
             if content is None:
                 return JsonResponse({"error": "Upload the LNV master first"}, status=409)
             if request.GET.get("preview") == "1":   # v2.3.0: the very file, as rows to look at before downloading it
-                return JsonResponse(export.lnv_preview(content))
+                return JsonResponse({**export.lnv_preview(content), "shared": found})
+            if request.GET.get("check") == "1":   # v3.8.0: asked before the download: the same ISRC in Original and Other version
+                return JsonResponse({"shared": found})
             return _xlsx(content, f"{name}_LNV_stage1{'' if rows == 'all' else '_' + rows}{'_by_album' if order == 'album' else ''}_{date.today()}")
         run = _iprs_run(client)
         result = compute(run) if run else None

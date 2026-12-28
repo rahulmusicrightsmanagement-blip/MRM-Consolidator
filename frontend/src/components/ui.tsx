@@ -118,8 +118,10 @@ export function DownloadLink({ href, children, primary }: { href: string; childr
 /** A download that says it is working and never leaves the page: the file is fetched (the big lists take up to half
  *  a minute), then saved; an error shows as a message instead of a page of raw text. `before` runs first – e.g. the
  *  step 2 queue is saved, so the file holds the latest answers. */
-export function FileButton({ url, className = '', size = 15, title, before, children }: {
+export function FileButton({ url, className = '', size = 15, title, before, gate, done, children }: {
   url: string; className?: string; size?: number; title?: string; before?: () => Promise<boolean>; children: ReactNode
+  /** v3.8.0: asked after before – false: something is asked first, no download now. done: it is downloaded */
+  gate?: () => Promise<boolean>; done?: () => void
 }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -127,11 +129,13 @@ export function FileButton({ url, className = '', size = 15, title, before, chil
     setBusy(true)
     try {
       if (before && !(await before())) throw new Error('Your latest changes could not be saved – try again.')
+      if (gate && !(await gate())) return
       const res = await fetch(url, { credentials: 'same-origin' })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'The file could not be prepared.')
       const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download.xlsx'
       saveBlob(await res.blob(), name)
       toast(`${name} downloaded`, 'good')
+      done?.()
     } catch (e) { toast((e as Error).message, 'bad') } finally { setBusy(false) }
   }
   return <button type="button" className={`btn ${className}`} disabled={busy} onClick={get} title={title}>

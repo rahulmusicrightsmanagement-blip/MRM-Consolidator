@@ -1,5 +1,11 @@
 # MRM changelog
 
+## 3.8.0 – 2026-12-28 (minor)
+- The same ISRC in Original and Other version: listed before the stage 1 LNV is downloaded (check the song, or proceed with the same ISRC – then never listed again), and the song's preview is not ready to save until it is checked and confirmed
+
+## 3.7.0 – 2026-12-28 (minor)
+- Names typed by the reviewer are never replaced by the IPI / CAE list's name in Original / Other version (only the uploaded files' names are); saving a song asks to recheck the Other versions with the Original's ISRC: move to Original as an alternate title, or keep with the same ISRC
+
 ## 3.6.0 – 2026-12-28 (minor)
 - Create new metadata from one ISRC, in both stages: an ISRC cell with several ISRCs has a three-dot button – pick the ISRC, then Edit, Search or Create new metadata; the popup is filled from the song and the web, every field editable, and goes to Original, Other version, Also a version of, Not our client, Delete or Check details later; the ISRC then leaves its old cell, the others stay
 
