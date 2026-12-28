@@ -6,7 +6,7 @@ it differs and the reviewer keeps it, joins the row's Alternate Work / Alternate
 lacks gets a new row under its song's last row (green); a work the LNV lacks, put on a new row, goes at the end.
 """
 from .export import ADDED_FILL, FILLED_FILL, NAMES_NOTE, _cae, _column_named, _final_format, _put, _write_iprs_work, case_names, not_ours_sheet
-from .iprs_review import ISRC_REMARK, NEED_REG, PEOPLE, _shares, chosen_alt, edits_of, same_title
+from .iprs_review import ISRC_REMARK, NEED_REG, PEOPLE, _shares, chosen_alt, edits_of, orig_of, same_title
 from . import typed
 from .master import read_layout
 from .normalize import clean_text, isrc_list, norm_title
@@ -124,6 +124,13 @@ def write_final(path, master, iprs, built):
         if r in songs:
             for f, text in _typed(ws, layout, r, e):
                 changes.append([r, _text(ws, r, fields.get("title")), "Typed by the reviewer", f"{f}: {text}"])
+    # v3.6.0: an ISRC made a song of its own leaves the cell it was in
+    for r, gone in sorted((built.get("splits") or {}).items()):
+        now = isrc_list(_text(ws, r, fields.get("isrc")))
+        if r in songs and set(now) & set(gone):
+            cell = ws.cell(r, fields["isrc"] + 1)
+            cell.value, cell.fill = " | ".join(i for i in now if i not in gone) or None, FILLED_FILL
+            changes.append([r, _text(ws, r, fields.get("title")), "ISRC moved", f"{', '.join(gone)} – a song of its own now"])
     taken = {r: {slot for soc, slot in s["occupied"] if soc == "IPRS"} for r, s in songs.items()}
 
     def title_of(r):
@@ -285,7 +292,19 @@ def write_final(path, master, iprs, built):
         for ty in f.get("typed", []):
             td = ty["data"]
             who = td.get("by") or "the reviewer"
-            if td.get("place") == "original":
+            split, place = td.get("split"), td.get("place")
+            if place == "deleted":
+                changes.append([None, td.get("title") or "", "Deleted", f"ISRC {td.get('isrc')} – by {who}, no row"])
+                continue
+            if place == "not_ours":
+                names = lambda g: [p.get("name") for p in (td.get("people") or {}).get(g) or []]
+                not_ours.append({"row": None, "song": title_of(head_row), "what": "one ISRC of the song",
+                                 "fields": {"Title": td.get("title"), "Film / album": td.get("album"), "ISRC": isrc_list(td.get("isrc")), "Composer": names("composers"),
+                                            "Lyricist": names("authors"), "Singer": names("singers"), "Publisher": names("publishers")}})
+                changes.append([None, td.get("title") or "", "Not our client", f"ISRC {td.get('isrc')} – by {who}, on the 'Not our client' sheet"])
+                continue
+            own = place == "original" and split   # a song of its own: never merged back
+            if place == "original" and not split:
                 if add_alt(head_row, "alt_title", "Alternate Work", td.get("title") if norm_title(td.get("title") or "") != norm_title(title_of(head_row)) else ""):
                     changes.append([head_row, title_of(head_row), "Alternate title", f"“{td.get('title')}” – typed by {who}; the LNV title is kept"])
                 col = fields.get("isrc")
@@ -298,14 +317,18 @@ def write_final(path, master, iprs, built):
                 continue
             last += 1
             sn += 1
-            typed.write(ws, layout, header, last, sn, td, {"title": title_of(head_row), "album": _text(ws, head_row, fields.get("movie"))},
+            typed.write(ws, layout, header, last, sn, td, None if own else {"title": title_of(head_row), "album": _text(ws, head_row, fields.get("movie"))},
                         _put, ADDED_FILL, _cae)
-            _put(ws, last, track, td.get("kind") or "Other", ADDED_FILL)
-            _put(ws, last, orig, title_of(head_row), ADDED_FILL)
+            for k, h in (("alt_title", "Alternate Work"), ("alt_movie", "Alternate Movie Name")):
+                if split:
+                    add_alt(last, k, h, td.get(k))
+            kind = "Original" if own else td.get("kind") or "Other"
+            _put(ws, last, track, kind, ADDED_FILL)
+            _put(ws, last, orig, orig_of(td, title_of(head_row)), ADDED_FILL)
             anchor = max(j["row"] for j in f["rows"])
             under.setdefault(anchor, []).append(last)
-            added.append((last, sn, td.get("title") or "", f"Typed by {who} · Other version · {td.get('kind') or 'Other'}"))
-            changes.append([last, td.get("title") or "", "Added version", f"Typed by {who} – an Other version ({td.get('kind') or 'Other'}) of “{title_of(head_row)}” (row {head_row}), under its last row"])
+            added.append((last, sn, td.get("title") or "", f"Typed by {who} · " + ("still to check" if place == "check" else "Original" if own else f"Other version · {kind}")))
+            changes.append([last, td.get("title") or "", "Added song" if own else "Added version", f"By {who}, from an ISRC of row {head_row}'s song – a song of its own" if own else f"Typed by {who} – an Other version ({td.get('kind') or 'Other'}) of “{title_of(head_row)}” (row {head_row}), under its last row"])
     details = None
     if under:
         order = []

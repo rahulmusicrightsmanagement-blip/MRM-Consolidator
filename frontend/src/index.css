@@ -4489,3 +4489,22 @@ small.ir-chk { display: flex; margin-top: 4px; font-size: 0.8125rem; }   /* v3.0
 .wf-edge.ne { top: 0; right: 0; cursor: nesw-resize; } .wf-edge.sw { bottom: 0; left: 0; cursor: nesw-resize; }
 .wf-edge.nw { top: 0; left: 0; cursor: nwse-resize; } .wf-edge.se { right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; }
 .wf-edge.se::after { content: ''; position: absolute; right: 5px; bottom: 5px; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 2px 2px 0; border-radius: 0 0 3px 0; }
+
+/* v3.6.0: ⋯ on a cell with several ISRCs, and the "Create new metadata" popup */
+.im-back { position: fixed; inset: 0; z-index: 90; }
+.im-menu { position: fixed; min-width: 230px; max-width: min(320px, calc(100vw - 16px)); max-height: 60vh; overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); font-size: 13px; }
+.im-head { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 8px; font-size: 12px; color: var(--muted); }
+.im-menu small, .nm-hits small { display: block; color: var(--muted); }
+.im-menu .fam-menu-item > svg:last-child:not(:first-child) { margin-left: auto; }
+.nm-diff { width: 100%; border-collapse: collapse; font-size: 13px; }
+.nm-diff th, .nm-diff td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+.nm-pick { display: inline-flex; align-items: flex-start; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nm-pick.on { font-weight: 600; }
+.nm-pick.on .keep-radio { border-color: var(--brand); background: radial-gradient(var(--brand) 0 3px, transparent 3.5px); }
+.nm-form { padding-bottom: 0; }
+.nm-foot { position: sticky; bottom: -32px; margin-bottom: -32px; z-index: 2; display: grid; gap: 8px; padding: 12px 0 20px; background: var(--surface); border-top: 1px solid var(--border); }
+.nm-foot .cls-btns { flex-wrap: wrap; }
+.nm-also { display: grid; gap: 8px; }
+.nm-hits { max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
+.nm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.nm-also .cs-search input, .nm-also .cs-search input:focus { border: 0; box-shadow: none; background: none; padding: 0; outline: 0; }

@@ -193,7 +193,11 @@ export const api = {
   redo: (clientId: number, id: number) => request<{ changes: ChangeT[] }>(`/api/clients/${clientId}/changes/`, send({ redo: id, stamp: stamp() })),
   /** Add a song by typing it: the LNV's fields, and the song saved (key: an earlier one corrected). */
   songForm: (clientId: number) => request<SongForm>(`/api/clients/${clientId}/songs/`),
-  saveSong: (clientId: number, data: TypedData, log: ChangeLog, key?: string, rev?: number) => request<{ key: string }>(`/api/clients/${clientId}/songs/`, send({ data, log, key, stamp: stamp(rev) })),
+  saveSong: (clientId: number, data: TypedData, log: ChangeLog, key?: string, rev?: number, also?: { key: string; title: string }[]) =>
+    request<{ key: string }>(`/api/clients/${clientId}/songs/`, send({ data, log, key, stamp: stamp(rev), split: data.split, also })),
+  /** v3.6.0: what "Create new metadata" opens with – the LNV row's details (row), who else has the ISRC */
+  splitStart: (clientId: number, stage: 1 | 2, isrc: string, row: number | null, mine: number[]) =>
+    request<{ data: Partial<TypedData> | null; notes: string[] }>(`/api/clients/${clientId}/${stage === 1 ? 'songs' : 'iprs-review'}/?${new URLSearchParams({ split: isrc, row: String(row ?? ''), mine: mine.join(',') })}`),
   /** How the IPI / CAE list has a name. */
   /** v2.3.0: the members a name typed may be – the very name (PA or PP) first, then names like it. */
   ipiSuggest: (q: string) => request<{ list: boolean; exact: IpiHit[]; similar: IpiHit[] }>(`/api/ipi/suggest/?${new URLSearchParams({ q })}`),

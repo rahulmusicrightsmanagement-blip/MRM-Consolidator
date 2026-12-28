@@ -208,6 +208,12 @@ def iprs_review_view(request, client_id):
                 return JsonResponse({"ready": False, "why": str(e)})
         if request.GET.get("changes") == "1":
             return JsonResponse({"changes": changes(client)})
+        from .views import _split_asked, _split_start
+        if asked := _split_asked(request):   # v3.6.0: "Create new metadata" – the LNV row's details
+            lnv = inputs(client)[0]
+            if not lnv:
+                return JsonResponse({"error": "There is no stage 2 LNV"}, status=409)
+            return JsonResponse(_split_start(lnv, asked[0], asked[1], None, asked[2]))
         if request.GET.get("form") == "1":
             try:
                 return JsonResponse(typed.form(_header(client)))
@@ -294,14 +300,22 @@ def _typed_items(client, items, by):
     have = {a.key: a.data for a in client.iprs_answers.filter(key__startswith="add:")}
     for i in adds:
         key = str(i["key"])[:200]
-        data = typed.clean(i["data"], header)
+        was = have.get(key) or {}
+        # v3.6.0: made from one ISRC of an LNV row (kept as it was when the song is corrected)
+        split = was.get("split") if was else typed.split_of(i["data"]["split"]) if i["data"].get("split") else None
+        data = typed.clean(i["data"], header, split)
         mine = set(isrc_list(data["isrc"]))
-        row = next((s for s in master["songs"] if mine & set(s["isrcs"])), None)
+        if split:
+            rows = {s["row"] for s in master["songs"]}
+            if split["kind"] != "lnv" or not set(split["rows"]) <= rows:
+                raise typed.TypedError({"isrc": "The LNV row it is taken from is not there"})
+            if also := typed.also_of(i["data"].get("also")):
+                data["also"] = also
+        row = next((s for s in master["songs"] if (mine - ({split["isrc"]} if split else set())) & set(s["isrcs"])), None)
         other = next((d.get("title") for k, d in have.items() if k != key and mine & set(isrc_list((d or {}).get("isrc")))), None)
         taken = f"LNV row {row['row']} (“{row['title']}”) has this ISRC already" if row else f"You typed this ISRC already (“{other}”)" if other else ""
         if taken:
             raise typed.TypedError({"isrc": taken})
-        was = have.get(key) or {}
         data["by"] = str(was.get("by") or by)[:120]
         data["at"] = str(was.get("at") or timezone.now().isoformat())[:40]
         i["data"] = data

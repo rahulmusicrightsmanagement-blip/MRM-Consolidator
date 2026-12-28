@@ -37,7 +37,7 @@ import { MapTo, RemarkPick } from './MapTo'
 import { remarkItems, remarkOf } from './remarkModel'
 import { UndoView } from './UndoView'
 import { AddSong } from './AddSong'
-import { typedBy, typedKind, typedPlace } from './addSongModel'
+import { placeName, typedBy, typedIn } from './addSongModel'
 import { saveBlob } from '../../lib/files'
 import { WebMark, WebSearch, useWebSaved } from './WebSearch'
 import { doneToday, isToday, localDay } from '../../lib/today'
@@ -436,6 +436,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
         film: value(g.lnv.fields['Film / album']), isrc: list(g.lnv.fields.ISRC).join(' | '), by: 'You', open: () => openFamily(f) })),
       ...f.solos.filter((x) => x.cls === 'not_ours').map((x): NotOursRow => ({ key: x.key, song: f.title, what: `${d.source} recording · beside no LNV row`, title: value(x.r.fields.Title),
         film: value(x.r.fields['Film / album']), isrc: list(x.r.fields.ISRC).join(' | '), by: 'You', open: () => openFamily(f) })),
+      ...typedIn(f.typed, 'not_ours').map((t): NotOursRow => ({ key: t.key, song: f.title, what: 'One ISRC of the song', title: t.data.title, film: t.data.album, isrc: t.data.isrc, by: typedBy(t), open: () => openFamily(f) })),
     ]),
     ...d.cases.filter((c) => c.kind !== 'names' && c.kind !== 'twice' && draftOf(c, d.picks).choice === 'not_ours').map((c): NotOursRow => {
       const r = c.muso.find((x) => x.part === 'original') ?? c.muso[0]
@@ -678,7 +679,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
                 }
                 if (x.t) return (
                   <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
-                    <span className="sm-item-text"><b>{x.t.data.title}</b><small>Added by {typedBy(x.t)} · {typedPlace(x.t) === 'original' ? 'Original' : `Other version · ${typedKind(x.t)}`} · in “{x.t.to_title}”</small>{who && <Busy who={who} />}</span><Check size={15} strokeWidth={2.5} className="rv-done" />
+                    <span className="sm-item-text"><b>{x.t.data.title}</b><small>Added by {typedBy(x.t)} · {placeName(x.t)} · in “{x.t.to_title}”</small>{who && <Busy who={who} />}</span><Check size={15} strokeWidth={2.5} className="rv-done" />
                   </button>
                 )
                 const c = x.c!
@@ -706,7 +707,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
           : sel && taken ? <Taken who={taken} title={songOf(sel)?.title ?? ''} go={go} next={(() => { const x = freeSong(); return x ? () => leave(() => setSelectedId(x.id)) : null })()} />
           : sel && stale && !popupsOpen() ? <div className="sm-detail sm-detail-none muted" role="status"><span><span className="spinner small-dark" /> {stale.by || 'Somebody'} changed this song – their answers are loading…</span></div>
           : sel?.t ? <div className="sm-detail rv-case"><div className="sm-detail-top"><div className="sm-detail-nav"><h3>{sel.t.data.title}</h3><span className="grow" /></div>
-            <p className="rv-why">A song typed with Add a song, in “{sel.t.to_title}” – {typedPlace(sel.t) === 'original' ? 'its Original (merged into the song’s row)' : `an Other version (${typedKind(sel.t)}) – a new LNV row`}. Open the song to move it or link it.</p></div>
+            <p className="rv-why">A song typed with Add a song, in “{sel.t.to_title}” – {placeName(sel.t)}. Open the song to move it or link it.</p></div>
             <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}
               head={families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>} /></div></div>
           : sel?.f ? <WebSearch key={`web-${sel.f.id}`} stage={1} client={clientId} song={sel.f.id}><FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
@@ -1318,7 +1319,7 @@ function LnvOnly({ d }: { d: Step1 }) {
  *  means answered: by the reviewer, or the app's own answer that goes into the LNV as it is. Each line opens its song,
  *  and the reviewer's own answers can be taken back here. */
 /** v3.3.0: one line of the "Not our client" view – a match, a recording or a whole song marked Not our client. */
-type NotOursRow = { key: string; song: string; what: string; title: string; film: string; isrc: string; by: 'You' | 'App'; open: () => void }
+type NotOursRow = { key: string; song: string; what: string; title: string; film: string; isrc: string; by: string; open: () => void }
 /** v3.3.0: every song marked Not our client – out of the client's LNV; the download has them on a sheet of their own. */
 function NotOursView({ rows, source, flush }: { rows: NotOursRow[]; source: string; flush: () => Promise<boolean> }) {
   const { clientId } = useClient()

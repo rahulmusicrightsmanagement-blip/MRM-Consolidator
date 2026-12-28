@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.6.0 – 2026-12-28 (minor)
+- Create new metadata from one ISRC, in both stages: an ISRC cell with several ISRCs has a three-dot button – pick the ISRC, then Edit, Search or Create new metadata; the popup is filled from the song and the web, every field editable, and goes to Original, Other version, Also a version of, Not our client, Delete or Check details later; the ISRC then leaves its old cell, the others stay
+
 ## 3.5.3 – 2026-12-24 (patch)
 - Verify step of the IPRS report: reads the downloaded LNV's own columns (no more false errors), 0.6 s and 150 MB instead of 43 s and 6 GB; wrong values sent to a report are refused, not a server error
 

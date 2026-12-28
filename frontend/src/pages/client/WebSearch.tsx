@@ -88,6 +88,8 @@ export function Find({ q }: { q: string | null | undefined }) {
       {busy ? <span className="spinner small-dark" /> : <Search size={13} />}</button>
   )
 }
+/** v3.6.0: search one ISRC from a menu – null outside a song. */
+export const useWebFind = () => useContext(WebContext)?.find ?? null
 /** ISRCs as a cell shows them (| between two), each with its search icon. */
 export const Isrcs = ({ v }: { v: string[] }) => <>{v.map((x, i) => <Fragment key={i}>{i > 0 && ' | '}<span className="wf-v">{x}<Find q={x} /></span></Fragment>)}</>
 

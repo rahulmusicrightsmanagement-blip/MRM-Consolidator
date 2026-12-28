@@ -1,3 +1,4 @@
+import { placeName, typedOpen, typedPlace } from './addSongModel'
 import type { ListSheet } from '../../lib/api'
 import type { CaseRecord, MatchClass, ReviewCase, Step1, TypedSong } from '../../types'
 import { list } from './Block'
@@ -29,7 +30,8 @@ function pick(x: Lists, id: ListId): { f: Family; g: Group }[] {
   const k = SECTION[id]
   return groupsOf(x).filter(({ g }) => k ? g.cls === k : id === 'todo' ? !gChecked(x.p, g) : gChecked(x.p, g))
 }
-const typedOf = (x: Lists) => x.d.typed ?? []
+/** The songs typed that get a new row (v3.6.0: not the ones out of the LNV). */
+const rowsOf = (x: Lists) => (x.d.typed ?? []).filter((t) => !['not_ours', 'deleted'].includes(typedPlace(t)))
 /** The song's versions beside no LNV row – checked in their section like a match. */
 function solosIn(x: Lists, id: ListId): { f: Family; s: Solo }[] {
   const k = SECTION[id]
@@ -42,11 +44,11 @@ export function listCount(x: Lists, id: ListId): number {
   switch (id) {
     case 'status': return x.families.length
     case 'out': return x.families.reduce((t, f) => t + f.out.length, 0)
-    case 'exact': case 'version': case 'removed': case 'todo': return pick(x, id).length + solosIn(x, id).length
-    case 'done': return pick(x, 'done').length + solosIn(x, 'done').length + x.families.reduce((t, f) => t + f.typed.length, 0)
+    case 'exact': case 'version': case 'removed': case 'todo': return pick(x, id).length + solosIn(x, id).length + (id === 'todo' ? x.families.reduce((t, f) => t + typedOpen(f.typed), 0) : 0)
+    case 'done': return pick(x, 'done').length + solosIn(x, 'done').length + x.families.reduce((t, f) => t + f.typed.length - typedOpen(f.typed), 0)
     case 'new': return x.loose.length
     case 'answer': return x.loose.filter((c) => !x.isDone(c)).length
-    case 'newrow': return x.newRows.length + typedOf(x).length
+    case 'newrow': return x.newRows.length + rowsOf(x).length
     case 'deleted': return x.deleted.length
     case 'lnv_only': return x.d.lnv_only.length
     case 'all': return 0
@@ -118,9 +120,10 @@ export function sheetOf(x: Lists, id: Exclude<ListId, 'all'>): ListSheet {
     rows: x.families.flatMap((f) => f.out.map((o) => outRow(x, f, o))) }
   if (id === 'exact' || id === 'version' || id === 'removed' || id === 'todo' || id === 'done') {
     const rows = [...pick(x, id).map(({ f, g }) => matchRow(x, f, g)), ...solosIn(x, id).map(({ f, s }) => soloRow(x, f, s))]
-    if (id === 'done') for (const f of x.families) for (const t of f.typed) {
+    if (id === 'done' || id === 'todo') for (const f of x.families) for (const t of f.typed) {
+      if ((typedPlace(t) === 'check') !== (id === 'todo')) continue
       const r = t.record.fields
-      rows.push([f.title, songStatus(x, f), 'Typed – new row', CHECKED, '', value(f.main.fields.Title), '', '', t.data.title,
+      rows.push([f.title, songStatus(x, f), ['not_ours', 'deleted'].includes(typedPlace(t)) ? placeName(t) : 'Typed – new row', id === 'todo' ? LEFT : CHECKED, '', value(f.main.fields.Title), '', '', t.data.title,
         ...PICK_SHOWN.flatMap((fl) => ['', '', fl === 'ISRC' ? t.data.isrc : fl === 'Link' ? t.data.links.join(' ') : value(r[fl])]), ''])
     }
     return { name, header: MATCH_HEAD(src), rows }
@@ -128,7 +131,7 @@ export function sheetOf(x: Lists, id: Exclude<ListId, 'all'>): ListSheet {
   if (id === 'lnv_only') return { name, header: ['LNV row', 'Song', 'Film / album', 'Year', 'Writers'], rows: x.d.lnv_only.map((r) => [r.row, r.title, r.film, r.year, r.writers.join(', ')]) }
   const cs = id === 'new' ? x.loose : id === 'answer' ? x.loose.filter((c) => !x.isDone(c)) : id === 'newrow' ? x.newRows : x.deleted
   const rows = [...cs].sort((a, b) => a.title.localeCompare(b.title)).map((c) => songRow(x.d, c, x.isDone(c)))
-  return { name, header: SONG_HEAD(src), rows: id === 'newrow' ? [...rows, ...typedOf(x).map(typedRow)] : rows }
+  return { name, header: SONG_HEAD(src), rows: id === 'newrow' ? [...rows, ...rowsOf(x).map(typedRow)] : rows }
 }
 export const EACH: Exclude<ListId, 'all'>[] = ['status', 'todo', 'exact', 'version', 'removed', 'done', 'out', 'new', 'answer', 'newrow', 'deleted', 'lnv_only']
 export const sheetsOf = (x: Lists, id: ListId): ListSheet[] => id === 'all' ? EACH.map((k) => sheetOf(x, k)) : [sheetOf(x, id)]

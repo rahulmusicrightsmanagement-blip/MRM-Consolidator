@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { IsrcMore, useIsrcMore } from './IsrcMore'
 import type { ReactNode } from 'react'
 import { Check, Pencil, Undo2, UserRound, X } from 'lucide-react'
 import { api } from '../../lib/api'
@@ -193,18 +194,26 @@ export function MusoField({ r, f, children, compact }: { r: CaseRecord; f: strin
   const ctx = useContext(MusoContext)
   const [typing, setTyping] = useState(false)
   const edited = isEdited(r, f)
+  const more = useIsrcMore(f, list(r.fields[f]))   // v3.6.0
+  const was = edited && ctx && (
+    <small className="mf-was">Edited – {ctx.source} file: {rawOf(r, f).join(', ') || 'blank'}
+      <button type="button" className="rv-text-btn" disabled={ctx.busy} onClick={() => ctx.save(r, f, null)} title={`Back to the value in the ${ctx.source} file`}><Undo2 size={12} />Put back</button></small>
+  )
   if (!ctx || r.id == null || r.src === 'LNV') return <>{children}</>
   const now = list(r.fields[f])
+  if (more) return (
+    <div className={`mf ${compact ? 'compact' : ''} ${edited ? 'edited' : ''}`}>
+      <IsrcMore v={now} src={{ kind: 'muso', id: r.id, had: now, title: list(r.fields.Title)[0] ?? '' }} where={ctx.source} save={(v) => ctx.save(r, f, v)} />
+      {was}
+    </div>
+  )
   if (typing) return (
     <TypeIn fl={f} initial={typedText(f, now)} now={now} where={ctx.source} done={(v) => { setTyping(false); if (v) ctx.save(r, f, v) }} />
   )
   return (
     <div className={`mf ${compact ? 'compact' : ''} ${edited ? 'edited' : ''}`}>
       <EditLine label={`${ctx.source} ${labelOf(f).toLowerCase()}`} what={`correct the ${ctx.source} data`} edit={() => setTyping(true)}>{children}</EditLine>
-      {edited && (
-        <small className="mf-was">Edited – {ctx.source} file: {rawOf(r, f).join(', ') || 'blank'}
-          <button type="button" className="rv-text-btn" disabled={ctx.busy} onClick={() => ctx.save(r, f, null)} title={`Back to the value in the ${ctx.source} file`}><Undo2 size={12} />Put back</button></small>
-      )}
+      {was}
     </div>
   )
 }

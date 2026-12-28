@@ -160,11 +160,22 @@ def edit_work(w, e):
     return w
 
 
+def splits_of(answers):
+    """v3.6.0: the ISRCs made a song of their own ("Create new metadata"), by the LNV row each was taken from."""
+    out = defaultdict(set)
+    for k, a in answers.items():
+        sp = a.get("split") if k.startswith("add:") and isinstance(a, dict) else None
+        if sp:
+            for r in sp["rows"]:
+                out[r].add(sp["isrc"])
+    return dict(out)
+
+
 def with_edits(master, iprs, answers):
     """(master, iprs, edits) – copies with the reviewer's typed values in; edits: {answer key: {"v", "was"}} for the
     screen (the value before it was typed)."""
-    ed = edits_of(answers)
-    if not ed["r"] and not ed["w"]:
+    ed, moved = edits_of(answers), splits_of(answers)
+    if not ed["r"] and not ed["w"] and not moved:
         return master, iprs, {}
     shown = {}
     songs = []
@@ -178,6 +189,11 @@ def with_edits(master, iprs, answers):
                     else [p["name"] for p in s.get(f, [])] if f in PEOPLE else [x for x in re.split(r"\s*\|\s*", s.get(f) or "") if x] if f in ALT_SEP or f == "isrc" else [s.get(f) or ""] if s.get(f) else []
                 shown[f"e:r{s['row']}:{f}"] = {"v": v, "was": was}
             s = edit_song(s, e)
+        if s["row"] in moved:   # v3.6.0: an ISRC made a song of its own is not this row's any more
+            gone = moved[s["row"]]
+            s = {**s, "isrcs": [i for i in s["isrcs"] if i not in gone]}
+            if gone & set(isrc_list(s.get("isrc"))):
+                s["isrc"] = " | ".join(i for i in isrc_list(s["isrc"]) if i not in gone)
         songs.append(s)
     works = []
     for w in iprs["works"]:
@@ -561,6 +577,8 @@ def build(master, iprs, prep, answers, client_name="", client_ipi=""):
     works = {w["internal_no"]: w for w in iprs["works"]}
 
     typed_status = edits_of(answers)["w"]
+    moved = splits_of(answers)
+    moved_isrcs = {i for v in moved.values() for i in v}
     cols, per_family, new_works = {}, defaultdict(list), []
     for no, w in works.items():
         link = prep["links"].get(no)
@@ -596,7 +614,7 @@ def build(master, iprs, prep, answers, client_name="", client_ipi=""):
         col["questions"] = {**_title_question(w, p, row_song, answers)}
         if checks["isrc"]["new_isrc"] and p and p["to"] in ("original", "version"):
             a = answers.get(f"i:{no}")
-            col["questions"]["isrc"] = {"isrc": checks["isrc"]["new_isrc"], "add": a.get("add", True) if a else True, "asked": bool(a)}
+            col["questions"]["isrc"] = {"isrc": checks["isrc"]["new_isrc"], "add": a.get("add", True) if a else checks["isrc"]["new_isrc"] not in moved_isrcs, "asked": bool(a)}
         caes = cae_questions(w, row_song) if p and p["to"] in ("original", "version") and row_song else []
         for q in caes:
             a = answers.get(q["key"]) or {}
@@ -665,17 +683,18 @@ def build(master, iprs, prep, answers, client_name="", client_ipi=""):
                                       "text": f"Same writers as the Original: its tunecode {code} with this version’s ISRC {s['isrcs'][0]} – {ISRC_REMARK}"}
             rows.append(j)
         answered = sum(1 for no in nos if cols[no]["answer"])
-        total = len(nos)
-        done = f"done:{f['key']}" in answers
+        # v3.6.0: a song made from one ISRC, "Check details later": to check like a work
+        total = len(nos) + sum(1 for t in typed_by_fam.get(f["key"], []) if t["data"].get("place") == "check")
+        done = f"done:{f['key']}" in answers and not total - len(nos)
         if not total and not done:
             state = "lnv_only"
         else:
             state = "complete" if done else "done" if answered == total else "part" if answered else "todo"
         fam_out.append({"key": f["key"], "title": f["title"], "album": f["album"], "head": f["head"], "rows": rows, "works": nos,
                         "answered": answered, "total": total, "state": state, "typed": typed_by_fam.get(f["key"], [])})
-    counts = {"songs": len(fam_out), "with_iprs": sum(1 for f in fam_out if f["total"]), "works": len(works),
+    counts = {"songs": len(fam_out), "with_iprs": sum(1 for f in fam_out if f["works"]), "works": len(works),
               "new_works": len(new_works), "new_open": sum(1 for no in new_works if not cols[no]["answer"]),
-              "open": sum(1 for c in cols.values() if not c["answer"]),
+              "open": sum(1 for c in cols.values() if not c["answer"]) + sum(f["total"] - len(f["works"]) for f in fam_out),
               "client_less": sum(1 for c in cols.values() if c["place"] and c["place"]["to"] in ("original", "version") and LESS in c["checks"]["client_status"]),
               "need_reg": sum(1 for f in fam_out for r in f["rows"] if (r["check"] or {}).get("status") == NEED_REG),
               "on_rows": sum(1 for c in cols.values() if c["place"] and c["place"]["to"] in ("original", "version") and c["place"].get("row")),
@@ -683,7 +702,7 @@ def build(master, iprs, prep, answers, client_name="", client_ipi=""):
               "not_ours": sum(1 for c in cols.values() if c["place"] and c["place"]["to"] == "not_ours"),
               "complete": sum(1 for f in fam_out if f["state"] == "complete"),
               "added": sum(len(f["typed"]) for f in fam_out)}
-    return {"families": fam_out, "works": cols, "new": new_works, "counts": counts,
+    return {"splits": {r: sorted(v) for r, v in moved.items()}, "families": fam_out, "works": cols, "new": new_works, "counts": counts,
             "client": {"name": client.name, "ipis": sorted(client.ipis)},
             "answers": {k: v for k, v in answers.items() if k.startswith("e:")}}
 
@@ -697,6 +716,18 @@ def typed_songs(answers):
     for v in out.values():
         v.sort(key=lambda t: (t["data"].get("title") or "").lower())
     return out
+
+
+def orig_of(data, title):
+    """The Orginal Title of a typed song's row: the song it is under – its own title when it is a song of its own – and
+    (v3.6.0) the other songs it is a version of, with | between."""
+    if data.get("place") == "original":
+        return data.get("title") or ""
+    out = []
+    for t in [title, *(x.get("title") for x in data.get("also") or [])]:
+        if t and not any(norm_title(t) == norm_title(x) for x in out):
+            out.append(t)
+    return " | ".join(out)
 
 
 def typed_people(data, group):
@@ -789,7 +820,7 @@ def preview(master, iprs, built, key):
         if r == fam["head"]:   # v3.1.0: a typed song put in Original – merged into this row
             for ty in fam.get("typed", []):
                 td = ty["data"]
-                if td.get("place") != "original":
+                if td.get("place") != "original" or td.get("split"):
                     continue
                 have = _split(s.get("alt_title")) + alt_t
                 if td.get("title") and norm_title(td["title"]) != norm_title(s["title"]) and not any(norm_title(x) == norm_title(td["title"]) for x in have):
@@ -838,8 +869,10 @@ def preview(master, iprs, built, key):
     # v3.1.0: the songs typed by the reviewer as Other versions – a row of their own under the song
     for ty in fam.get("typed", []):
         td = ty["data"]
-        if td.get("place") == "original":
+        place, split = td.get("place"), td.get("split")
+        if place in ("not_ours", "deleted") or (place == "original" and not split):
             continue
+        own = place == "original"   # v3.6.0: made from one ISRC, a song of its own
         more = td.get("more") or {}
         none = {"v": [], "key": None, "filled": []}
         val = lambda v: {"v": [x for x in v if x], "key": None, "filled": []}
@@ -850,10 +883,12 @@ def preview(master, iprs, built, key):
                  "Publisher": val(typed_people(td, "publishers")), "Singer": val(typed_people(td, "singers")),
                  "ISRC": val(isrc_list(td.get("isrc"))), "Language": val([more.get("LANGUAGE", "")]),
                  "Duration": val([more.get("DURATIONHHMMSS", "")])}
-        rows.append({"key": ty["key"], "row": None, "label": "New row", "tone": "new", "note": f"Added by {td.get('by') or 'you'} · under the song",
-                     "kind": td.get("kind") or "Other", "orig": head["title"], "cells": cells, "blocks": [], "caes": [], "notes": []})
+        rows.append({"key": ty["key"], "row": None, "label": "New row", "tone": "new", "note": f"Added by {td.get('by') or 'you'} · " + ("a song of its own" if own else "still to check" if place == "check" else "under the song"),
+                     "kind": "Original" if own else td.get("kind") or "Other", "orig": orig_of(td, head["title"]), "cells": cells, "blocks": [], "caes": [], "notes": []})
     for ty in fam.get("typed", []):
-        if ty["data"].get("place") == "original":
+        if ty["data"].get("place") in ("not_ours", "deleted"):
+            left.append(f"“{ty['data'].get('title')}” (ISRC {ty['data'].get('isrc')}) – {'not the client’s' if ty['data']['place'] == 'not_ours' else 'deleted, no row'}")
+        elif ty["data"].get("place") == "original" and not ty["data"].get("split"):
             left.append(f"Typed “{ty['data'].get('title')}” (added by {ty['data'].get('by') or 'you'}) – merged into the Original row: its title in Alternate Work, its ISRC added")
     for no in fam["works"]:
         p = built["works"][no]["place"]

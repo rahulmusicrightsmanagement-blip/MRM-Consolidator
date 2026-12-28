@@ -1232,6 +1232,7 @@ def clean_decisions(request, client_id):
         except BadDecision as e:
             return JsonResponse({"error": str(e)}, status=400)
         items[key] = (choice, data, item.get("log"))
+    items = {**_isrc_back(client, items), **items}
     try:
         holds = _holds(body.get("hold"))
     except BadDecision as e:
@@ -1284,6 +1285,68 @@ def client_changes(request, client_id):
     return JsonResponse({"changes": changes.listing(client)})
 
 
+def _split_items(client, key, split, log):
+    """v3.6.0: the ISRC a new song takes leaves the cell it was in – each LNV row's ISRC cell (a value picked) or the Muso
+    recording's (its data corrected). One change with the song: undone together. Says in split what was there before."""
+    keys = [f"pick:{r}:ISRC" for r in split["rows"]] if split["kind"] == "lnv" else [f"muso:{split['id']}:ISRC"]
+    now = {d.key: d for d in client.clean_decisions.filter(key__in=keys)}
+    for d in now.values():
+        if split["isrc"] not in isrc_list((d.data or {}).get("value")):
+            raise typed.TypedError({"isrc": f"{split['isrc']} is not in this cell any more – somebody changed it. Open the song again"})
+    split["was"] = sorted(now)
+    rest = [i for i in split["had"] if i != split["isrc"]]
+    choice = "custom" if split["kind"] == "lnv" else "set"
+    return {k: (choice, _checked(k, choice, {"value": rest}), log) for k in keys}
+
+
+def _isrc_back(client, items):
+    """v3.6.0: a song made from one ISRC taken away: the ISRC goes back where it was, its links to other songs go."""
+    gone = [k for k, (choice, _, _) in items.items() if k.startswith("song:") and choice is None]
+    out, now = {}, {}
+    for d in client.clean_decisions.filter(key__in=gone).order_by("-id") if gone else []:
+        split = (d.data or {}).get("split")
+        if not split:
+            continue
+        log = {**(items[d.key][2] if isinstance(items[d.key][2], dict) else {}), "group": d.key}
+        items[d.key] = (None, items[d.key][1], log)
+        out[f"versionof:t{d.key[5:]}"] = (None, {}, log)
+        keys = [f"pick:{r}:ISRC" for r in split["rows"]] if split["kind"] == "lnv" else [f"muso:{split['id']}:ISRC"]
+        now.update({x.key: isrc_list((x.data or {}).get("value")) for x in client.clean_decisions.filter(key__in=[k for k in keys if k not in now])})
+        for k in keys:
+            if k not in now or split["isrc"] in now[k]:   # (put back meanwhile, or the file was replaced)
+                continue
+            have = {*now[k], split["isrc"]}
+            now[k] = [i for i in split["had"] if i in have] + [i for i in now[k] if i not in split["had"]]
+            as_file = k not in split.get("was", []) and now[k] == split["had"]
+            choice = None if as_file else "custom" if split["kind"] == "lnv" else "set"
+            out[k] = (choice, {} if as_file else {"value": now[k]}, log)
+    return out
+
+
+def _split_start(master, isrc, row, dsp=None, mine=()):
+    """v3.6.0: what "Create new metadata" opens with: the LNV row's details, and who else has the ISRC. master: a
+    MasterFile; mine: the LNV rows it is taken from."""
+    parsed = _cached(f"master-parsed-{master.id}-{ENGINE_VERSION}", lambda: parse_master(master.file.path))
+    song = next((s for s in parsed["songs"] if s["row"] == row), None)
+    raw = _cached(f"master-row-{master.id}-{row}-{ENGINE_VERSION}", lambda: list(read_rows(master.file.path)[row - 1])) if song else None
+    notes = [f"LNV row {s['row']} (“{s['title']}”) has this ISRC too – check that the LNV does not get it twice"
+             for s in parsed["songs"] if s["row"] not in mine and isrc in s["isrcs"]][:3]
+    if dsp and mine:
+        titles = list(OrderedDict.fromkeys(r["title"] for r in _dsp_sheet(dsp)[0]["rows"] if isrc in r["isrcs"]))
+        if titles:
+            notes.append(f"{dsp.source} lists this ISRC as “{'”, “'.join(titles[:3])}” – do not give that recording a new row as well")
+    return {"data": typed.from_row(_lnv_header(master), raw, song) if song else None, "notes": notes}
+
+
+def _split_asked(request):
+    """(ISRC, base row, the rows it is taken from) of ?split=…&row=…&mine=1,2 – None: something else is asked."""
+    isrc = isrc_list(request.GET.get("split"))
+    if not isrc:
+        return None
+    n = lambda x: int(x) if x.isascii() and x.isdigit() and len(x) < 9 else 0
+    return isrc[0], n(request.GET.get("row", "")), {n(x) for x in request.GET.get("mine", "").split(",")[:200]} - {0}
+
+
 def _lnv_header(master):
     return _cached(f"master-header-{master.id}-{ENGINE_VERSION}", lambda: list(read_rows(master.file.path)[0]))
 
@@ -1300,25 +1363,30 @@ def client_songs(request, client_id):
     try:
         header = _lnv_header(master)
         if request.method == "GET":
+            if asked := _split_asked(request):
+                return JsonResponse(_split_start(master, asked[0], asked[1], dsp, asked[2]))
             return JsonResponse(typed.form(header))
         body = _body(request)
         key = str(body.get("key") or "")
-        if key and not client.clean_decisions.filter(key=key, choice="typed").exists():
+        was = client.clean_decisions.filter(key=key, choice="typed").first() if key else None
+        if key and not was:
             return JsonResponse({"error": "This song is no longer there – it was removed or undone"}, status=409)
-        data = typed.clean(body.get("data") if isinstance(body.get("data"), dict) else {}, header)
+        # v3.6.0: made from one ISRC of a cell that has several – kept as it was when the song is corrected
+        split = (was.data or {}).get("split") if was else typed.split_of(body["split"]) if body.get("split") else None
+        data = typed.clean(body.get("data") if isinstance(body.get("data"), dict) else {}, header, split)
         parsed = _cached(f"master-parsed-{master.id}-{ENGINE_VERSION}", lambda: parse_master(master.file.path))
         sheet, _ = _dsp_sheet(dsp)
     except typed.TypedError as e:
         return JsonResponse({"error": str(e), "fields": e.fields}, status=422)
     except (FileNotFoundError, DriveError) as e:
         return JsonResponse({"error": f"A spreadsheet could not be opened: {e}"}, status=502)
-    isrcs = set(isrc_list(data["isrc"]))
+    isrcs = set(isrc_list(data["isrc"])) - ({split["isrc"]} if split else set())   # (its own is in the files: moved here)
     # v2.5.14: the row whose own ISRC cell has it first – a row that holds it only in its society columns (the
     # Original holding its remix's ISRC) names the song by title, so that it can be found in the sheet
     row = next((s for s in parsed["songs"] if isrcs & set(isrc_list(s.get("isrc")))), None)
     held = next((s for s in parsed["songs"] if isrcs & set(s["isrcs"])), None)
     muso = next((r["title"] for r in sheet["rows"] if isrcs & set(r["isrcs"])), None)
-    other = next((d.data.get("title") for d in client.clean_decisions.filter(key__startswith="song:").exclude(key=key) if isrcs & set(isrc_list(d.data.get("isrc")))), None)
+    other = next((d.data.get("title") for d in client.clean_decisions.filter(key__startswith="song:").exclude(key=key) if set(isrc_list(data["isrc"])) & set(isrc_list(d.data.get("isrc")))), None)
     taken = f"LNV row {row['row']} (“{row['title']}”) has this ISRC already – choose it from the sheet" if row else \
         f"{dsp.source} has this ISRC already (“{muso}”) – choose it from the sheet" if muso else \
         f"LNV row {held['row']} (“{held['title']}”) has this ISRC in its society columns – choose that song from the sheet" if held else \
@@ -1326,11 +1394,15 @@ def client_songs(request, client_id):
     if taken:
         return JsonResponse({"error": taken, "fields": {"isrc": taken}}, status=422)
     # v2.5.17: who added it ("Added by …") – the first one, kept when it is corrected
-    was = client.clean_decisions.filter(key=key).first() if key else None
     data["by"] = str(((was.data or {}).get("by") if was else "") or _who(request))[:120]
     # v3.1.0: when it was added (kept when it is corrected) – "Added today" counts it
     data["at"] = str(((was.data or {}).get("at") if was else "") or timezone.now().isoformat())[:40]
+    new = not key
     key = key or changes.new_key()
+    log = body.get("log")
+    items = {}
+    if split:
+        log = {**(log if isinstance(log, dict) else {}), "group": key}
     stamp = team.stamp_of(body)
     about = team.songs_in((body.get("log") or {}).get("songs") if isinstance(body.get("log"), dict) else None) or {key: data.get("title") or ""}
     with transaction.atomic():
@@ -1338,7 +1410,14 @@ def client_songs(request, client_id):
         _, blocked = team.screen(request, client, {key: about}, stamp)
         if blocked:
             return JsonResponse({"error": team.sentence(blocked)}, status=409)
-        changes.save(client, {key: ("typed", data, body.get("log"))}, request.user, _who(request), GLOBAL_DECISIONS)
+        if split and new:
+            try:
+                items = _split_items(client, key, split, log)
+            except typed.TypedError as e:
+                return JsonResponse({"error": str(e), "fields": e.fields}, status=409)
+        if split and data["place"] == "version" and (also := typed.also_of(body.get("also"))):
+            items[f"versionof:t{key[5:]}"] = ("set", {"songs": [x["key"] for x in also], "value": [x["title"] for x in also]}, log)
+        changes.save(client, {key: ("typed", data, log), **items}, request.user, _who(request), GLOBAL_DECISIONS)
         team.touch(client, number, about, stamp["page"], _who(request))
     return JsonResponse({"key": key})
 
@@ -1503,7 +1582,12 @@ def _typed_part(songs, parsed, arrange, plan=None):
         while fam in arrange["joins"]:
             fam = arrange["joins"][fam]
         data = t["data"]
+        if data.get("place") in ("not_ours", "deleted"):   # v3.6.0: no row
+            continue
         place = "original" if data.get("place") == "original" else "version"
+        if place == "original" and data.get("split"):   # v3.6.0: a song of its own – never merged back into the one it left
+            out.append({"data": data, "family": None, "original": None, "place": place})
+            continue
         if place == "original" and plan is not None:
             isrcs = isrc_list(data.get("isrc"))
             names = [data.get("title") or "", *[x for x in re.split(r"\s*[;|]\s*", data.get("alt_title") or "") if x]]
@@ -1527,8 +1611,29 @@ def _typed_part(songs, parsed, arrange, plan=None):
         home = next((by_row[r] for r in t["rows"] + (arrange["mains"].get(fam) or {}).get("rows", []) if r in by_row), None)
         original = {"title": home["title"], "album": home.get("movie", ""), "row": home["row"], "add": None} if home \
             else {"title": t["to_title"], "album": "", "row": None, "add": t["add"]} if t["to_title"] else None
-        out.append({"data": data, "family": fam, "original": original, "place": place})
+        out.append({"data": data, "family": fam, "original": original, "place": place, **({"open": True} if data.get("place") == "check" else {})})
     return out
+
+
+def _moved_isrcs(part, songs):
+    """v3.6.0: an ISRC made a song of its own is that song's only: nothing the app adds by itself brings it back to a row
+    (the Original's merged ISRCs, a linked row's). Another LNV row that has it by itself keeps it (the popup said so);
+    so does a recording with no other ISRC."""
+    gone, own = {}, part.get("lnv_isrcs") or {}
+    for t in songs:
+        if split := t["data"].get("split"):
+            gone.setdefault(split["isrc"], set()).update(split.get("rows") or ())
+    if not gone:
+        return
+    left = lambda v: [i for i in v or [] if i not in gone]
+    for k in ("isrcs", "lnv_isrcs"):
+        part[k] = {r: [i for i in v if i not in gone or (r not in gone[i] and i in own.get(r, ()))] for r, v in (part.get(k) or {}).items()}
+    for k, xs in (("versions", part["versions"].get("rows", [])), ("adds", part["adds"])):
+        new = [{**x, "isrcs": left(x["isrcs"])} if left(x.get("isrcs")) else x for x in xs]
+        if k == "versions":
+            part["versions"] = {**part["versions"], "rows": new}
+        else:
+            part["adds"] = new
 
 
 def _dsp_part(decisions, master, dsp, clean):
@@ -1590,6 +1695,9 @@ def _dsp_part(decisions, master, dsp, clean):
     mapped = {i for rid in songmerge.moves(decisions) if (found := dataclean.part_of(clean, rid, original=True)) for i in found[1].get("isrcs") or ()}
     arrange["isrcs"] = {**{i: plan["isrc_family"][i] for i in mapped if i in plan["isrc_family"]}, **(arrange.get("isrcs") or {})}
     part["typed"] = _typed_part(step["typed"], parsed, arrange, plan)
+    # v3.6.0: a song of its own made from an ISRC goes with the song it left in the Completed songs download
+    arrange["isrc_family"] = {**arrange["isrc_family"], **{i: t["family"] for t in step["typed"] if t["data"].get("split") and t["family"]
+                                                           for i in isrc_list(t["data"].get("isrc"))}}
     part["versions"] = dataclean.lnv_versions(clean, parsed["songs"], songmerge.moves(decisions))
     # a recording put in Original gets no row of its own (the Original row has it), nor does a deleted one
     gone = {x for rid in plan["gone"] if (found := dataclean.part_of(clean, rid)) for x in found[1].get("sheet") or ()}
@@ -1661,7 +1769,9 @@ def _dsp_part(decisions, master, dsp, clean):
             isrcs = list(OrderedDict.fromkeys(i for r in recs for i in (r["fields"].get("ISRC") or [])))
             whole.append({"row": None, "song": c.get("title") or "", "what": "whole song" + (f" · {len(recs)} recordings" if len(recs) > 1 else "")
                           + (" (the app's answer)" if c["answer"].get("by") != "you" else ""), "fields": {**orig["fields"], "ISRC": isrcs}})
-    part["not_ours"] = plan.get("not_ours", []) + whole
+    part["not_ours"] = plan.get("not_ours", []) + whole + [
+        {"row": None, "song": t["to_title"] or t["data"]["title"], "what": "one ISRC of the song", "fields": t["record"]["fields"]}
+        for t in step["typed"] if t["data"].get("place") == "not_ours"]
     # the Original's one row: its other rows go, their titles join its Alternative Work Name, their ISRCs its ISRC cell
     part["merge"], part["links"] = {}, {}
     for keep, m in plan["keep"].items():
@@ -1674,6 +1784,7 @@ def _dsp_part(decisions, master, dsp, clean):
             part["alternatives"][keep] = names + [x for x in dataclean.other_names(final, *m["names"]) if not any(dataclean.same_name(x, y) for y in names)]
         if m["drop"] or m["isrcs"]:
             part["isrcs"] = {**part["isrcs"], keep: list(OrderedDict.fromkeys([*(part["isrcs"].get(keep) or []), *m["isrcs"]]))}
+    _moved_isrcs(part, step["typed"])
     return part, arrange
 
 
