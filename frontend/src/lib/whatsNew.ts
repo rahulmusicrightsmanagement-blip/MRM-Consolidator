@@ -2,6 +2,20 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.8.0': [
+    'Download stage 1 LNV: first lists the songs whose Other version has the Original’s ISRC.',
+    'Check a song, or proceed with the same ISRC – a song you proceed with is not listed again.',
+    'Preview in LNV: such a song says “Not ready to save” until you check and confirm it.',
+    'The whole-LNV preview shows them too, their ISRCs marked red.',
+    'Fixed: an ISRC the LNV had only under “ISRC 1” went blank in the download once chosen.',
+  ],
+  '3.7.0': [
+    'A name you type (composer, singer …) stays exactly as typed, in Original and Other version.',
+    'The IPI / CAE name (PA) fills by itself only for names of the uploaded files – or when you pick it.',
+    'Correct a name on the Muso side: the app asks if the LNV row should get it too.',
+    'Save to LNV: if an Other version has the Original’s ISRC, a Recheck popup lists it.',
+    'Move it to Original as an alternate title, keep it with the same ISRC, or recheck it.',
+  ],
   '3.6.0': [
     'More than one ISRC in a cell: press ⋯, pick the ISRC, then Edit, Search or Create new metadata.',
     'Create new metadata: a popup filled from the song and the web search – change any field.',

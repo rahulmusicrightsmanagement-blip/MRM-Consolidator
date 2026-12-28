@@ -200,7 +200,7 @@ export function MusoField({ r, f, children, compact }: { r: CaseRecord; f: strin
       <button type="button" className="rv-text-btn" disabled={ctx.busy} onClick={() => ctx.save(r, f, null)} title={`Back to the value in the ${ctx.source} file`}><Undo2 size={12} />Put back</button></small>
   )
   if (!ctx || r.id == null || r.src === 'LNV') return <>{children}</>
-  const now = list(r.fields[f])
+  const now = r.ipi?.[f]?.names ?? list(r.fields[f])   // v3.7.0: the pencil opens with the value on screen – the list's name
   if (more) return (
     <div className={`mf ${compact ? 'compact' : ''} ${edited ? 'edited' : ''}`}>
       <IsrcMore v={now} src={{ kind: 'muso', id: r.id, had: now, title: list(r.fields.Title)[0] ?? '' }} where={ctx.source} save={(v) => ctx.save(r, f, v)} />

@@ -109,8 +109,10 @@ export function fieldChoices(fl: string, g: Group, taken: string | string[] | un
     const t = list(taken)
     // a year kept from the DSP before it was shown as a year only ('2013-05-08')
     const key = (v: string[]) => fl === 'Year' ? (v[0] ?? '').slice(0, 4) : fl === 'Link' ? v.join(' ') : valueKey(v)
-    const m = opts.findIndex((v) => key(v) === key(t))
-    const l = rows.findIndex((x) => key(x.v) === key(t))
+    // v3.7.0: names typed in other letters or another order are the reviewer's own – shown and kept as typed
+    const is = (v: string[]) => NAME_FIELDS.has(fl) ? same(v, t) : key(v) === key(t)
+    const m = opts.findIndex(is)
+    const l = rows.findIndex((x) => is(x.v))
     mode = !t.length ? 'blank' : lv.length && same(t, lv) ? 'lnv' : all.length && key(t) === key(all) ? 'all' : auto.length && key(t) === key(auto) ? 'auto'
       : ipiAt(t) >= 0 ? `i${ipiAt(t)}` : m >= 0 ? `m${m}` : l >= 0 ? `l${l}` : 'custom'
   }

@@ -3996,6 +3996,23 @@ body.resizing { cursor: col-resize; user-select: none; }
 .lp-leave { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border-radius: var(--r); background: var(--good-bg); color: var(--text); font-size: 0.9375rem; }
 .lp-leave > svg { flex: none; margin-top: 2px; color: var(--good); }
 
+/* v3.8.0: not ready – the same ISRC in Original and Other version */
+.lp-same { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r); background: var(--bad-bg); font-size: 0.9375rem; }
+.lp-same > svg { flex: none; color: var(--bad); }
+.lp-same > span { flex: 1; }
+.lp-same > .btn { flex: none; }
+.lp-t tr td.lp-dup.lp-dup { background: var(--bad-bg) !important; color: var(--bad); font-weight: 600; }
+.ir-list .ir-vers { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 0.9375rem; }
+.ir-list .ir-vers li { display: block; padding: 0; border: 0; background: none; }
+/* v3.7.0: the Other versions with the Original's ISRC, checked again before the song is saved */
+.modal.ir { width: min(720px, 100%); max-height: calc(100vh - 32px); overflow: hidden; gap: 14px; }
+.ir-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; overflow: auto; min-height: 0; }
+.ir-list li { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r); }
+.ir-list li.done { background: var(--good-bg); }
+.ir-song { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.ir-song small { flex-basis: 100%; }
+.ir-isrc { font-size: 0.9375rem; }
+
 /* the stage 1 LNV before downloading it: every row of the file */
 .modal.lpa { width: min(1500px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
 .lpa-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

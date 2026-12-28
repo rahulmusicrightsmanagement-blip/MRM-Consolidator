@@ -89,10 +89,13 @@ export const rawOf = (r: CaseRecord, f: string): string[] => list(r.edited && f 
 export const isEdited = (r: CaseRecord, f: string) => !!r.edited && f in r.edited
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
-/** The decision that corrects a DSP recording's field – or takes the correction back (null, or the sheet's own value). */
+/** The decision that corrects a DSP recording's field – or takes the correction back (null, or the sheet's own value).
+ *  v3.7.0: a name typed as the sheet writes it, where the IPI / CAE list's name (or a correction) is on screen, is kept as
+ *  typed: taken back, the list's name would come in its place. */
 export function editItem(r: CaseRecord, f: string, v: string[] | null): CleanDecisionIn {
   const key = `muso:${r.id}:${f}`
-  if (v == null || same(v, rawOf(r, f))) return { key, choice: null }
+  const listed = NAMES.has(f) && (!!r.ipi?.[f] || isEdited(r, f))
+  if (v == null || (same(v, rawOf(r, f)) && !listed)) return { key, choice: null }
   return { key, choice: 'set', data: { value: NAMES.has(f) || f === 'ISRC' ? v : v[0] ?? '' } }
 }
 

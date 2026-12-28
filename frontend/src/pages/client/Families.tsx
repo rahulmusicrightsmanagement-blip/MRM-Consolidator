@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Ban, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, Clock, Copy, Ellipsis, Eye, Info, Link2, Pencil, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUpDown, Ban, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, Clock, Copy, Ellipsis, Eye, Info, Link2, Pencil, Plus, Search, Trash2, Undo2, X, TriangleAlert } from 'lucide-react'
 import { ConfirmDialog, Drawer, Dropdown, Guide, InfoTip, onBackdrop, usePopup } from '../../components/ui'
 import type { DropOption } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -40,6 +40,9 @@ import { addSongValue, useSongLists } from './songLists'
 import { SONG_TAGS, TAG_WORD, tagKey, tagsDiffer } from '../../lib/songTags'
 import type { SongTag } from '../../lib/songTags'
 import { Isrcs, WebMark } from './WebSearch'
+import { IsrcRecheck } from './IsrcRecheck'
+import { keepItems, sharedWith, withNames } from './recheckModel'
+import type { RecheckAnswer, RecheckRow, Shared } from './recheckModel'
 
 /** Step 2 by song name: every song one name holds – its original, remixes, lofis, parts – on one screen. On top
  *  the main version (the client's oldest recording with no tag); under it the exact matches side by side (scrolled
@@ -107,6 +110,7 @@ export type Out = {
 }
 
 const PLAIN = new Set(['Original', 'Re-release'])
+const PEOPLE = new Set(['Lyricist', 'Composer', 'Singer', 'Publisher'])
 /** The sheet's own release (a correction never changes the main version): the complete date, else the year. */
 const yearOf = (r: CaseRecord) => rawOf(r, 'Release date').join('').split('-').reverse().join('-') || rawOf(r, 'Year').join('') || '9999'
 const FIELDS = ['Title', 'Alternate title', 'Film / album', ALT_FILM, 'Lyricist', 'Composer', 'Publisher', 'Singer', 'ISRC', 'Year', 'Release date']
@@ -780,11 +784,20 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
   }
   /** The LNV rows a recording stands beside in Other version: a change to it is offered to them too. */
   const pairedOf = (r: CaseRecord) => r.id == null || r.id === main.id ? [] : f.version.filter((g) => g.recs.some((x) => x.id === r.id))
+  /** v3.7.0: a name corrected on a recording – the LNV rows it stands beside, in To check and Original too, that would keep
+   *  another name (the IPI / CAE list's): what the reviewer typed is offered to them. A row blank there takes it by itself. */
+  const namedOf = (r: CaseRecord, fl: string, v: string[]) => r.id == null || !PEOPLE.has(fl) ? []
+    : [...f.todo, ...(keepG ? [keepG] : []), ...f.version].filter((g) => {
+      const at = g.key === keepG?.key ? merged! : g
+      if (!(g.key === keepG?.key && r.id === main.id) && !g.recs.some((x) => x.id === r.id)) return false
+      const blank = !list(g.lnv.fields[fl]).length && pickOf(pickKey(g.rows[0], fl)) == null && at.recs[0]?.id === r.id
+      return !blank && !same(g.cls ? choicesOf(at, fl).now : lnvNow(g, fl).v, v)
+    })
   const editing: MusoEditing = {
     source, busy,
     save: (r, fl, given) => {
       const v = fl === 'ISRC' ? without(given, rawOf(r, fl), leftRec(r, given ?? rawOf(r, fl))) : given   // v3.6.0
-      const gs = v != null && fl !== 'Link' ? pairedOf(r) : []
+      const gs = v == null || fl === 'Link' ? [] : PEOPLE.has(fl) ? namedOf(r, fl, v) : pairedOf(r)
       if (gs.length) setSyncing({ r, fl, v: v!, gs })
       else void saveEdit(r, fl, v)
     },
@@ -799,9 +812,10 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         const saved = (id: number) => d.titles?.[String(id)] ?? null
         ls.forEach((l) => { out = { ...out, titles: put(out.titles, String(l.id), { mode: 'custom', value: s.v.join(', ') }, saved(l.id)) } })
       } else g.rows.forEach((row) => { const k = pickKey(row, s.fl); out = { ...out, picks: put(out.picks, k, s.v.length === 1 ? s.v[0] : s.v, d.picks[k] ?? null) } })
-      const next = chooseClass(out, d, g, g.cls ?? 'version')
-      return (g.cls ?? 'version') === 'version' ? kindOnMove(next, kindKeys(g), groupKind(g)) : next
+      if (g.cls !== 'version') return gTicked(out, g) ? out : tickGroup(out, g, true, d.picks)   // (v3.7.0: it stays where it is)
+      return kindOnMove(chooseClass(out, d, g, 'version'), kindKeys(g), groupKind(g))
     }, q))
+    await new Promise((r) => window.setTimeout(r, 0))   // v3.7.0: (the rows' values are in the queue: saved with the correction, at once)
     const ok = await saveEdit(s.r, s.fl, s.v)
     if (ok) toast(`${labelOf(s.fl)} changed on ${source} and on ${s.gs.map(rowsLabel).join(', ')} – one row in the LNV`, 'good')
   }
@@ -843,6 +857,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
     const ok = await commit([]) && await act(() => api.saveSong(clientId, { ...t.data, ...patch }, { songs: [{ key: f.id, title: f.title }], text }, t.key, d.rev))
     setBusy(false)
     if (ok) toast(text, 'good')
+    return ok
   }
   const typedRemove = async (t: TypedSong) => {
     setBusy(true)
@@ -1928,6 +1943,62 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       go?.()
     }
   }
+  // ---- v3.7.0: the Other versions with the Original's ISRC – checked again before the song is saved
+  const [rechecking, setRechecking] = useState(false)
+  const keepRow = previewRows.find((r) => r.tone === 'keep')
+  const versionRows = (): RecheckRow[] => [...f.version.map((g) => g.key), ...solosIn('version').map((x) => `r:${x.r.id}`), ...typedIn(f.typed, 'version').map((t) => `t:${t.key}`)].flatMap((k) => {
+    const r = [...previewRows, ...typedRows].find((x) => x.key === k), v = (fl: string) => r?.cells[fl]?.v ?? []
+    return r ? [{ key: k, keys: k.startsWith('r:') ? [`m${k.slice(2)}`] : k.startsWith('t:') ? [typedLinkKey(f.typed.find((t) => `t:${t.key}` === k)!)] : (groupOfKey.get(k)?.rows ?? []).map(String), label: r.label, kind: r.kind, title: v('Title').join(', '), film: v('Film / album').join(', '), singers: v('Singer').join(', '), isrcs: v('ISRC'),
+      canMove: !f.typed.some((t) => `t:${t.key}` === k && t.data.split) }] : []
+  })
+  const originalIsrcs = keepRow ? [...(keepRow.cells.ISRC?.v ?? []), ...(keepG ? [] : solosIn('exact').flatMap((x) => list(x.r.fields.ISRC))),
+    ...typedIn(f.typed, 'original').filter((t) => !t.data.split).flatMap((t) => typedField(t.data, 'ISRC'))] : []
+  const sharedNow = sharedWith(originalIsrcs, versionRows(), d.same_isrc)
+  /** The answers of the recheck: the ones moved are merged into the Original (their titles in its Alternative work name),
+   *  the others keep it (never asked again for this ISRC) – then the song can be saved to the LNV. */
+  const saveRechecked = async (answers: Record<string, RecheckAnswer>) => {
+    const moved = sharedNow.filter((r) => answers[r.key] === 'original'), kept = sharedNow.filter((r) => answers[r.key] !== 'original')
+    for (const r of moved) {
+      const t = f.typed.find((x) => `t:${x.key}` === r.key)
+      if (t && !await typedSave(t, { place: 'original', kind: '' }, `“${t.data.title}” is in Original – merged into the song’s row`)) return
+    }
+    const gs = f.version.filter((g) => moved.some((r) => r.key === g.key)), xs = solosIn('version').filter((x) => moved.some((r) => r.key === `r:${x.r.id}`))
+    if (gs.length || xs.length) set((q) => {
+      let out = gs.reduce((acc, g) => chooseClass(acc, d, g, 'exact'), q)
+      out = xs.reduce((acc, x) => chooseSoloClass(acc, d, x, 'exact'), out)
+      const final = keepRow!.cells.Title?.v.join(', ') ?? '', home = keepG ?? gs[0]
+      // the Original was a recording's row: the LNV row moved in is the song's row now – the Original's title stays on it
+      if (!keepG && home) home.rows.forEach((row) => { const k = pickKey(row, 'Title'); out = { ...out, picks: put(out.picks, k, final, d.picks[k] ?? null) } })
+      // an ISRC corrected on a row moved in: the Original gets the corrected one, not the file's
+      if (home && gs.some((g) => pickOf(pickKey(g.rows[0], 'ISRC')) != null)) {
+        const all = [...new Set([...originalIsrcs, ...moved.flatMap((r) => r.isrcs)])]
+        home.rows.forEach((row) => { const k = pickKey(row, 'ISRC'); out = { ...out, picks: put(out.picks, k, all.length === 1 ? all[0] : all, d.picks[k] ?? null) } })
+      }
+      // the Alternative work name fills itself with the files' titles; one chosen by hand – or a title typed – is added to it
+      const altKey = keepG ? pickKey(keepG.rows[0], 'Alternate title') : null
+      const chosen = keepG ? pickOf(altKey!) : leadSolo ? altOwn(leadSolo.r, 'Alternate title') : undefined
+      const typed = gs.filter((g) => rowTitle(g) && ![value(g.lnv.fields.Title), ...g.recs.map((r) => value(r.fields.Title))].includes(titleFinal(g)))
+      const names = moved.filter((r) => gs.some((g) => g.key === r.key) || xs.some((x) => `r:${x.r.id}` === r.key)).map((r) => r.title)
+      if (chosen != null || (keepG && typed.length)) {
+        const alt = withNames(chosen != null ? list(chosen).join(' | ') : (keepRow!.cells['Alternate title']?.v ?? []).join(' | '), final, names)
+        if (keepG) keepG.rows.forEach((row) => { const k = pickKey(row, 'Alternate title'); out = { ...out, picks: put(out.picks, k, alt, d.picks[k] ?? null) } })
+        else if (home) home.rows.forEach((row) => { const k = pickKey(row, 'Alternate title'); out = { ...out, picks: put(out.picks, k, alt, d.picks[k] ?? null) } })
+        else { const k = altKeyOf(leadSolo!.r, 'Alternate title'); out = { ...out, tags: put(out.tags ?? {}, k, alt, d.tags?.[k] ?? null) } }
+      }
+      return out
+    })
+    await new Promise((r) => window.setTimeout(r, 0))   // (the queue has them: they are saved with the song)
+    setBusy(true)
+    const ok = await commit(keepItems(kept, { key: f.id, title: f.title }, d.same_isrc))
+    setBusy(false)
+    if (!ok) return
+    setRechecking(false)
+    toast([moved.length && `${n(moved.length)} moved to Original as an alternate title`, kept.length && `${n(kept.length)} kept in Other version with the same ISRC`].filter(Boolean).join(' · ') + ' – the song can be saved to the LNV', 'good')
+  }
+  const recheckSongs = () => {
+    setRechecking(false); setPreviewing(false); setLeaving(null)
+    window.setTimeout(() => document.getElementById('fam-version')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+  }
   // every match checked, not saved to the LNV yet: before another song opens, the preview again (v2.3.0)
   const ready = todo === 0 && prog.total > 0 && !completed
   useEffect(() => {
@@ -2197,9 +2268,10 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
           {moving.to !== 'exact' && moving.g && keepG?.key === moving.g.key && f.exact.length > 1 && <p>It is the song’s row now: LNV row {f.exact[1].rows[0]} becomes the song’s row instead.</p>}
         </> : <p>It goes back to <b>To check</b>{moving?.g && !gLocked(moving.g) ? ' – the values chosen for it go back to the LNV’s' : ''}.</p>}
       </ConfirmDialog>
-      {previewing && <LnvPreview f={f} d={d} source={source} busy={busy} todo={todo} completed={completed} close={closePreview} mark={(on) => void markComplete(on)}
+      {previewing && <LnvPreview f={f} d={d} source={source} busy={busy} todo={todo} completed={completed} close={closePreview} mark={(on) => void markComplete(on)} shared={sharedNow} recheck={() => setRechecking(true)}
         leaving={!!leaving} goOn={goOn}
         rows={[...previewRows, ...typedRows]} mainTitle={keepG ? titleFinal(keepG) : finalOf(mainLine)} left={leftOut} prog={prog} />}
+      {rechecking && sharedNow.length > 0 && <IsrcRecheck title={keepRow?.cells.Title?.v.join(', ') || f.title} rows={sharedNow} busy={busy} close={() => setRechecking(false)} recheck={recheckSongs} save={(a) => void saveRechecked(a)} />}
       {/* the same correction on the LNV row the recording matches: one row in the LNV, never two */}
       {syncing && (
         <div className="modal-backdrop" onClick={onBackdrop(() => setSyncing(null))}>
@@ -2208,7 +2280,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
             <h2>Change {syncing.gs.map(rowsLabel).join(', ')} too?</h2>
             <div className="modal-body">
               <p>The {source} recording “{value(syncing.r.fields.Title)}” matches {syncing.gs.map(rowsLabel).join(', ')}. Its {labelOf(syncing.fl).toLowerCase()} becomes <b>{typedText(syncing.fl, syncing.v)}</b>.</p>
-              <p>Make the same change in the LNV row{syncing.gs.length > 1 || syncing.gs[0].rows.length > 1 ? 's' : ''}? Both are then saved alike and the row is checked – it stays one row in the LNV, never added twice.</p>
+              <p>Make the same change in the LNV row{syncing.gs.length > 1 || syncing.gs[0].rows.length > 1 ? 's' : ''}? Both are then saved alike – it stays one row in the LNV, never added twice.{PEOPLE.has(syncing.fl) && <> With “Only {source}” the row keeps its own name.</>}</p>
             </div>
             <div className="modal-actions">
               <button type="button" className="btn ghost" onClick={() => setSyncing(null)}>Cancel</button>
@@ -2644,13 +2716,16 @@ const PREVIEW_FIELDS = ['Title', 'Alternate title', 'Film / album', ALT_FILM, 'L
 /** How a song looks in the downloaded LNV once checked: its Original row, a row for each other version, what is left
  *  out – each value changed in place (it is saved like any other choice) – and "Save to LNV", which marks the song
  *  completed. It opens by itself once every match is checked, and again from "Preview in LNV" any time. */
-function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainTitle, left, prog, leaving, goOn }: {
+function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainTitle, left, prog, leaving, goOn, shared, recheck }: {
   f: Family; d: Step1; source: string; busy: boolean; todo: number; completed: boolean; close: () => void; mark: (on: boolean) => void
   rows: PreviewRow[]; mainTitle: string; left: string[]; prog: { status: Status; done: number; total: number }
   /** v2.3.0: opened on the way to another song – save this one first, or go on without saving */
   leaving?: boolean; goOn?: () => void
+  /** v3.8.0: the Other versions with the Original's ISRC, not confirmed yet – the song cannot be saved before */
+  shared: Shared[]; recheck: () => void
 }) {
   usePopup(true, close)
+  const bad = new Set(shared.flatMap((x) => x.shared))
   return (
     <div className="modal-backdrop" onClick={onBackdrop(close)}>
       <div className="modal lp" role="dialog" aria-modal="true" aria-label={`“${f.title}” in the LNV`} onClick={(e) => e.stopPropagation()}>
@@ -2662,7 +2737,10 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
           <button type="button" className="sm-nav" onClick={close} aria-label="Close"><X size={16} /></button>
         </header>
         {todo > 0 && <p className="pc-warn">{n(todo)} match{todo > 1 ? 'es are' : ' is'} still to check – the rows below may change. Check {todo > 1 ? 'them' : 'it'} first, then save the song to the LNV.</p>}
-        {leaving && <p className="lp-leave"><CircleCheck size={16} /><span>Every match of “{f.title}” is checked, but it is not saved to the LNV yet. <b>Save to LNV · completed</b> moves it to Completed and opens the next song.</span></p>}
+        {shared.length > 0 && <div className="lp-same" role="alert"><TriangleAlert size={17} />
+          <span><b>Not ready to save to the LNV – same ISRC as the Original.</b> {shared.map((x) => `“${x.title}” (${x.shared.join(', ')})`).join(' · ')}. Check {shared.length > 1 ? 'them' : 'it'} and confirm first.</span>
+          <button type="button" className="btn sm" disabled={busy} onClick={recheck}>Check and confirm</button></div>}
+        {leaving && !shared.length && <p className="lp-leave"><CircleCheck size={16} /><span>Every match of “{f.title}” is checked, but it is not saved to the LNV yet. <b>Save to LNV · completed</b> moves it to Completed and opens the next song.</span></p>}
         {rows.length ? (
           <div className="lp-wrap">
             <table className="lp-t">
@@ -2670,7 +2748,7 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
               <tbody>{rows.map((r) => (
                 <tr key={r.key} className={`lp-${r.tone}`}>
                   <th className="lp-row"><b>{r.label}</b><small>{r.note}</small></th>
-                  {PREVIEW_FIELDS.map((fl) => <td key={fl} className={fl === 'ISRC' ? 'mono' : fl === 'Title' ? 'lp-title' : r.cells[fl]?.node ? 'lp-tag' : ''}>{r.cells[fl]?.node ?? <PreviewCell fl={fl} {...r.cells[fl]} source={source} />}</td>)}
+                  {PREVIEW_FIELDS.map((fl) => <td key={fl} className={fl === 'ISRC' ? `mono ${(r.tone === 'keep' || shared.some((x) => x.key === r.key)) && r.cells.ISRC?.v.some((x) => bad.has(x)) ? 'lp-dup' : ''}` : fl === 'Title' ? 'lp-title' : r.cells[fl]?.node ? 'lp-tag' : ''}>{r.cells[fl]?.node ?? <PreviewCell fl={fl} {...r.cells[fl]} source={source} />}</td>)}
                   <td className={r.orig ? 'lp-orig-linked' : 'muted'}>{r.orig ?? (r.tone === 'keep' ? (r.cells.Title?.v ?? []).join(', ') || mainTitle : mainTitle)}</td>
                   <td className="lp-kind"><span className={`lp-kind-chip ${r.tone === 'keep' ? 'orig' : 'ver'}`}>{r.kind}</span></td>
                 </tr>))}</tbody>
@@ -2685,8 +2763,8 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
             <button type="button" className="btn" disabled={busy} onClick={() => mark(false)}>Not completed</button>
           </> : <>
             {leaving && <button type="button" className="btn" disabled={busy} onClick={goOn} title="Open the next song – this one stays All checked, not completed">Go on without saving</button>}
-            <button type="button" className="btn primary" autoFocus disabled={busy || todo > 0 || (!rows.length && !left.length)} onClick={() => mark(true)}
-              title={todo > 0 ? 'Check every match first' : 'Save the song to the LNV as shown, and mark it completed'}><Check size={15} />Save to LNV · completed</button>
+            <button type="button" className="btn primary" autoFocus disabled={busy || todo > 0 || shared.length > 0 || (!rows.length && !left.length)} onClick={() => mark(true)}
+              title={todo > 0 ? 'Check every match first' : shared.length ? 'Confirm the same ISRC first' : 'Save the song to the LNV as shown, and mark it completed'}><Check size={15} />Save to LNV · completed</button>
           </>}
         </div>
       </div>

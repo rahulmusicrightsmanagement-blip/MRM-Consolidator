@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Check, CircleCheckBig, Eye, Flag, RotateCcw, Search, X } from 'lucide-react'
+import { ArrowRight, Check, CircleCheckBig, Eye, Flag, RotateCcw, Search, TriangleAlert, X } from 'lucide-react'
 import { Button, ConfirmDialog, Dropdown, FileButton, InfoTip, onBackdrop, usePopup } from '../../components/ui'
 import { api } from '../../lib/api'
-import type { LnvOrder, LnvPreviewT, LnvRows } from '../../lib/api'
+import type { LnvOrder, LnvPreviewT, LnvRows, SharedSong } from '../../lib/api'
+import { SameIsrcSongs } from './SameIsrcSongs'
 import { fmtDate } from '../../lib/client'
 import { colourCounts } from '../../lib/lnvColours'
 import type { Stage1Done } from '../../types'
@@ -51,6 +52,9 @@ export function Stage1Download({ clientId, before, primary, label = 'Download st
   const [order, setOrder] = useLnvOrder()
   const [rows, setRows] = useLnvRows()
   const [looking, setLooking] = useState(false)
+  // v3.8.0: before the file: the songs whose Other version has the Original's ISRC
+  const [shared, setShared] = useState<SharedSong[] | null>(null)
+  const gate = async () => { const x = await api.stage1Shared(clientId, rows); if (x.length) setShared(x); return !x.length }
   return (
     <span className="lnv-dl">
       <Dropdown className="lnv-dl-order" label="Which rows" value={rows} options={ROWS} onChange={setRows} menuWidth={320}
@@ -58,9 +62,10 @@ export function Stage1Download({ clientId, before, primary, label = 'Download st
       <Dropdown className="lnv-dl-order" label="Order of the rows" value={order} options={ORDERS} onChange={setOrder} menuWidth={300}
         shown={<>Order: {order === 'album' ? 'Albums A–Z' : 'Songs A–Z'}</>} />
       <button type="button" className="btn" onClick={() => setLooking(true)} title="See every row of the file before downloading it"><Eye size={15} />Preview</button>
-      <FileButton className={primary ? 'primary' : ''} url={api.stage1Url(clientId, order, rows)} before={before}
+      <FileButton className={primary ? 'primary' : ''} url={api.stage1Url(clientId, order, rows)} before={before} gate={gate}
         title={`${rows === 'all' ? "The client's whole LNV" : rows === 'completed' ? 'The songs completed in step 2' : 'The songs checked in step 2'} with step 2's answers, ${order === 'album' ? 'sorted by album, then song' : 'sorted by song'} – takes a few seconds`}>{label}</FileButton>
       {looking && <Stage1Preview clientId={clientId} before={before} close={() => setLooking(false)} />}
+      {shared && <SameIsrcSongs clientId={clientId} songs={shared} url={api.stage1Url(clientId, order, rows)} close={() => setShared(null)} />}
     </span>
   )
 }
@@ -79,7 +84,10 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
   const setRows = (r: LnvRows) => { setRowsHere(r); setKept(r) }
   const [got, setGot] = useState<{ key: string; data?: LnvPreviewT; error?: string } | null>(null)
   const [q, setQ] = useState('')
-  const key = `${rows}|${order}`
+  // v3.8.0: the songs whose Other version has the Original's ISRC – shown here, and asked before the download
+  const [asking, setAsking] = useState(false)
+  const [answered, setAnswered] = useState(0)
+  const key = `${rows}|${order}|${answered}`
   useEffect(() => {
     let live = true
     void (async () => {
@@ -91,9 +99,11 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
     })()
     return () => { live = false }
   }, [key])   // eslint-disable-line react-hooks/exhaustive-deps
-  usePopup(true, close)
+  usePopup(!asking, close)
   const ready = got?.key === key ? got : null
   const data = ready?.data
+  const shared = data?.shared ?? []
+  const bad = new Map(shared.flatMap((s) => [[s.row, s.isrcs] as const, ...s.versions.map((v) => [v.row, v.shared] as const)]))
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const shown = (data?.rows ?? []).filter((r) => !words.length || words.every((w) => Object.values(r).some((v) => typeof v === 'string' && v.toLowerCase().includes(w))))
   // v2.5.1: cells in each colour (in the rows shown), and on hover column by column
@@ -126,6 +136,9 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
           <span className="grow" />
           {data && <span className="muted">{n(shown.length)}{shown.length !== data.total ? ` of ${n(data.total)}` : ''} row{data.total === 1 ? '' : 's'}</span>}
         </div>
+        {shared.length > 0 && <div className="lp-same" role="alert"><TriangleAlert size={17} />
+          <span><b>{n(shared.length)} song{shared.length > 1 ? 's' : ''} not ready – an Other version has the Original’s ISRC.</b> Check {shared.length > 1 ? 'them' : 'it'}, or confirm the same ISRC. Marked red below.</span>
+          <button type="button" className="btn sm" onClick={() => setAsking(true)}>See the song{shared.length > 1 ? 's' : ''}</button></div>}
         {data?.colours && <div className="lpa-legend" ref={legend} role="list" aria-label="What the colours mean – hover a colour for its count by column">
           {data.colours.map((c) => {
             const k = counts[c.key]
@@ -161,7 +174,7 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
                     <tbody>{shown.map((r) => (
                       <tr key={r.row} className={r['Track version'] === 'Original' ? 'lp-keep' : r['Track version'] ? 'lp-version' : ''}>
                         <th className="lp-row"><b>{r.row}</b>{r.changes.length > 0 && <small className="lpa-ch" title={r.changes.join('\n')}>{n(r.changes.length)} change{r.changes.length > 1 ? 's' : ''}</small>}</th>
-                        {data!.columns.map((c) => <td key={c} className={`${c === 'ISRC' ? 'mono' : c === 'Work*' ? 'lp-title' : ''} ${markClass(r.marks?.[c])}`}
+                        {data!.columns.map((c) => <td key={c} className={`${c === 'ISRC' ? 'mono' : c === 'Work*' ? 'lp-title' : ''} ${markClass(r.marks?.[c])} ${c === 'ISRC' && bad.has(r.row) ? 'lp-dup' : ''}`}
                           style={r.marks?.[c]?.startsWith('own:') ? { background: `#${r.marks[c].slice(4)}` } : undefined}
                           title={r.marks?.[c] ? data!.colours?.find((x) => x.key === r.marks![c].split(':')[0])?.means : undefined}>
                           {c === 'Track version' && r[c] ? <span className={`lp-kind-chip ${r[c] === 'Original' ? 'orig' : 'ver'}`}>{r[c]}</span> : r[c] || <span className="muted">—</span>}</td>)}
@@ -172,9 +185,12 @@ export function Stage1Preview({ clientId, before, close, rows: start }: {
         <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={close}>Close</button>
           <FileButton className="primary" url={api.stage1Url(clientId, order, rows)} before={before}
+            gate={async () => { if (shared.length) setAsking(true); return !shared.length }}
             title="The file shown here, as an Excel download">Download {ROWS_NAME[rows].toLowerCase()} · {order === 'album' ? 'albums A–Z' : 'songs A–Z'}</FileButton>
         </div>
       </div>
+      {asking && shared.length > 0 && <SameIsrcSongs clientId={clientId} songs={shared} url={api.stage1Url(clientId, order, rows)}
+        close={(changed) => { setAsking(false); if (changed) setAnswered((x) => x + 1) }} left={close} />}
     </div>,
     document.body,
   )

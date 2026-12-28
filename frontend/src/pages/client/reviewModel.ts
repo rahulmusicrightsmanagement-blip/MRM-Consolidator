@@ -47,7 +47,9 @@ export const pickItem = (k: string, v: string | string[], recs: CaseRecord[], ln
   if (ipi) return { key: k, choice: 'ipi', data: { value: v, ipis: ipi.ids } }
   // v3.3.1: a value the reviewer typed – here, or as a correction of the DSP's – is kept as typed (custom): the IPI / CAE
   // list only suggests while it is typed, it never changes it
-  const typed = NAME_FIELDS.has(f) && recs.some((r) => !!r.edited && f in r.edited && list(r.fields[f]).length > 0 && key(r.fields[f]) === key(v))
+  // v3.7.0: a name written as the DSP's file writes it, where the list has another name for it ("RK"), was typed too (it is
+  // never offered as a choice), and so was one in other letters: only the DSP's very names are the DSP's
+  const typed = NAME_FIELDS.has(f) && !recs.some((r) => exact(r.fields[f]) && !ipiOf(r, f) && !(r.edited && f in r.edited))
   return { key: k, choice: !typed && isFrom(recs, f, v) ? 'muso' : 'custom', data: { value: v } }
 }
 

@@ -173,6 +173,8 @@ export const api = {
   /** v2.3.0: the stage 1 LNV as rows to look at – read back from the very file the download gives. */
   stage1Preview: (clientId: number, order: LnvOrder, rows: LnvRows) =>
     request<LnvPreviewT>(`${api.stage1Url(clientId, order, rows)}&preview=1`),
+  /** v3.8.0: the songs of that file whose Other version has the Original's ISRC, not kept so by the reviewer – asked before the download. */
+  stage1Shared: (clientId: number, rows: LnvRows) => request<{ shared: SharedSong[] }>(`${api.stage1Url(clientId, 'song', rows)}&check=1`).then((d) => d.shared),
   /** Mark Muso vs LNV completed (its result is kept as the stage 2 LNV), or open it again. */
   completeStage1: (clientId: number, done: boolean) => request<ClientDetail>(`/api/clients/${clientId}/stage1/`, send({ done })),
   /** v2.5.11: step 2's completed songs and their checked matches, for the client list */
@@ -259,7 +261,10 @@ export type LnvOrder = 'song' | 'album'
 /** Which rows the stage 1 LNV holds: the songs checked in step 2, only the completed ones, or every row. */
 export type LnvRows = 'checked' | 'completed' | 'all'
 /** The stage 1 LNV's preview: its columns, and each row – the row in the file, what the app changed on it. */
-export type LnvPreviewT = { columns: string[]; total: number
+/** v3.8.0: a song with the Original's ISRC on an Other version too. keys: what "sameisrc:<key>" answers it · row: in the file · lnv: in the uploaded LNV */
+export type SharedSong = { family: string; title: string; row: number; isrcs: string[]
+  versions: { keys: string[]; title: string; kind: string; film: string; row: number; lnv: number | null; shared: string[] }[] }
+export type LnvPreviewT = { shared?: SharedSong[]; columns: string[]; total: number
   rows: (Record<string, string> & { row: number; changes: string[]; marks?: Record<string, string> })[]
   /** v2.4.0: what each colour of the file means */
   colours?: { key: string; rgb: string; name: string; means: string }[] }

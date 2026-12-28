@@ -150,10 +150,10 @@ class OneRowTests(SimpleTestCase):
 
 
 class StageNameTests(SimpleTestCase):
-    """Muso and the LNV write stage names (PP): the LNV gets the member's real name (PA) – a value picked from Muso (v3.3.1:
-    never one typed)."""
+    """Muso and the LNV write stage names (PP): the LNV gets the member's real name (PA) from the uploaded files – v3.7.0:
+    never in place of a value the reviewer saved for a row (v3.3.1: typed), whoever wrote it first."""
 
-    def test_a_name_picked_goes_in_as_the_list_has_it(self):
+    def test_a_name_saved_for_a_row_goes_in_as_saved(self):
         index = Index([
             {"member": "I-1", "member_name": "Ram Krishna", "name": "KRISHNA,RAM", "type": "PA", "ipi": "00111111111", "role": "C", "internal_no": "", "sr": 1},
             {"member": "I-1", "member_name": "Ram Krishna", "name": "RK", "type": "PP", "ipi": "00111111112", "role": "C", "internal_no": "", "sr": 1},
@@ -166,7 +166,6 @@ class StageNameTests(SimpleTestCase):
         ws = openpyxl.load_workbook(io.BytesIO(out)).worksheets[0]
         head = [str(c.value or "").strip() for c in ws[1]]   # (v2.2.1: the LNV Final Format's names, 'Singer Name 1 ' too)
         at = lambda r, h: ws.cell(r, head.index(h) + 1).value
-        self.assertEqual((at(2, "Singer Name 1"), ws.cell(2, head.index("Singer Name 1") + 2).value), ("Ram Krishna", 111111111))   # (its CAE: the next column)
+        self.assertEqual((at(2, "Singer Name 1"), ws.cell(2, head.index("Singer Name 1") + 2).value), ("RK", None))   # (its CAE: the next column – a PP gets none)
         # v3.3.1: a name the reviewer typed stays as typed – the IPI / CAE list only suggests while it is typed
         self.assertEqual(at(3, "Composer Name 1"), "RK")
-        self.assertNotEqual(at(2, "Singer Name 1"), "RK")
