@@ -117,6 +117,7 @@ test('a typed song\'s fields with their pencils: read and changed one at a time,
   assert.deepEqual(typedPatch(t, 'Link', linksOf('https://a.b/c, https://d.e/f https://a.b/c')).links, ['https://a.b/c', 'https://d.e/f'])
   // what the form needs stays needed – where it goes aside (a song typed before v2.5.17 has none)
   assert.equal(typedPatchProblem({ ...typedPatch(t, 'ISRC', []), place: '' }), 'ISRC is required')
-  assert.equal(typedPatchProblem(typedPatch(typedPatch(t, 'Composer', []), 'Lyricist', [])), 'At least one composer or lyricist is required')
+  // v3.11.1: emptied with the pencil, they are left blank (only a title and an ISRC are always needed)
+  assert.equal(typedPatchProblem(typedPatch(typedPatch(t, 'Composer', []), 'Lyricist', [])), '')
   assert.equal(typedPatchProblem({ ...typedPatch(t, 'Album', ['X']), place: '' }), '')
 })

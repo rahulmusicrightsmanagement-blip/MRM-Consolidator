@@ -13,12 +13,14 @@ const ADD = '\u0000add:'
  *  Odia). now: its value now; def: the one it has unless another is picked – an LNV row's own, or the Original's (from:
  *  'LNV' | 'Original'); picked: another one stands. pick(v): a value ('' – left blank) · null – back to def. A value the list
  *  lacks is typed in the search box and added – for every user (add). */
-export function TagPick({ field, values, now, def, from, picked, pick, add, label }: {
+export function TagPick({ field, values, now, def, from, picked, pick, add, label, blank }: {
   field: SongTag; values: TagValue[]; now: string; def: string; from: string; picked: boolean
   pick: (v: string | null) => void
   /** adds a value to the list for everyone; resolves to it as the list has it */
   add: (name: string) => Promise<string>
   label: string
+  /** v3.11.1: "Leave it blank" is an answer of its own, also while it is empty (Bulk edit) */
+  blank?: boolean
 }) {
   const [adding, setAdding] = useState(false)
   const word = TAG_WORD[field]
@@ -31,10 +33,10 @@ export function TagPick({ field, values, now, def, from, picked, pick, add, labe
   values.forEach((v, i) => opts.push({ value: v.name, label: v.name, search: tagSearch(v),
     hint: v.name === defName ? (def === v.name ? `The ${from}’s` : `The ${from}’s – written ${def}`) : v.added ? 'Added by a reviewer' : v.also?.length ? `Also ${v.also.join(', ')}` : undefined,
     sep: i > 0 && values[i - 1].group !== v.group }))
-  if (now || def) opts.push({ value: BLANK, label: 'Leave it blank', hint: `No ${word} in this cell`, sep: true })
+  if (now || def || blank) opts.push({ value: BLANK, label: 'Leave it blank', hint: `No ${word} in this cell`, sep: true })
   const value = now ? nowName ?? now : picked ? BLANK : ''
   const choose = async (v: string) => {
-    if (v === BLANK) return pick(def ? '' : null)
+    if (v === BLANK) return pick(def || blank ? '' : null)
     if (v.startsWith(ADD)) {
       setAdding(true)
       try { v = await add(v.slice(ADD.length)) } catch { return } finally { setAdding(false) }

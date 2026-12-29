@@ -602,7 +602,7 @@ export function Compare({ cols, fields = SHOW, base = 0 }: { cols: Col[]; fields
               const k = `${i}:${f}`
               return <td key={i} className={`${cell ? `c-${cell}` : ''} ${f === 'Title' ? 'rvc-title' : ''} ${f === 'ISRC' || f === 'IPRS code' || f === 'ISWC' ? 'mono' : ''} ${typed ? 'rvc-edited' : ''}`}>
                 {!c.edit ? shown : typing === k ? (
-                  <TypeIn fl={f} initial={typedText(f, v)} now={v} blank done={(x) => { setTyping(null); if (x) c.edit!.save(f, x) }} />
+                  <TypeIn fl={f} initial={typedText(f, v)} now={v} done={(x) => { setTyping(null); if (x) c.edit!.save(f, x) }} />
                 ) : <>
                   <EditLine label={`${c.badge} ${labelOf(f).toLowerCase()}`} edit={() => setTyping(k)}>{shown}</EditLine>
                   {typed && <small className="mf-was">Edited – LNV: {own.join(', ') || 'blank'}

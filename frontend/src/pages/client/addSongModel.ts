@@ -217,6 +217,18 @@ const hms = (mmss: string) => {
 /** A typed song with one field changed in step 2 (its pencil; v: the field's values, [] – left blank) – what the form
  *  saves. People keep their CAE / IPI, Joshua ID and shares by name; one name corrected for one keeps them too. */
 export function typedPatch(t: TypedData, fl: string, v: string[]): TypedData {
+  // v3.11.1: a field the form asks for, emptied by hand: left blank on purpose
+  const k = BLANK_OF[fl], next = patched(t, fl, v)
+  if (!k) return next
+  const { blank: was = [], ...rest } = next
+  const empty = k === 'people' ? ![...next.people.composers, ...next.people.authors].some((p) => p.name.trim()) : !v.length
+  const blank = [...was.filter((x) => x !== k), ...(empty ? [k] : [])]
+  return blank.length ? { ...rest, blank } : rest
+}
+const BLANK_OF: Record<string, string> = { 'Film / album': 'album', Link: 'links', Composer: 'people', Lyricist: 'people' }
+/** v3.11.1: an instrumental needs no composer or lyricist, nor a language. */
+export const isInstrumental = (workType: string | undefined) => /^\s*instrumental/i.test(workType ?? '')
+function patched(t: TypedData, fl: string, v: string[]): TypedData {
   const one = v.join(' | ').trim()
   if (fl === 'Title') return { ...t, title: v[0]?.trim() ?? '' }
   if (fl === 'Film / album') return { ...t, album: v[0]?.trim() ?? '' }
@@ -253,15 +265,15 @@ const digits = (t: string) => t.replace(/[\s.]/g, '')
 /** What is missing or wrong, per field – the same rules as the server's (engine/typed.py); where it goes is asked here
  *  (the server takes a song without it as an Other version). */
 export function problems(t: TypedData): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out: Record<string, string> = {}, blank = new Set(t.blank)
   if (!t.title.trim()) out.title = 'Title is required'
-  if (!t.album.trim() && !t.split) out.album = 'Album is required'
+  if (!t.album.trim() && !t.split && !blank.has('album')) out.album = 'Album is required'
   if (!t.isrc.trim()) out.isrc = 'ISRC is required'
   else if (!isrcOf(t.isrc) || isrcsOf(t.isrc).wrong.length) out.isrc = 'ISRC must be 12 characters, e.g. INH100510220'
   const links = t.links.map((x) => x.trim()).filter(Boolean)
   const badLink = links.find((x) => !/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(x))
   if (badLink) out.links = `Not a link: ${badLink.slice(0, 60)}`
-  else if (!links.length && !t.split) out.links = 'At least one song link is required'
+  else if (!links.length && !t.split && !blank.has('links')) out.links = 'At least one song link is required'
   for (const g of GROUPS) {
     for (const p of t.people[g.id]) {
       const name = p.name.trim(), ipi = digits(p.ipi)
@@ -271,7 +283,7 @@ export function problems(t: TypedData): Record<string, string> {
       for (const s of [p.perf, p.mech]) if (String(s ?? '').trim() && !(Number(s) >= 0 && Number(s) <= 100)) out[g.id] = `${g.label} ${name}: a share must be a number from 0 to 100`
     }
   }
-  if (!t.split && ![...t.people.composers, ...t.people.authors].some((p) => p.name.trim() || p.ipi.trim())) out.composers ??= 'At least one composer or lyricist is required'
+  if (!t.split && !blank.has('people') && !isInstrumental(t.more?.WORKTYPE) && ![...t.people.composers, ...t.people.authors].some((p) => p.name.trim() || p.ipi.trim())) out.composers ??= 'At least one composer or lyricist is required'
   // v2.5.17: asked – Original or Other version
   if (!t.split && t.place !== 'original' && t.place !== 'version') out.place = 'Choose where it goes: Original or Other version'
   return out

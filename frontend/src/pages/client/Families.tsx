@@ -22,10 +22,10 @@ import type { Split, SplitSrc } from './splitModel'
 import { CopyDetails } from './CopyDetails'
 import type { CopyCol } from './copyModel'
 import { NO_ALBUM, albumKey } from './albumModel'
-import { homeOf, linksOf, placeName, typedBy, typedEditable, typedField, typedIn, typedKind, typedLinkKey, typedOpen, typedPatch, typedPatchProblem, typedPlace } from './addSongModel'
+import { homeOf, isInstrumental, linksOf, placeName, typedBy, typedEditable, typedField, typedIn, typedKind, typedLinkKey, typedOpen, typedPatch, typedPatchProblem, typedPlace } from './addSongModel'
 import { EditBox, EditLine, MusoContext, MusoField, TypeIn } from './EditParts'
 import type { MusoEditing } from './EditParts'
-import { ALT_FIELDS, ALT_FILM, autoAltFilm, autoAlternative, editItem, filmsOf, isLink, labelOf, otherFilms, rawOf, typedText } from './editModel'
+import { ALT_FIELDS, ALT_FILM, autoAltFilm, autoAlternative, NEVER_BLANK, editItem, filmsOf, isLink, labelOf, mustOf, otherFilms, rawOf, typedText } from './editModel'
 import { altAt, altSources, fieldChoices, ipiOf, keepText, newRowChoices, variantsOf } from './fieldModel'
 import { RemarkPick } from './MapTo'
 import { remarkItems, remarkKey, remarkOf } from './remarkModel'
@@ -1465,7 +1465,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
       if (c.kind === 'typed') return typedCell(c.t, fl)
       if (c.kind === 'merged') {
         const t = groupTag(c.g, fl)
-        return <td key={c.key} className={`fx-merged fx-tag ${t.v ? '' : 'need'}`}>{groupTagPick(c.g, fl)}
+        return <td key={c.key} className={`fx-merged fx-tag ${t.v || t.picked || fl === 'Language' && isInstrumental(groupTag(c.g, 'Work type').v) ? '' : 'need'}`}>{groupTagPick(c.g, fl)}
           {!t.v && <small className="fx-hint">Pick the Original’s {TAG_WORD[fl]} – every other version is compared with it</small>}</td>
       }
       if (c.kind === 'lnv') {
@@ -1474,7 +1474,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
           : <td key={c.key} className={`fx-src fx-tag ${tagDm(fl, t.v) ? 'fx-dm' : ''}`}>{groupTagPick(c.g, fl)}</td>
       }
       const lead = c.solo?.key === leadSolo?.key
-      if (c.solo && (kind !== 'exact' || lead)) return <td key={c.key} className={`fx-tag ${tagDm(fl, soloTag(c.solo, fl).v, lead) ? 'fx-dm' : ''} ${lead && !soloTag(c.solo, fl).v ? 'need' : ''}`}>{soloTagPick(c.solo, fl)}</td>
+      if (c.solo && (kind !== 'exact' || lead)) return <td key={c.key} className={`fx-tag ${tagDm(fl, soloTag(c.solo, fl).v, lead) ? 'fx-dm' : ''} ${lead && !soloTag(c.solo, fl).v && !soloTag(c.solo, fl).picked && !(fl === 'Language' && isInstrumental(soloTag(c.solo, 'Work type').v)) ? 'need' : ''}`}>{soloTagPick(c.solo, fl)}</td>
       return <td key={c.key} className="fx-out"><span className="muted">—</span></td>
     }
     /** One field's row: the main version (or the Original) first, then every column. */
@@ -1950,7 +1950,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
         if (lv.length && lnvMode !== musoMode && differs(fl, lv, ed)) opts.push(opt('file', lnvMode, typedText(fl, fc.lvShown)))
       } else opts.push(opt('lnv', lnvMode, lv.length ? typedText(fl, fc.lvShown) : ''))
       if (both) opts.push(opt('all', 'all', typedText(fl, fc.all)))
-      if (lv.length || ed) opts.push(opt('blank', 'blank', ''))   // v2.3.2: neither – the cell left empty
+      if ((lv.length || ed) && !NEVER_BLANK.has(fl)) opts.push(opt('blank', 'blank', ''))   // v2.3.2: neither – the cell left empty
       rows.push({ fl, opts, other: opts.some((o) => o.on) ? null : `${keepText(fc.keep, source)}: ${typedText(fl, fc.now) || '—'}` })
     }
     return { rows, same }
@@ -2340,7 +2340,7 @@ export function FamilyView({ f, d, p, set, pos, total, prev, next, wideBtn, targ
             <div className="modal-icon primary"><Link2 size={20} /></div>
             <h2>Change {syncing.gs.map(rowsLabel).join(', ')} too?</h2>
             <div className="modal-body">
-              <p>The {source} recording “{value(syncing.r.fields.Title)}” matches {syncing.gs.map(rowsLabel).join(', ')}. Its {labelOf(syncing.fl).toLowerCase()} becomes <b>{typedText(syncing.fl, syncing.v)}</b>.</p>
+              <p>The {source} recording “{value(syncing.r.fields.Title)}” matches {syncing.gs.map(rowsLabel).join(', ')}. Its {labelOf(syncing.fl).toLowerCase()}{syncing.v.length ? <> becomes <b>{typedText(syncing.fl, syncing.v)}</b></> : <> is <b>left blank</b></>}.</p>
               <p>Make the same change in the LNV row{syncing.gs.length > 1 || syncing.gs[0].rows.length > 1 ? 's' : ''}? Both are then saved alike – it stays one row in the LNV, never added twice.{PEOPLE.has(syncing.fl) && <> With “Only {source}” the row keeps its own name.</>}</p>
             </div>
             <div className="modal-actions">
@@ -2680,8 +2680,8 @@ function LnvValue({ fl, r, now, typed, source, save, back, src }: {
   const more = useIsrcMore(fl, now)   // v3.6.0
   const [typing, setTyping] = useState<string | null>(null)
   if (typing != null) return fl === 'Title'
-    ? <EditBox initial={typing} label="Title of the LNV row" placeholder="Type the LNV row's title" done={(t) => { setTyping(null); if (t && t !== now.join(', ')) save([t]) }} />
-    : <TypeIn fl={fl} initial={typing} now={now} blank done={(v) => { setTyping(null); if (v) save(v) }} />
+    ? <EditBox initial={typing} label="Title of the LNV row" placeholder="Type the LNV row's title" must="The title cannot be empty" done={(t) => { setTyping(null); if (t && t !== now.join(', ')) save([t]) }} />
+    : <TypeIn fl={fl} initial={typing} now={now} done={(v) => { setTyping(null); if (v) save(v) }} />
   const raw = list(r.fields[fl])
   const shown = typed ? (!now.length ? <span className="muted">—</span> : fl === 'Link' ? <Links urls={now} /> : fl === 'Title' ? <b>{now.join(', ')}</b> : <Values fl={fl} v={now} />)
     : ALT_FIELDS.has(fl) ? (raw.length ? <>{raw.join(' | ')}</> : <span className="muted">—</span>)
@@ -2706,12 +2706,12 @@ function TypedValue({ fl, now, busy, save }: { fl: string; now: string[]; busy: 
   if (typing != null) {
     if (fl === 'Link' || ALT_FIELDS.has(fl) || fl === 'Title' || fl === 'Film / album') {
       const parse = (t: string) => fl === 'Link' ? linksOf(t) : t.trim() ? [t.trim()] : []
-      return <EditBox initial={typing} label={`${labelOf(fl)} of the song typed`} placeholderNote={ALT_FIELDS.has(fl) ? 'empty: left blank' : undefined}
+      return <EditBox initial={typing} label={`${labelOf(fl)} of the song typed`} must={mustOf(fl)}
         placeholder={fl === 'Link' ? 'https://… – a space between two links' : ALT_FIELDS.has(fl) ? `The ${what} – | between two` : `Type the ${what}`}
         check={(t) => fl === 'Link' ? linksOf(t).filter((x) => !isLink(x)).map((x) => `Not a link: ${x.slice(0, 60)}`)[0] : undefined}
         done={(t) => { setTyping(null); if (t != null && parse(t).join('|') !== now.join('|')) save(parse(t)) }} />
     }
-    return <TypeIn fl={fl} initial={typing} now={now} where="this song" blank done={(v) => { setTyping(null); if (v) save(v) }} />
+    return <TypeIn fl={fl} initial={typing} now={now} where="this song" done={(v) => { setTyping(null); if (v) save(v) }} />
   }
   const shown = !now.length ? <span className="muted">—</span> : fl === 'Link' ? <Links urls={now} /> : fl === 'Title' ? <b>{now[0]}</b>
     : ALT_FIELDS.has(fl) ? <>{now.join(' | ')}</> : <Values fl={fl} v={now} />
@@ -2848,11 +2848,11 @@ function LnvPreview({ f, source, busy, todo, completed, close, mark, rows, mainT
 }
 
 /** A value of the preview: shown as the LNV gets it, typed over in place. */
-function PreviewCell({ fl, v, edit, source, blank }: { fl: string; v: string[]; edit?: (v: string[]) => void; source: string; blank?: boolean }) {
+function PreviewCell({ fl, v, edit, source }: { fl: string; v: string[]; edit?: (v: string[]) => void; source: string }) {
   const [typing, setTyping] = useState<string | null>(null)
   if (typing != null) return fl === 'Title'
-    ? <EditBox initial={typing} label="Title for the LNV" placeholder="Type the title for the LNV" done={(t) => { setTyping(null); if (t && t !== v.join(', ')) edit?.([t]) }} />
-    : <TypeIn fl={fl} initial={typing} now={v} blank={blank} done={(x) => { setTyping(null); if (x) edit?.(x) }} />
+    ? <EditBox initial={typing} label="Title for the LNV" placeholder="Type the title for the LNV" must="The title cannot be empty" done={(t) => { setTyping(null); if (t && t !== v.join(', ')) edit?.([t]) }} />
+    : <TypeIn fl={fl} initial={typing} now={v} done={(x) => { setTyping(null); if (x) edit?.(x) }} />
   const shown = !v.length ? <span className="muted">—</span> : fl === 'Link' ? <Links urls={v} /> : <Values fl={fl} v={v} />
   return edit ? <EditLine label={`${labelOf(fl).toLowerCase()}${source ? '' : ''}`} edit={() => setTyping(typedText(fl, v))}>{shown}</EditLine> : shown
 }
@@ -3042,7 +3042,7 @@ function TitlePick({ line, mode, final, isMain, mainTitle, source, choose, map, 
         shown={<><i className="dd-dot" />Keep: {mode === 'main' ? 'Main version' : at >= 0 ? 'Exact match title' : keepText(keep, source)}</>}
         onChange={(m) => { if (m === 'map') map(); else if (m === 'custom') setTyping(final); else if (m.startsWith('o')) choose('custom', extra[Number(m.slice(1))]); else choose(m as TitleMode) }} />
       {typing != null
-        ? <EditBox initial={typing} label="Title for the LNV" placeholder="Type the title for the LNV"
+        ? <EditBox initial={typing} label="Title for the LNV" placeholder="Type the title for the LNV" must="The title cannot be empty"
           done={(t) => { setTyping(null); if (t && t !== final) choose('custom', t) }} />
         : <EditLine label="title" edit={() => setTyping(final)}><b>{final}</b></EditLine>}
       {line.lnv && line.lnv !== final && <small className="fx-other lnv">LNV: {line.lnv}</small>}
@@ -3104,8 +3104,9 @@ function FieldChoice({ fl, fc, from = [], source, pick, text, src }: { fl: strin
       hint: `${x.v.join(', ')} – ${x.from} wrote ${x.raw.join(', ')}` })),
     ...from.map((x, i) => ({ value: `f${i}`, label: <KeepOption keep={x.side === 'muso' ? 'muso' : 'lnv'} tag={x.tag} text={x.text} />, hint: x.v[0] })),
     // v2.3.2: always – the LNV's value, Muso's and a typed one all left out
-    { value: 'blank', label: <KeepOption keep="blank" tag="—" text={lv.length ? 'Leave it blank – the LNV’s value goes' : 'Leave it blank'} />,
-      hint: lv.length ? `Nothing in this cell – not “${typedText(fl, lv)}”` : opts.length ? `Nothing in this cell – not ${source}’s` : 'Nothing in this cell' },
+    // v3.11.1: not for an ISRC cell that has one
+    ...(NEVER_BLANK.has(fl) && mode !== 'blank' ? [] : [{ value: 'blank', label: <KeepOption keep="blank" tag="—" text={lv.length ? 'Leave it blank – the LNV’s value goes' : 'Leave it blank'} />,
+      hint: lv.length ? `Nothing in this cell – not “${typedText(fl, lv)}”` : opts.length ? `Nothing in this cell – not ${source}’s` : 'Nothing in this cell' }]),
     { value: 'custom', label: <KeepOption keep="custom" tag="Custom" text={fl === 'Link' ? 'Another link – type it' : 'Customise – type it'} />, hint: mode === 'custom' && at < 0 ? typedText(fl, now) : `Type the ${name.toLowerCase()} yourself`, sep: true },
   ]
   const edit = () => setTyping(typedText(fl, now))
@@ -3119,7 +3120,7 @@ function FieldChoice({ fl, fc, from = [], source, pick, text, src }: { fl: strin
     <div className={`fc ${mode === 'custom' && at < 0 ? 'typed' : ''}`}>
       <Dropdown className="fc-dd" tone={at >= 0 ? (from[at].side === 'muso' ? 'muso' : 'lnv') : keep === 'blank' ? '' : keep === 'all' ? 'ipi' : keep === 'auto' ? 'ipi' : keep} value={at >= 0 ? `f${at}` : mode} options={options} label={`What the LNV keeps for ${name}`} menuWidth={310}
         shown={<><i className="dd-dot" />Keep: {at >= 0 ? from[at].tag : /^l\d+$/.test(mode) ? `LNV row ${others[Number(mode.slice(1))]?.row}` : keep === 'all' && fl === 'Link' ? 'All links' : keepText(keep, source)}</>} onChange={choose} />
-      {typing != null ? <TypeIn fl={fl} initial={typing} now={now} blank done={(v) => { setTyping(null); if (v) pick(v) }} />
+      {typing != null ? <TypeIn fl={fl} initial={typing} now={now} done={(v) => { setTyping(null); if (v) pick(v) }} />
         : more ? <IsrcMore v={now} src={{ kind: 'lnv', rows: src!.rows, had: now, title: src!.title }} save={pick}>{note && <small className="fx-fill-note">{note}</small>}</IsrcMore>
         : <EditValue fl={fl} value={now} note={note} edit={edit} />}
       {ip && <small className="fx-other ipi">IPI List – {ip.from} wrote: {ip.raw.join(', ')}</small>}

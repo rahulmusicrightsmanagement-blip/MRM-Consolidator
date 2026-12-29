@@ -1,7 +1,7 @@
 import type { CopyCol } from './copyModel'
 import { sameValues } from './copyModel'
 import { list } from './Block'
-import { filmCore } from './editModel'
+import { NEVER_BLANK, filmCore } from './editModel'
 import { groupsIn, openOf, progressOf } from './Families'
 import type { Family, Pending, Status } from './Families'
 
@@ -79,9 +79,10 @@ export type AlbumPlan = {
   same: number; blank: number; cannot: number
 }
 /** What changes: each field ticked, in each version ticked. An empty value never goes over another unless blanks is on.
+ *  blankOk (v3.11.1): the fields blanked by hand – those do. A title or an ISRC is never emptied.
  *  from: the version copied from – never pasted into, also when it is ticked. */
-export function albumPlan({ songs, dest, fields, values, blanks, off, from }: {
-  songs: CopySong[]; dest: ReadonlySet<string>; fields: string[]; values: Record<string, string[]>; blanks: boolean; off: ReadonlySet<string>; from: string | null
+export function albumPlan({ songs, dest, fields, values, blanks, blankOk, off, from }: {
+  songs: CopySong[]; dest: ReadonlySet<string>; fields: string[]; values: Record<string, string[]>; blanks: boolean; blankOk?: ReadonlySet<string>; off: ReadonlySet<string>; from: string | null
 }): AlbumPlan {
   const out: AlbumPlan = { changes: [], same: 0, blank: 0, cannot: 0 }
   for (const song of songs) for (const col of song.cols) {
@@ -91,7 +92,7 @@ export function albumPlan({ songs, dest, fields, values, blanks, off, from }: {
       const before = col.values[field] ?? [], after = values[field] ?? []
       if (!col.can?.(field)) out.cannot += 1
       else if (sameValues(before, after)) out.same += 1
-      else if (!after.length && !blanks) out.blank += 1
+      else if (!after.length && (NEVER_BLANK.has(field) || !blanks && !blankOk?.has(field))) out.blank += 1
       else { const key = changeKey(song.id, col.key, field); out.changes.push({ key, song, col, field, before, after, off: off.has(key) }) }
     }
   }

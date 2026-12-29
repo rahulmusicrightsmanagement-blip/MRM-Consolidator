@@ -7,7 +7,7 @@ import type { SongTag } from '../../lib/songTags'
 import { n } from './Block'
 import { EditBox, NAME_FIELDS } from './EditParts'
 import { TagPick } from './TagPick'
-import { labelOf, typedText, typedValue } from './editModel'
+import { labelOf, mustOf, typedText, typedValue } from './editModel'
 import { addSongValue, useSongLists } from './songLists'
 import { BULK_FIELDS, OWN_FIELDS, albumPlan, destKey, planSize, quickPick } from './albumModel'
 import type { AlbumChange, AlbumPlan, CopySong, Quick } from './albumModel'
@@ -90,7 +90,7 @@ export function AlbumCopy({ mode, album, albums, pickAlbum, songs, taken, fields
   const asking1 = bulk && !src && !byHand
   const order = fields.filter((f) => picked.includes(f))
   const values = useMemo(() => ({ ...src?.values, ...(bulk ? typed : {}) }), [bulk, typed, src])
-  const plan = useMemo(() => albumPlan({ songs, dest, fields: order, values, blanks, off, from }), [songs, dest, picked, values, blanks, off, from])   // eslint-disable-line react-hooks/exhaustive-deps
+  const plan = useMemo(() => albumPlan({ songs, dest, fields: order, values, blanks, blankOk: new Set(bulk ? Object.keys(typed).filter((f) => !typed[f].length) : []), off, from }), [songs, dest, picked, values, blanks, off, from, bulk, typed])   // eslint-disable-line react-hooks/exhaustive-deps
   const size = planSize(plan)
   const nOff = plan.changes.filter((c) => c.off).length
   /** The versions of a song that can take a value – never the one copied from. */
@@ -133,11 +133,11 @@ export function AlbumCopy({ mode, album, albums, pickAlbum, songs, taken, fields
         <label><input type="checkbox" checked={on} onChange={() => flipField(f)} />{labelOf(f)}</label>
         <div className={`ac-val ${f === 'ISRC' ? 'mono' : ''}`}>
           {!bulk ? show(f, src?.values[f] ?? [])
-            : isTag(f) ? <TagPick field={f} values={lists[f]} now={values[f]?.[0] ?? ''} def={src?.values[f]?.[0] ?? ''} from="Song" picked={!!src && f in typed} label={`${f} for the songs ticked`}
+            : isTag(f) ? <TagPick field={f} values={lists[f]} now={values[f]?.[0] ?? ''} def={src?.values[f]?.[0] ?? ''} from="Song" picked={f in typed && (!!src || !values[f]?.length)} blank label={`${f} for the songs ticked`}
               add={(name) => addSongValue(f, name, lists[f]).catch((e: unknown) => { toast((e as Error).message, 'bad'); throw e })} pick={(v) => { if (v == null && src) { unset(f); return } setValue(f, v ? [v] : []) }} />
-              : typing === f ? <EditBox initial={typedText(f, values[f] ?? [])} label={labelOf(f)} placeholder="A comma between two names" names={NAME_FIELDS.includes(f)} check={(t) => typedValue(f, t).error}
+              : typing === f ? <EditBox initial={typedText(f, values[f] ?? [])} label={labelOf(f)} placeholder="A comma between two names" names={NAME_FIELDS.includes(f)} check={(t) => typedValue(f, t).error} must={mustOf(f)} keepBlank={() => { setTyping(null); setValue(f, []) }}
                 done={(t) => { setTyping(null); if (t != null && t.trim() !== typedText(f, values[f] ?? [])) setValue(f, typedValue(f, t).v) }} />
-                : <button type="button" className="ac-type" onClick={() => setTyping(f)} aria-label={`Type the ${labelOf(f)}`}>{values[f]?.length ? <span>{typedText(f, values[f])}{src && f in typed && <small className="vk-auto">changed</small>}</span> : <span className="muted">Type the {labelOf(f).toLowerCase()}…</span>}<Pencil size={13} /></button>}
+                : <button type="button" className="ac-type" onClick={() => setTyping(f)} aria-label={`Type the ${labelOf(f)}`}>{values[f]?.length ? <span>{typedText(f, values[f])}{src && f in typed && <small className="vk-auto">changed</small>}</span> : <span className="muted">{f in typed ? 'Left blank' : `Type the ${labelOf(f).toLowerCase()}…`}</span>}<Pencil size={13} /></button>}
           {bulk && src && f in typed && !isTag(f) && typing !== f && <button type="button" className="rv-text-btn" onClick={() => unset(f)}><Undo2 size={13} />The song’s own</button>}
         </div>
       </div>)

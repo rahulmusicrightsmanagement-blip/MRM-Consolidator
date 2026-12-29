@@ -24,7 +24,7 @@ export function IsrcMore({ v, src, save, where, children }: {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
   const [one, setOne] = useState<string | null>(null)
   const [typing, setTyping] = useState<string | null>(null)
-  if (typing) return <TypeIn fl="ISRC" initial={typing} now={[typing]} where={where} blank done={(x) => {
+  if (typing) return <TypeIn fl="ISRC" initial={typing} now={[typing]} where={where} must="" done={(x) => {
     const was = typing
     setTyping(null)
     if (x) save([...new Set(v.flatMap((i) => i === was ? x : [i]))])

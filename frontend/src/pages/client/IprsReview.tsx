@@ -31,7 +31,7 @@ import { NewMetadata } from './NewMetadata'
 import { PLACES } from './splitModel'
 import type { SplitSrc } from './splitModel'
 import { placeName, typedBy, typedField, typedIn, typedOpen, typedPatch, typedPatchProblem } from './addSongModel'
-import { ALT_FILM } from './editModel'
+import { ALT_FILM, mustOf } from './editModel'
 import { useKinds } from './kinds'
 import { versionKindOf } from './matchModel'
 import { whenText } from './when'
@@ -828,8 +828,8 @@ function Typed({ k, label, mode, now, shown, where, song, title, row }: {
   const put = (v: string[] | null) => void save([{ key: k, data: v == null ? null : { v }, song, title,
     log: { text: v == null ? `“${title}”: ${label} put back (${where})` : `“${title}”: ${label} → ${v.join(mode === 'names' ? ', ' : ' | ') || 'blank'} (${where})` } }])
   if (typing != null) {
-    if (mode === 'names' || mode === 'isrc') return <TypeIn fl={TYPE_FL[label] ?? label} initial={typing} now={now} where={where} blank done={(v) => { setTyping(null); if (v) put(v) }} />
-    return <EditBox initial={typing} label={`${label} – ${where}`} placeholderNote="empty: left blank"
+    if (mode === 'names' || mode === 'isrc') return <TypeIn fl={TYPE_FL[label] ?? label} initial={typing} now={now} where={where} done={(v) => { setTyping(null); if (v) put(v) }} />
+    return <EditBox initial={typing} label={`${label} – ${where}`} must={mustOf(label)}
       placeholder={mode === 'text' ? `Type the ${label.toLowerCase()}` : `${label} – | between two`}
       done={(t) => {
         setTyping(null)
@@ -944,7 +944,7 @@ function StatusCell({ w, f, field, label }: { w: IprsWork; f: IprsFamily | null;
   const was = w.typed?.[field]
   const key = `e:w${w.no}:${field}`
   const put = (v: string[] | null) => void save([songItem(f, w, key, v == null ? null : { v }, `“${w.title}” (IPRS ${w.no}): ${label} ${v == null ? 'back to the checks’' : `→ ${v[0] || 'blank'}`}`)])
-  if (typing != null) return <EditBox initial={typing} label={`${label} – IPRS ${w.no}`} placeholder={`Type the ${label.toLowerCase()}`} placeholderNote="empty: left blank"
+  if (typing != null) return <EditBox initial={typing} label={`${label} – IPRS ${w.no}`} placeholder={`Type the ${label.toLowerCase()}`}
     done={(t) => { setTyping(null); if (t != null && t.trim() !== now) put(t.trim() ? [t.trim()] : []) }} />
   const notes = field === 'client_status' ? w.checks.client_notes : field === 'general_status' ? w.checks.general_notes : []
   return (
