@@ -5,6 +5,7 @@ import { value } from './CaseParts'
 import { familyKey } from './Families'
 import type { Family, Group, Solo } from './Families'
 import { typedLinkKey, typedPlace } from './addSongModel'
+import { albumNameOf, albumText } from './albumModel'
 
 /** v2.5.14: a match that is also an other version of other songs – a medley, a mashup, a song of two films: the
  *  reviewer links it to each of them. It stays where it is in its own song; in each song it is linked to it shows as an
@@ -26,21 +27,23 @@ export function linkedOf(vo: Step1['version_of'], keys: string[]): Linked | null
 /** v2.5.15: a song a match can be linked to – a song name of Songs, a song Not in the LNV or one sent to a new row. */
 export type LinkTarget = { key: string; title: string; where: string; film: string; rows: number[]; isrc: string
   /** the song name's id (Songs) or the song's (case id): where the change log opens it */
-  id?: string }
+  id?: string
+  /** v3.9.0: its album – "Album wise" picks the album first */
+  album?: string }
 /** The key a song Not in the LNV (or sent to a new row) is linked to by: its own song – never its song name's, which
  *  a song of Songs may share. */
 export const caseLinkKey = (c: Pick<ReviewCase, 'id' | 'answer'>) => `s:${c.answer.song || c.id}`
 /** Every song a match can be linked to: the song names of Songs, then the songs Not in the LNV and sent to a new row
  *  (where: the song list's section each is in). */
 export function linkTargets(families: Family[], cases: { c: ReviewCase; where: string }[] = []): LinkTarget[] {
-  const out: LinkTarget[] = families.map((f) => ({ key: familyKey(f), id: f.id, title: f.title, where: 'Songs', film: value(f.main.fields['Film / album']),
+  const out: LinkTarget[] = families.map((f) => ({ key: familyKey(f), id: f.id, title: f.title, where: 'Songs', album: albumNameOf(f), film: value(f.main.fields['Film / album']),
     rows: [...new Set(f.groups.flatMap((g) => g.rows))], isrc: list(f.main.fields.ISRC)[0] ?? '' }))
   const seen = new Set(out.map((x) => x.key))
   for (const { c, where } of cases) {
     const key = caseLinkKey(c), r = c.muso[0]
     if (!r || seen.has(key)) continue
     seen.add(key)
-    out.push({ key, id: c.id, title: c.title || value(r.fields.Title), where, film: value(r.fields['Film / album']), rows: [], isrc: list(r.fields.ISRC)[0] ?? '' })
+    out.push({ key, id: c.id, title: c.title || value(r.fields.Title), where, album: albumText(value(r.fields['Film / album'])), film: value(r.fields['Film / album']), rows: [], isrc: list(r.fields.ISRC)[0] ?? '' })
   }
   return out
 }

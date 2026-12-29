@@ -275,7 +275,7 @@ export type IprsPerson = { name: string; ipi: string; role: string; perf: number
 export type IprsCode = { slot: number; code: string; isrc: string; client_status: string; general_status: string; purpose: string }
 export type IprsLnvRow = {
   row: number; role: 'original' | 'version'; title: string; alt_title: string; movie: string; alt_movie: string; isrcs: string[]; isrc_cell: string
-  iswc: string; track: string; original_title: string; language: string; duration: string; year: string
+  iswc: string; track: string; original_title: string; language: string; type_of_work: string; work_type: string; duration: string; year: string
   composers: IprsPerson[]; authors: IprsPerson[]; publishers: IprsPerson[]; singers: IprsPerson[]; codes: IprsCode[]; family: string | null
   /** the IPRS works put on this row */
   works: string[]

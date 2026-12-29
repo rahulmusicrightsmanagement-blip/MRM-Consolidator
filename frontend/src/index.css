@@ -4257,7 +4257,7 @@ button.working-who { cursor: pointer; } button.working-who:hover { border-color:
 .ir-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ir-acts:empty { display: none; }
 .ir-none { padding: 24px 0; }
-.ir-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 0.875rem; font-weight: 600; color: var(--text-2); }
+.ir-chk { display: inline-flex; align-items: center; flex-wrap: wrap; overflow-wrap: break-word; gap: 1px 5px; font-size: 0.875rem; font-weight: 600; color: var(--text-2); }
 .ir-chk.good { color: var(--good); }
 .ir-chk.warn { color: var(--warn); }
 .ir-chk.bad { color: var(--bad); }
@@ -4525,3 +4525,132 @@ small.ir-chk { display: flex; margin-top: 4px; font-size: 0.8125rem; }   /* v3.0
 .nm-hits { max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
 .nm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .nm-also .cs-search input, .nm-also .cs-search input:focus { border: 0; box-shadow: none; background: none; padding: 0; outline: 0; }
+
+/* v3.9.0 – "Album wise": every song of an album on one page */
+.sm-item-text small.al-more { margin-top: 2px; }
+.al-top .al-n { background: var(--surface-3); color: var(--text-2); }
+.al-top .al-show { height: 30px; min-width: 150px; font-size: 0.875rem; }
+.al-song { border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface); min-width: 0; flex: none; scroll-margin-top: 8px; }
+.al-scroll { gap: 18px; padding-top: 12px; }
+/* a song inside its album: as tall as it is – the album scrolls, the song's own head stays on top of its part */
+.al-song .rv-case.fam.embed { display: block; height: auto; overflow: visible; border: 0; background: none; container-type: normal; }
+.al-song .embed > .rv-scroll { overflow: visible; padding: 0 0 18px 16px; }
+.al-song .embed > .sm-detail-top { position: sticky; top: -12px; z-index: 7; padding: 10px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+.al-song .embed .sm-detail-nav h3 { font-size: 1.125rem; }
+.al-no { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 3px 10px 3px 6px; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--surface); color: var(--brand); font: inherit; font-size: 0.84375rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.al-no:hover { background: var(--brand-soft); }
+.al-no:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.al-shut { display: flex; align-items: center; gap: 10px; padding: 10px 16px; min-width: 0; }
+.al-shut b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al-wait { display: grid; place-items: center; min-height: 460px; }
+.al-crumb { display: flex; align-items: center; gap: 10px; margin: 0; }
+.vo-item.al-pick { width: 100%; background: none; color: inherit; font: inherit; font-size: 0.90625rem; text-align: left; }
+.vo-item.al-pick.on { background: var(--brand-soft); }
+.vo-item.al-pick > svg { margin-left: auto; color: var(--muted); }
+
+/* v3.9.0 – Copy details / Bulk edit across an album: from · into · live preview, on one screen */
+.modal.ac { width: min(1720px, 97vw); height: calc(100vh - 28px); padding: 16px 20px; gap: 12px; }
+.ac-head { display: flex; align-items: flex-start; gap: 12px; }
+.ac-head h2 { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.ac-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--border)); border-radius: var(--r); background: var(--brand-soft); font-size: 0.90625rem; }
+.ac-sum > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.ac-sum i { font-style: normal; color: var(--muted); font-size: 0.8125rem; }
+.ac-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.8125rem; cursor: pointer; }
+.ac-chip:hover { border-color: var(--bad); color: var(--bad); }
+.ac-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(290px, 0.9fr) minmax(290px, 0.9fr) minmax(420px, 1.7fr); gap: 12px; }
+.ac-body.wide { grid-template-columns: minmax(0, 1fr); }
+.ac-pane { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
+.ac-pane h3 { display: flex; align-items: center; gap: 8px; }
+.ac-pane h3 > i { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--brand); color: var(--brand-ink); font-style: normal; font-size: 0.8125rem; font-weight: 700; }
+.ac-pane h3 small { font-weight: 400; font-size: 0.84375rem; }
+.ac-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.ac-pick { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px; font-size: 0.875rem; }
+.ac-pick > span { color: var(--muted); }
+.ac-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 0.84375rem; }
+.ac-tools label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ac-blank { padding: 2px 8px; border-radius: 99px; background: var(--warn-bg); color: var(--warn); }
+.ac-field { flex: none; display: grid; grid-template-columns: minmax(118px, 0.8fr) minmax(0, 1.2fr); align-items: start; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); font-size: 0.90625rem; }
+.ac-field.on { border-color: var(--brand); box-shadow: inset 3px 0 0 var(--brand); }
+.ac-field > label { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.ac-val { min-width: 0; overflow-wrap: anywhere; }
+.ac-type { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: text; }
+.ac-type:hover { border-color: var(--brand); }
+.ac-own { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--warn); font-size: 0.8125rem; }
+.ac-quick { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--border-strong); border-radius: var(--r); overflow: hidden; flex: none; }
+.ac-quick button { padding: 6px 4px; border: 0; border-left: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2); font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+.ac-quick button:first-child { border-left: 0; }
+.ac-quick button.on { background: var(--brand); color: var(--brand-ink); }
+.ac-count { flex: none; margin-left: auto; padding: 1px 10px; border-radius: 99px; background: var(--surface-3); color: var(--text-2); font-size: 0.8125rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ac-count.on { background: var(--good-bg); color: var(--good); }
+.prev h3 .ac-count { margin-left: 0; }
+.ac-song { flex: none; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
+.ac-song.on { border-color: color-mix(in srgb, var(--brand) 60%, var(--border)); }
+.ac-song-head { display: flex; align-items: center; gap: 10px; }
+.ac-song-head button { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ac-song-head b { min-width: 0; overflow-wrap: anywhere; }
+.ac-ver { display: flex; align-items: baseline; gap: 9px; padding: 4px 0 4px 26px; font-size: 0.90625rem; cursor: pointer; }
+.ac-ver input { align-self: center; }
+.ac-ver small { min-width: 0; overflow-wrap: anywhere; font-size: 0.8125rem; }
+.ac-ver.from { opacity: .6; cursor: default; }
+/* round ticks, as in the design */
+.modal.ac .ac-pane input[type='checkbox'] { appearance: none; box-sizing: border-box; display: inline-grid; place-items: center; flex: none; align-self: center; width: 18px; min-width: 18px; height: 18px; min-height: 18px; padding: 0; margin: 0; border: 1.5px solid var(--muted); border-radius: 50%; background: var(--surface); cursor: pointer; }
+.modal.ac .ac-pane input[type='checkbox']:checked { border-color: var(--brand); background: var(--brand); }
+.modal.ac .ac-pane input[type='checkbox']:checked::after { content: ''; width: 5px; height: 9px; margin-top: -2px; border: solid var(--brand-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.modal.ac .ac-pane input[type='checkbox']:indeterminate { border-color: var(--brand); }
+.modal.ac .ac-pane input[type='checkbox']:indeterminate::after { content: ''; width: 8px; height: 2px; border: 0; margin: 0; transform: none; background: var(--brand); }
+.modal.ac .ac-pane input[type='checkbox']:disabled { opacity: .45; cursor: default; }
+.modal.ac .ac-pane input[type='checkbox']:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ac-taken, .ac-note { margin: 0; font-size: 0.8125rem; }
+.ac-t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.90625rem; }
+.ac-t th { position: sticky; top: 0; z-index: 1; padding: 7px 10px; background: var(--surface-3); text-align: left; font-size: 0.8125rem; }
+.ac-t td { padding: 7px 10px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); vertical-align: top; overflow-wrap: anywhere; }
+.ac-t tr.top td { border-top-color: var(--border-strong); }
+.ac-dest { width: 30%; }
+.ac-dest small { display: block; }
+.ac-ditto { color: var(--muted); }
+.ac-was { color: var(--muted); }
+.ac-now { color: var(--good); font-weight: 600; }
+.ac-x { width: 40px; }
+.ac-t tr.off td:not(.ac-x):not(.ac-now) { text-decoration: line-through; color: var(--muted); }
+.ac-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ac-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.ac-foot .grow { font-size: 0.875rem; text-align: right; }
+.modal-body ul.ac-confirm { list-style: none; padding: 0; display: grid; gap: 6px; }
+.ac-confirm li { overflow-wrap: anywhere; }
+.ac-confirm li svg { margin-right: 6px; vertical-align: -2px; color: var(--brand); }
+@media (max-width: 1100px) {
+  .modal.ac { height: auto; max-height: calc(100vh - 20px); overflow: auto; }
+  .ac-body { flex: none; grid-template-columns: minmax(0, 1fr); }
+  .ac-scroll { max-height: 46vh; }
+}
+
+/* v3.9.1 – Album wise: each song in a pastel colour of its own. v3.9.4: only its outer border and its heading; all
+   inside – To check, Original, Other version – in the theme's own surfaces, as in Song wise */
+.tint-0 { --song: #eab308; }
+.tint-1 { --song: #ec4899; }
+.tint-2 { --song: #8b5cf6; }
+.tint-3 { --song: #3b82f6; }
+.tint-4 { --song: #f97316; }
+.tint-5 { --song: #14b8a6; }
+.al-song { --song-line: color-mix(in srgb, var(--song) 60%, var(--surface)); --song-head: color-mix(in srgb, var(--song) 16%, var(--surface)); border: 2px solid var(--song-line); }
+.al-song .embed > .sm-detail-top { background: var(--song-head); border-bottom-color: var(--song-line); }
+.al-song .embed > .sm-detail-top { border-radius: calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px) 0 0; }
+.al-song .al-shut { background: var(--song-head); border-radius: calc(var(--r-lg) - 2px); }
+.al-song .al-no { background: color-mix(in srgb, var(--song) 30%, var(--surface)); border-color: var(--song-line); color: var(--text); }
+.al-song .al-no:hover { background: color-mix(in srgb, var(--song) 42%, var(--surface)); }
+
+/* v3.9.2 – Bulk edit: first the song to copy the details from */
+.ac-ask { margin: 0; font-weight: 600; }
+.ac-from { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ac-from:hover { border-color: var(--brand); background: var(--brand-soft); }
+.ac-from:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ac-from b, .ac-from small { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
+.ac-from svg { grid-column: 2; grid-row: 1 / span 2; color: var(--muted); }
+
+/* v3.9.3 – Copy details / Bulk edit opened again where it was left */
+.ac-resumed { color: var(--good); font-weight: 600; }
+
+/* v3.10.1 – the preview's Field names on one line each word, the pencil at its size beside a long value */
+.ac-t td:nth-child(2), .ac-t td:nth-child(2) * { overflow-wrap: normal; word-break: normal; }
+.ac-type > svg { flex: none; }
+.ac-type > span { min-width: 0; overflow-wrap: anywhere; }
