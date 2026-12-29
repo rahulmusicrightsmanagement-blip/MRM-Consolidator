@@ -17,6 +17,7 @@ export type CopyPlanRow = { col: CopyCol; changes: CopyChange[] }
 const squash = (v: string[]) => v.map((x) => x.trim().toLowerCase()).filter(Boolean).join('|')
 export const sameValues = (a: string[], b: string[]) => squash(a) === squash(b)
 /** v3.1.2: one cell of the table – a version's field – unticked so that nothing is pasted there. */
+import { NEVER_BLANK } from './editModel'
 export const cellKey = (col: string, field: string) => `${col}\u0000${field}`
 
 /** What each version picked gets: field by field, its value now and the copied one – the same already, or a field it
@@ -26,7 +27,7 @@ export function copyPlan(from: CopyCol, to: CopyCol[], fields: string[], skipped
     col,
     changes: fields.map((field) => {
       const before = col.values[field] ?? [], after = from.values[field] ?? []
-      return { field, before, after, same: sameValues(before, after), can: !!col.can?.(field), skip: skipped.has(cellKey(col.key, field)) }
+      return { field, before, after, same: sameValues(before, after), can: !!col.can?.(field) && (after.length > 0 || !NEVER_BLANK.has(field)), skip: skipped.has(cellKey(col.key, field)) }
     }),
   }))
 }

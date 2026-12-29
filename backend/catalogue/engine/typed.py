@@ -94,12 +94,15 @@ def clean(data, header, split=None):
     of a row, moved – only its title and ISRC are needed (its details can be checked later)."""
     wrong = {}
     f = form(header)
+    # v3.11.1: left blank by hand (album · links · people); an instrumental needs no composer or lyricist
+    blank = {x for x in data.get("blank") if x in ("album", "links", "people")} if isinstance(data.get("blank"), list) and all(isinstance(x, str) for x in data["blank"]) else set()
+    work_type = clean_text((data.get("more") if isinstance(data.get("more"), dict) else {}).get("WORKTYPE"))
     text = lambda k, n=300: clean_text(data.get(k))[:n]
     out = {"title": text("title"), "album": text("album"),
            # v2.5.14: optional – its Alternative work name and Alternate Film / album ("A | B" for several)
            "alt_title": text("alt_title", 500), "alt_movie": text("alt_movie", 500)}
     for k, label in (("title", "Title"), ("album", "Album")):
-        if not out[k] and (k == "title" or not split):
+        if not out[k] and (k == "title" or not split and k not in blank):
             wrong[k] = f"{label} is required"
     out["isrc"] = pipe_isrcs(isrc_list(data.get("isrc"))[:20])   # one, or several with | between them
     if not clean_text(data.get("isrc")):
@@ -116,7 +119,7 @@ def clean(data, header, split=None):
         elif u not in links:
             links.append(u)
     out["links"] = links[:MAX_LINKS]
-    if not links and not split:
+    if not links and not split and "links" not in blank:
         wrong.setdefault("links", "At least one song link is required")
     people = data.get("people") if isinstance(data.get("people"), dict) else {}
     out["people"] = {}
@@ -144,11 +147,14 @@ def clean(data, header, split=None):
         if len(rows) > f["slots"][g]:
             wrong[g] = f"The LNV has room for {f['slots'][g]} {label.lower()}s"
         out["people"][g] = rows
-    if not split and not out["people"]["composers"] and not out["people"]["authors"]:
+    if not split and "people" not in blank and not work_type.lower().startswith("instrumental") and not out["people"]["composers"] and not out["people"]["authors"]:
         wrong.setdefault("composers", "At least one composer or lyricist is required")
     more, known = data.get("more") if isinstance(data.get("more"), dict) else {}, {m["key"] for m in f["more"]}
     out["more"] = {k: clean_text(v)[:500] for k, v in more.items() if k in known and clean_text(v)}
     # v2.5.17: Original (merged into the song's row) or Other version (a row of its own) – and the kind of version
+    left = [k for k in ("album", "links", "people") if k in blank and not (out["people"]["composers"] or out["people"]["authors"] if k == "people" else out[k])]
+    if left:
+        out["blank"] = left
     out["place"] = "original" if data.get("place") == "original" else "version"
     if split:
         out["place"] = data["place"] if data.get("place") in SPLIT_PLACES else "check"

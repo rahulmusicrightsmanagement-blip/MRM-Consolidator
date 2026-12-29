@@ -2,10 +2,10 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom'
 import { IsrcMore, useIsrcMore } from './IsrcMore'
 import type { ReactNode } from 'react'
-import { Check, Pencil, Undo2, UserRound, X } from 'lucide-react'
+import { Check, Eraser, Pencil, Undo2, UserRound, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import type { CaseRecord, IpiHit } from '../../types'
-import { isEdited, labelOf, rawOf, typedText, typedValue } from './editModel'
+import { isEdited, labelOf, mustOf, rawOf, typedText, typedValue } from './editModel'
 import { list } from './Block'
 
 /** Editing in place, shared by the review screens: the box to type a value, the pencil beside a value, and the DSP's
@@ -15,10 +15,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** The box to type a value in place: ready to type (the cursor after the text), with ✓ to keep it and ✕ to drop it –
  *  or Enter / leaving the box, and Esc. done(null): nothing changed. check: why a text cannot be kept (the box stays). */
-export function EditBox({ initial, label, placeholder, done, check, names, placeholderNote }: {
+export function EditBox({ initial, label, placeholder, done, check, names, must, keepBlank }: {
   initial: string; label: string; placeholder: string; done: (text: string | null) => void; check?: (text: string) => string | undefined
-  /** said after the placeholder (an empty box leaves the field blank) */
-  placeholderNote?: string
+  /** v3.11.1: why the box cannot be kept empty (a title, an ISRC) – none: an emptied box leaves the field blank */
+  must?: string
+  /** v3.11.1: what "Keep blank" does (else: done('')) – given: the button is there for an empty box too */
+  keepBlank?: () => void
   /** v2.3.0: people's names (comma between them): the IPI / CAE list's members suggested for the one being typed */
   names?: boolean
 }) {
@@ -43,14 +45,14 @@ export function EditBox({ initial, label, placeholder, done, check, names, place
   }
   const keep = () => {
     const t = text.trim()
-    const wrong = t !== initial.trim() && t ? check?.(t) : undefined
+    const wrong = t === initial.trim() ? undefined : t ? check?.(t) : must
     if (wrong) setError(wrong)
     else done(t)
   }
   return (
     <div className="fe-edit-wrap">
       <div className="fe-edit">
-        <input ref={input} autoFocus className={`fc-in ${error ? 'wrong' : ''}`} value={text} onChange={(e) => { setText(e.target.value); setError(undefined); setAt(-1) }} aria-label={label} placeholder={placeholderNote ? `${placeholder} – ${placeholderNote}` : placeholder} aria-invalid={!!error}
+        <input ref={input} autoFocus className={`fc-in ${error ? 'wrong' : ''}`} value={text} onChange={(e) => { setText(e.target.value); setError(undefined); setAt(-1) }} aria-label={label} placeholder={must ? placeholder : `${placeholder} – empty: left blank`} aria-invalid={!!error}
           aria-autocomplete={names ? 'list' : undefined} aria-expanded={names ? open : undefined}
           onFocus={(e) => { const end = e.currentTarget.value.length; e.currentTarget.setSelectionRange(end, end) }}
           onBlur={() => { if (!over.current) keep() }}
@@ -65,6 +67,8 @@ export function EditBox({ initial, label, placeholder, done, check, names, place
         <button type="button" className="fe-btn" title="Cancel (Esc)" aria-label="Cancel"
           onPointerDown={() => { over.current = true }} onClick={() => { over.current = false; done(null) }}><X size={15} /></button>
       </div>
+      {!must && (initial.trim() || keepBlank) && <button type="button" className="rv-text-btn fe-blank" title="Nothing in this cell – the value goes"
+        onPointerDown={() => { over.current = true }} onClick={() => { over.current = false; if (keepBlank) keepBlank(); else done('') }}><Eraser size={13} />Keep blank</button>}
       {error && <small className="fe-error" role="alert">{error}</small>}
       {open && <NameHits anchor={input} typed={part!.name} exact={sug!.exact} similar={sug!.similar} at={at} take={take} />}
     </div>
@@ -153,18 +157,18 @@ const PLACEHOLDER: Record<string, string> = {
 }
 
 /** A field's value typed: names split at their commas, several ISRCs at their pipes. done(null) when nothing changed. */
-export function TypeIn({ fl, initial, now, done, where = 'the LNV', blank }: {
+export function TypeIn({ fl, initial, now, done, where = 'the LNV', must = mustOf(fl) }: {
   fl: string; initial: string; now: string[]; done: (v: string[] | null) => void; where?: string
-  /** v2.3.2: the box emptied and kept leaves the field blank (done([])) */
-  blank?: boolean
+  /** v3.11.1: why it cannot be emptied (a title, an ISRC); '' – it can: the box emptied and kept is done([]) */
+  must?: string
 }) {
   return (
     <EditBox initial={initial} label={`${labelOf(fl)} for ${where}`} check={(t) => typedValue(fl, t).error} names={NAME_FIELDS.includes(fl)}
-      placeholderNote={blank ? 'empty: left blank' : undefined}
+      must={must || undefined}
       placeholder={PLACEHOLDER[fl] ?? `Type the ${labelOf(fl).toLowerCase()} for ${where}`}
       done={(t) => {
         if (t == null) return done(null)
-        if (blank && !t.trim()) return done(now.length ? [] : null)   // emptied: left blank
+        if (!t.trim()) return done(now.length && !must ? [] : null)   // emptied: left blank
         const { v, error } = typedValue(fl, t)
         done(!error && v.length && !same(v, now) ? v : null)
       }} />

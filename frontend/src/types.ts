@@ -733,6 +733,8 @@ export interface TypedData {
   kind?: string
   /** v3.6.0: made from one ISRC of a cell that had several – where it was taken from; also: the other songs it is a version of (stage 2) */
   split?: Split; also?: { key: string; title: string }[]
+  /** v3.11.1: the fields the form asks for that were left blank by hand: album · links · people (composer and lyricist) */
+  blank?: string[]
   /** v2.5.17: who added it – "Added by …" (set by the server) */
   by?: string
 }

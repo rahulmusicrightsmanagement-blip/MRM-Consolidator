@@ -8,7 +8,7 @@ import { n } from './Block'
 import { Credits, SongTagFields, TAG_COLUMN, useLnvPeople } from './Credits'
 import { creditsOf, creditsProblem, peopleOf } from './creditsModel'
 import type { Credit } from './creditsModel'
-import { GROUPS, blankSong, isrcOf, problems } from './addSongModel'
+import { isInstrumental, GROUPS, blankSong, isrcOf, problems } from './addSongModel'
 import { addKind, useKinds } from './kinds'
 import { versionKindOf } from './matchModel'
 
@@ -109,7 +109,7 @@ export function IprsAddSong({ f, clientId, edit, save, close }: {
             <button type="button" className="rv-text-btn" onClick={() => put({ links: [...t.links, ''] })}><Plus size={14} />Add another link</button>
           </fieldset>
           <SongTagFields more={t.more} put={(more) => put({ more })} has={(k) => form.more.some((m) => m.key === k)} />
-          <Credits credits={credits} set={setCr} people={people} error={crWrong} slots={form.slots} />
+          <Credits credits={credits} set={setCr} people={people} error={crWrong} slots={form.slots} free={isInstrumental(t.more?.WORKTYPE)} />
           <details className="as-more"><summary>Every other LNV field ({n(otherMore.length)})</summary>
             <div className="as-grid">{otherMore.map((m) => (
               <label key={m.key} className="as-f"><span>{m.label}</span><input value={t.more[m.key] ?? ''} onChange={(e) => put({ more: { ...t.more, [m.key]: e.target.value } })} aria-label={m.label} /></label>))}</div>

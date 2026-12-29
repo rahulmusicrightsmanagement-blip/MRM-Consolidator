@@ -2,6 +2,10 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.11.1': [
+    'Edit any value: “Keep blank” leaves the cell empty. Only title and ISRC always need a value.',
+    'Work type Instrumental: composer, lyricist and language can stay empty.',
+  ],
   '3.11.0': [
     'LNV vs IPRS: list by album too – all songs of a film / album on one page.',
     'Bulk edit and Copy details across an album in LNV vs IPRS, with a live preview.',

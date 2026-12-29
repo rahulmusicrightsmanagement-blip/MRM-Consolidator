@@ -3282,6 +3282,7 @@ select option { background: var(--surface); color: var(--text); }
 .fe-btn.ok:hover { border-color: var(--good); background: var(--good-bg); }
 /* the box: ready to type, ✓ keeps, ✕ drops */
 .fe-edit { display: grid; grid-template-columns: minmax(0, 1fr) 28px 28px; align-items: center; gap: 6px; width: 100%; }
+.fe-blank { align-self: flex-start; font-size: 0.8125rem; }   /* v3.11.1 */
 .fe-edit .fc-in { width: 100%; height: 34px; margin: 0; }
 .fc .fe { font-size: 1rem; }
 .fc.typed .fe-text { font-weight: 650; }

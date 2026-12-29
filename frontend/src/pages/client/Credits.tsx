@@ -63,17 +63,19 @@ export function SongTagFields({ more, put, fromStep, has }: {
 
 /** Credits: + adds a line; each line a role, a name (the IPI / CAE list suggests – its CAE / IPI and the LNV's Joshua
  *  ID come along), CAE / IPI, Joshua ID, Performance and Mechanical share – every one editable. */
-export function Credits({ credits, set, people, error, slots }: {
+export function Credits({ credits, set, people, error, slots, free }: {
   credits: Credit[]; set: (fn: (c: Credit[]) => Credit[]) => void; people: LnvPerson[]; error?: string
   /** how many of each role the LNV has room for */
   slots: Partial<Record<Role, number>>
+  /** v3.11.1: an instrumental – no name is needed */
+  free?: boolean
 }) {
   const total = totalPerf(credits)
   const withShare = credits.some((c) => hasShare(c.role) && c.name.trim())
   const typed = credits.some((c) => hasShare(c.role) && (!c.auto || !c.mechSame))
   return (
     <fieldset className={`as-set cr ${error ? 'bad' : ''}`}>
-      <legend>Credits <i className="as-opt">a composer or author needed · CAE / IPI optional</i></legend>
+      <legend>Credits <i className="as-opt">{free ? 'optional – an instrumental' : 'a composer or author needed'} · CAE / IPI optional</i></legend>
       <div className="cr-table" role="table" aria-label="Credits">
         <div className="cr-row cr-head" role="row">
           <span role="columnheader">Role</span><span role="columnheader">Name</span><span role="columnheader">CAE / IPI</span><span role="columnheader">Joshua ID</span>

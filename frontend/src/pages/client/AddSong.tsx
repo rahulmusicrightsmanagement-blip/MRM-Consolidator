@@ -12,7 +12,7 @@ import { n, norm } from './Block'
 import { Credits, SongTagFields, TAG_COLUMN, useLnvPeople } from './Credits'
 import { creditsOf, creditsProblem, peopleOf } from './creditsModel'
 import type { Credit } from './creditsModel'
-import { GROUPS, addToSongItems, blankPerson, blankSong, canAddToSong, canNewRow, homeOf, isrcOf, newRowPickItems, picksFor, picksWithIsrc, problems, placeName, typedBy, typedPlace } from './addSongModel'
+import { isInstrumental, GROUPS, addToSongItems, blankPerson, blankSong, canAddToSong, canNewRow, homeOf, isrcOf, newRowPickItems, picksFor, picksWithIsrc, problems, placeName, typedBy, typedPlace } from './addSongModel'
 import type { Pick } from './addSongModel'
 import type { Family, Pending } from './Families'
 import { RemarkPick } from './MapTo'
@@ -339,7 +339,7 @@ function TypeSong({ f, d, edit, hits, choose, commit, act, cancel, done, typing 
       {/* v3.1.0: the song's Language, Type of Work and Work type – the lists the table uses */}
       <SongTagFields more={t.more} put={(more) => put({ more })} fromStep={d.song_lists} has={(k) => form.more.some((m) => m.key === k)} />
       {/* v3.1.0: Credits – + adds a person with a role; the shares standard until typed */}
-      <Credits credits={credits} set={setCr} people={lnvPeople} error={crWrong} slots={form.slots} />
+      <Credits credits={credits} set={setCr} people={lnvPeople} error={crWrong} slots={form.slots} free={isInstrumental(t.more?.WORKTYPE)} />
       <details className="as-more"><summary>Every other LNV field ({n(otherMore.length)})</summary>
         <div className="as-grid">{otherMore.map((m) => (
           <label key={m.key} className="as-f"><span>{m.label}</span><input value={t.more[m.key] ?? ''} onChange={(e) => put({ more: { ...t.more, [m.key]: e.target.value } })} aria-label={m.label} /></label>))}</div>

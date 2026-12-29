@@ -19,6 +19,11 @@ export const ALT_FIELDS: ReadonlySet<string> = new Set(['Alternate title', ALT_F
 export const LABEL: Record<string, string> = { 'Alternate title': 'Alternative work name', Year: 'Release year' }
 export const labelOf = (f: string) => LABEL[f] ?? f
 
+/** v3.11.1: the fields a song always has – every other one can be left blank. */
+export const NEVER_BLANK: ReadonlySet<string> = new Set(['Title', 'ISRC'])
+/** Why an emptied box of this field cannot be kept (undefined: it can – the field is left blank). */
+export const mustOf = (f: string) => (NEVER_BLANK.has(f) ? `The ${f === 'ISRC' ? 'ISRC' : 'title'} cannot be empty` : undefined)
+
 export const ISRC_OK = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/
 const flat = (t: string) => t.replace(/[^0-9a-z]/gi, '').toUpperCase()
 /** Every ISRC of a text, each once – whatever stands between them – and the parts that are none. */

@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.11.1 – 2026-12-29 (patch)
+- Any cell can be left blank by hand (Keep blank) – never a title or ISRC; Instrumental: composer, lyricist and language can stay empty
+
 ## 3.11.0 – 2026-12-29 (minor)
 - LNV vs IPRS: Album wise too – list, Bulk edit and Copy details across an album; Type of Work and Work type there; react-router updated
 
