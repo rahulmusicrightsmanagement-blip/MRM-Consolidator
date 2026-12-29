@@ -2,6 +2,43 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.11.0': [
+    'LNV vs IPRS: list by album too – all songs of a film / album on one page.',
+    'Bulk edit and Copy details across an album in LNV vs IPRS, with a live preview.',
+    'LNV vs IPRS shows Type of Work and Work type, each with a pencil.',
+  ],
+  '3.10.1': [
+    'Bulk edit and Copy details: field names in the preview stay whole.',
+  ],
+  '3.10.0': [
+    'Map to another song and Also a version of are on every Other version card now.',
+    'That includes recordings not in the LNV and songs you added yourself.',
+  ],
+  '3.9.4': [
+    'Album wise: each song’s colour is only on its heading and outer border, the inside is plain again.',
+  ],
+  '3.9.3': [
+    'Bulk edit and Copy details of an album open again where you left them, if you close without saving.',
+    'Clear all starts again from the beginning.',
+  ],
+  '3.9.2': [
+    'Bulk edit first asks which song to copy the details from, and shows them as the new values.',
+    'Change any value there, tick the songs to change, see the preview, save.',
+    'No song to copy from? Choose “No song – type the values”.',
+  ],
+  '3.9.1': [
+    'Album wise: each song has a pastel colour of its own – yellow, pink, purple, blue, orange, teal.',
+    'Its To check, Original and Other version share that colour, in light and dark mode.',
+  ],
+  '3.9.0': [
+    'Muso vs LNV: list the songs “Song wise” or “Album wise” – remembered for each client.',
+    'Album wise: all songs of a film / album on one page, each checked as before.',
+    'Each album shows its songs, versions, new songs added and how far it is checked.',
+    'Bulk edit: one Language, Composer, Lyricist, Publisher, Work type or Type of Work for the album.',
+    'Copy details: from one song into other songs and versions of the same album.',
+    'Live preview of every change – leave any one out before you save.',
+    'Also a version of (Album wise): pick the album first, then the song.',
+  ],
   '3.8.0': [
     'Download stage 1 LNV: first lists the songs whose Other version has the Original’s ISRC.',
     'Check a song, or proceed with the same ISRC – a song you proceed with is not listed again.',

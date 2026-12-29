@@ -21,6 +21,9 @@ import { UndoView } from './UndoView'
 import { IprsAddSong } from './IprsAddSong'
 import type { IprsTyped } from './IprsAddSong'
 import { CopyDetails } from './CopyDetails'
+import { IprsAlbumView } from './IprsAlbum'
+import { iprsAlbumProgress, iprsAlbumsOf } from './iprsAlbumModel'
+import type { IprsAlbum } from './iprsAlbumModel'
 import type { CopyCol } from './copyModel'
 import { newTypedKey } from './IprsAddSong'
 import { IsrcMore, SplitContext, useIsrcMore } from './IsrcMore'
@@ -61,7 +64,9 @@ const FACT: Record<Exclude<Fact, 'all'>, [string, string]> = {
   tunecode: ['Tunecode', 'An IPRS work found by its tunecode on an LNV row'], iswc: ['ISWC', 'An IPRS work found by its ISWC'],
   isrc: ['ISRC', 'An IPRS work found by an ISRC of an LNV row'], title: ['Title / writers', 'An IPRS work found by its title and writers only – check it'] }
 const factOf = (w: IprsWork): Exclude<Fact, 'all'> => /tunecode/i.test(w.method) ? 'tunecode' : /iswc/i.test(w.method) ? 'iswc' : /isrc/i.test(w.method) ? 'isrc' : 'title'
-type Item = { id: string; f?: IprsFamily; w?: IprsWork }
+/** v3.11.0: the most songs of an open album kept for this user (the server keeps 200 a page). */
+const ALBUM_HOLD = 150
+type Item = { id: string; a?: IprsAlbum; f?: IprsFamily; w?: IprsWork }
 const TO_NAME: Record<IprsTo, string> = { original: 'Original', version: 'Other version', new: 'New row', not_ours: 'Not our client' }
 const GROUPS: [string, 'composers' | 'authors' | 'publishers', (c: IprsContributor) => boolean][] = [
   ['Composer', 'composers', (c) => ['C', 'CA', 'AR', 'SR'].includes(c.role)],
@@ -75,11 +80,12 @@ const statusOf = (f: IprsFamily): Status => f.state === 'lnv_only' ? 'complete' 
 const leftOf = (f: IprsFamily) => f.total - f.answered
 const songOfWork = (w: IprsWork) => `w:${w.no}`
 
-type Save = (items: IprsItem[], said?: string) => Promise<boolean>
+/** strict: false too when some of it was not written (somebody else has the song open) */
+type Save = (items: IprsItem[], said?: string, strict?: boolean) => Promise<boolean>
 /** What every part of a song needs: the data, the save, the values typed. */
 type Ctx = { d: IprsReady; busy: boolean; save: Save; clientId: number }
 const IrContext = createContext<Ctx | null>(null)
-const useIr = () => useContext(IrContext)!
+export const useIr = () => useContext(IrContext)!
 
 export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
   clientId: number; onChange?: () => void; onNeeds?: (open: number) => void
@@ -118,7 +124,7 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
   const openCount = d?.counts.open
   useEffect(() => { if (openCount != null) onNeeds?.(openCount) }, [openCount, onNeeds])
 
-  const save: Save = useCallback(async (items, said) => {
+  const save: Save = useCallback(async (items, said, strict) => {
     if (!d) return false
     setBusy(true)
     try {
@@ -129,7 +135,7 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
         else if (said) toast(said, 'good')
       }
       onChange?.()
-      return true
+      return !(strict && x.ready && x.blocked.length)
     } catch (e) { toast(`Not saved: ${(e as Error).message}`, 'bad'); return false } finally { setBusy(false) }
   }, [clientId, d, onChange, toast])
 
@@ -138,6 +144,16 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
   const fams = useMemo(() => new Map((d?.families ?? []).map((f) => [f.key, f])), [d])
   const doneAt = (f: IprsFamily) => d?.who[`done:${f.key}`]?.at
   const updated = (key: string) => d?.updates.songs[key] ?? ''
+  // v3.11.0: song wise or album wise – one choice for the client, the same in Muso vs LNV
+  const byKey = `mrm-list-by-${clientId}`
+  const [listBy, setListByState] = useState<'song' | 'album'>(() => { try { return localStorage.getItem(byKey) === 'album' ? 'album' : 'song' } catch { return 'song' } })
+  const byAlbum = listBy === 'album' && section === 'songs'
+  const albums = useMemo(() => iprsAlbumsOf(families), [families])
+  const albumOf = useMemo(() => new Map(albums.flatMap((a) => a.songs.map((f) => [f.key, a.id] as const))), [albums])
+  /** What is picked, as this list has it: a song opened from elsewhere is its album's here. */
+  const pickedId = byAlbum && selectedId ? albumOf.get(selectedId) ?? selectedId : selectedId
+  const lastSong = useRef<string | null>(null)
+  const albumNow = (a: IprsAlbum) => iprsAlbumProgress(a, (f) => isToday(doneAt(f)))
 
   const shown: Item[] = useMemo(() => {
     if (!d) return []
@@ -154,20 +170,32 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
       : show === 'today' ? f.state === 'complete' && isToday(doneAt(f)) : f.state === show)
     const only = onlyLeft(sort)
     const score = (f: IprsFamily) => sort === 'todo' ? leftOf(f) : sort === 'least' ? (leftOf(f) ? -leftOf(f) : -Infinity) : 0
+    const found = (f: IprsFamily) => hit([f.title, f.album, ...f.rows.flatMap((r) => [r.title, ...r.isrcs, ...r.codes.map((c) => c.code)]), ...f.works.flatMap((no) => [d.works[no].title, no, d.works[no].isrc]), ...(f.typed ?? []).flatMap((t) => [t.data.title, t.data.isrc])])
+    if (byAlbum) {
+      const rows = albums.map((a) => ({ a, x: albumNow(a), at: a.songs.reduce((m, f) => updated(f.key) > m ? updated(f.key) : m, '') }))
+        .filter(({ a, x }) => a.id === pickedId || ((!s || norm(a.name).includes(s) || a.songs.some(found)) && (!only || x.left === only)
+          && (show === 'all' || (show === 'todo' ? x.status === 'todo' || x.status === 'part' : show === 'new' ? x.status === 'todo' : show === 'today' ? x.today > 0 : x.status === show))))
+      const rank = (left: number) => sort === 'todo' ? left : sort === 'least' ? (left ? -left : -Infinity) : 0
+      // (the songs without an album stand last, whichever way the names go)
+      return rows.sort((m, k) => (sort === 'updated' ? k.at.localeCompare(m.at) : (rank(k.x.left) - rank(m.x.left) || 0)) || Number(m.a.id === 'a:') - Number(k.a.id === 'a:') || byTitle(m.a.name, k.a.name))
+        .map(({ a }) => ({ id: a.id, a: sort === 'za' ? { ...a, songs: [...a.songs].reverse() } : a }))
+    }
     const list = (section === 'lnv' ? lnvOnly : families).filter((f) => f.key === selectedId || (
-      (section === 'lnv' || fitsShow(f)) && (!only || leftOf(f) === only)
-      && hit([f.title, f.album, ...f.rows.flatMap((r) => [r.title, ...r.isrcs, ...r.codes.map((c) => c.code)]), ...f.works.flatMap((no) => [d.works[no].title, no, d.works[no].isrc]), ...(f.typed ?? []).flatMap((t) => [t.data.title, t.data.isrc])])))
+      (section === 'lnv' || fitsShow(f)) && (!only || leftOf(f) === only) && found(f)))
     return list.sort((a, b) => sort === 'updated' ? updated(b.key).localeCompare(updated(a.key)) || byTitle(a.title, b.title) : (score(b) - score(a) || 0) || byTitle(a.title, b.title))
       .map((f) => ({ id: f.key, f }))
-  }, [d, q, section, show, sort, selectedId, families, lnvOnly])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d, q, section, show, sort, selectedId, families, lnvOnly, byAlbum, albums])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // the song picked – else the list's first nobody else has open
   const songKeyOf = (x: Item) => `i3:${x.f?.key ?? x.id}`
-  const titleOf = (x: Item | null | undefined) => x?.f?.title ?? x?.w?.title ?? ''
-  const sel = shown.find((x) => x.id === selectedId) ?? shown[0] ?? null
+  const titleOf = (x: Item | null | undefined) => x?.a?.name ?? x?.f?.title ?? x?.w?.title ?? ''
+  const sel = shown.find((x) => x.id === pickedId) ?? shown[0] ?? null
   const at = sel ? shown.indexOf(sel) : -1
-  const { others, heldBy, stale } = useWorking({ holds: holdsFor(view === 'review' && sel ? { key: songKeyOf(sel), title: titleOf(sel) } : null), rev: d?.rev, stage: 2, reload: load, ready: !busy })
-  const takenBy = (x: Item) => heldBy(songKeyOf(x))
+  const heldNow = useRef<((key: string) => unknown) | null>(null)   // (who has what open, as last heard)
+  const { others, heldBy, stale } = useWorking({ holds: holdsFor(...(view !== 'review' || !sel ? [] : sel.a ? sel.a.songs.filter((f) => !heldNow.current?.(`i3:${f.key}`)).slice(0, ALBUM_HOLD).map((f) => ({ key: `i3:${f.key}`, title: f.title })) : [{ key: songKeyOf(sel), title: titleOf(sel) }])), rev: d?.rev, stage: 2, reload: load, ready: !busy })
+  useEffect(() => { heldNow.current = heldBy })
+  // (an album opens also when some of its songs are taken: those say so)
+  const takenBy = (x: Item) => x.a ? undefined : heldBy(songKeyOf(x))
   const go = (delta: number) => {
     if (!shown.length) return
     for (let k = 1; k <= shown.length; k += 1) {
@@ -255,10 +283,20 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
       <i className="version">Other version {n(counts.version)}</i>{counts.out > 0 && <i className="deleted">Not our client {n(counts.out)}</i>}
       <i className="checked">Checked {n(works.length - counts.todo)}</i></span>
   )
-  const showCount = (k: Show) => section === 'new'
+  // v3.11.0: album wise – the same numbers over albums
+  const aStates = { todo: 0, part: 0, done: 0, complete: 0, today: 0, left1: 0, left2: 0 }
+  if (byAlbum) for (const a of albums) { const x = albumNow(a); aStates[x.status] += 1; if (x.today) aStates.today += 1; if (x.left === 1) aStates.left1 += 1; if (x.left === 2) aStates.left2 += 1 }
+  const setListBy = (by: 'song' | 'album') => { if (by !== listBy) leave(() => {
+    // the song on screen stays on screen: its album opens at it – and back
+    if (by === 'song' && sel?.a) setSelectedId(sel.a.songs.find((f) => f.key === lastSong.current)?.key ?? sel.a.songs[0].key)
+    if (by === 'album' && sel?.f) setSelectedId(sel.f.key)
+    setListByState(by)
+    try { localStorage.setItem(byKey, by) } catch { /* private mode */ }
+  }) }
+  const showCount = (k: Show) => byAlbum ? (k === 'all' ? albums.length : k === 'todo' ? aStates.todo + aStates.part : k === 'new' ? aStates.todo : aStates[k]) : section === 'new'
     ? (k === 'all' ? d.new.length : k === 'done' ? d.new.filter((no) => d.works[no].answer).length : d.new.filter((no) => !d.works[no].answer).length)
     : k === 'all' ? families.length : k === 'todo' ? states.todo + states.part : k === 'new' ? states.todo : k === 'today' ? states.today : states[k]
-  const leftCount = (k: number) => families.filter((f) => leftOf(f) === k).length
+  const leftCount = (k: number) => byAlbum ? (k === 1 ? aStates.left1 : aStates.left2) : families.filter((f) => leftOf(f) === k).length
   const sorts = section === 'songs' ? SORTS : [...SORTS.slice(0, 2), SORTS[6]]
   const sortShown = sorts.some(([id]) => id === sort) ? sort : 'az'
   const whereIs = (key: string): (() => void) | null => {
@@ -328,13 +366,13 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
           )}
           <div className="rv-strip">
             {view === 'review' && section === 'songs' && families.length > 0 && (
-              <div className="pg" role="group" aria-label="Progress of the songs">
+              <div className="pg" role="group" aria-label={byAlbum ? 'Progress of the albums' : 'Progress of the songs'}>
                 {(['todo', 'part', 'done', 'complete'] as const).map((k) => {
                   const Icon = k === 'done' || k === 'complete' ? CircleCheck : k === 'part' ? CircleDot : Circle
                   const id: Show = k === 'todo' ? 'new' : k
                   return (
                     <button key={k} type="button" className={`pg-item ${k} ${show === id ? 'on' : ''}`} aria-pressed={show === id} onClick={() => { setMore(false); setShow(show === id ? 'all' : id); leave(() => setSelectedId(null)) }}>
-                      <Icon size={15} /><span>{STATUS[k]}</span><b>{n(states[k])}</b><small>{k === 'todo' ? 'not started' : k === 'part' ? 'in progress' : k === 'done' ? 'to save to the LNV'
+                      <Icon size={15} /><span>{STATUS[k]}</span><b>{n((byAlbum ? aStates : states)[k])}{byAlbum ? ` album${aStates[k] === 1 ? '' : 's'}` : ''}</b><small>{k === 'todo' ? 'not started' : k === 'part' ? 'in progress' : k === 'done' ? 'to save to the LNV'
                         : `${n(states.completeV)} work${states.completeV === 1 ? '' : 's'} · saved to the LNV`}</small>
                     </button>
                   )
@@ -376,7 +414,7 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
               <div className="sm-list-head">
                 <div className="sm-list-top">
                   <label className="cs-search sm-search"><Search size={15} /><input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)}
-                    placeholder={`Search in ${SECTION[section]}: song, ISRC, tunecode…`} /></label>
+                    placeholder={byAlbum ? 'Search: album, song, ISRC, tunecode…' : `Search in ${SECTION[section]}: song, ISRC, tunecode…`} /></label>
                   <LockToggle className="icon-btn" locked={listLock} what="song list" toggle={lockList} />
                 </div>
                 {help && <div className="rv-keys"><span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span><span><Kbd>←</Kbd><Kbd>→</Kbd> scroll a table</span><span><Kbd>/</Kbd> search</span><span><Kbd>W</Kbd> lock the list</span><span><Kbd>H</Kbd> the ⋯ menu</span></div>}
@@ -384,20 +422,22 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
                   <Dropdown<Section> className="rv-dd" label="Which list" value={section} onChange={(v) => pickSection(v)}
                     options={(['songs', 'new', 'lnv'] as Section[]).map((l) => ({ value: l, label: <ListOpt name={SECTION[l]} count={sizeOf[l]} />,
                       hint: l === 'songs' ? 'LNV songs with IPRS works beside them' : l === 'new' ? 'IPRS works the LNV does not have' : 'LNV songs IPRS has no work for – to register' }))} />
+                  {section === 'songs' && <Dropdown<'song' | 'album'> className="rv-dd" label="List by" value={listBy} onChange={setListBy} menuWidth={250} title="Song wise or album wise – remembered for this client"
+                    options={[{ value: 'song', label: 'Song wise', hint: 'One song at a time' }, { value: 'album', label: 'Album wise', hint: 'All songs of a film / album on one page' }]} />}
                   {section !== 'lnv' && <Dropdown<Show> className="rv-dd" label="Which songs" value={show} onChange={(v) => { setShow(v); leave(() => setSelectedId(null)) }} options={section === 'new' ? [
                     { value: 'all', label: <ListOpt name="Show all" count={showCount('all')} /> },
                     { value: 'todo', label: <ListOpt name="Needs an answer" count={showCount('todo')} /> },
                     { value: 'done', label: <ListOpt name="Done" count={showCount('done')} /> }] : [
-                    { value: 'all', label: <ListOpt name="Show all" count={showCount('all')} />, hint: 'Every song with an IPRS work' },
+                    { value: 'all', label: <ListOpt name="Show all" count={showCount('all')} />, hint: byAlbum ? 'Every album with an IPRS work' : 'Every song with an IPRS work' },
                     { value: 'todo', label: <ListOpt name="Left to check" count={showCount('todo')} />, hint: 'An IPRS work not answered yet' },
                     { value: 'new', label: <ListOpt name="Not started" count={showCount('new')} />, hint: 'No work of it is answered yet' },
                     { value: 'part', label: <ListOpt name="Partly checked" count={showCount('part')} />, hint: 'Some works answered, others still to check' },
                     { value: 'done', label: <ListOpt name="All checked" count={showCount('done')} />, hint: 'Every work answered – not saved to the LNV yet' },
-                    { value: 'complete', label: <DoneOpt name="Completed" songs={states.complete} versions={states.completeV} />, hint: 'Saved to the LNV after the preview' },
-                    { value: 'today', label: <DoneOpt name="Completed today" songs={states.today} versions={states.todayV} />, hint: `Saved to the LNV today (this computer’s date) · ${n(addedToday)} song${addedToday === 1 ? '' : 's'} added today` }]} />}
+                    { value: 'complete', label: byAlbum ? <ListOpt name="Completed" count={aStates.complete} /> : <DoneOpt name="Completed" songs={states.complete} versions={states.completeV} />, hint: byAlbum ? 'Every song of the album saved to the LNV' : 'Saved to the LNV after the preview' },
+                    { value: 'today', label: byAlbum ? <ListOpt name="Songs completed today" count={aStates.today} /> : <DoneOpt name="Completed today" songs={states.today} versions={states.todayV} />, hint: `Saved to the LNV today (this computer’s date) · ${n(addedToday)} song${addedToday === 1 ? '' : 's'} added today` }]} />}
                   <Dropdown className="rv-dd" label="Order" value={sortShown} onChange={(v) => { setSort(v); if (onlyLeft(v)) leave(() => setSelectedId(null)) }}
                     options={sorts.map(([id, label]) => ({ value: id, label: onlyLeft(id) ? <ListOpt name={label} count={leftCount(onlyLeft(id))} /> : label,
-                      ...(SORT_HINT[id] ? { hint: SORT_HINT[id] } : {}), ...(id === 'left1' ? { sep: true } : {}) }))} />
+                      ...(SORT_HINT[id] ? { hint: byAlbum ? SORT_HINT[id]!.replace(/songs/g, 'albums') : SORT_HINT[id] } : {}), ...(id === 'left1' ? { sep: true } : {}) }))} />
                 </div>
               </div>
               <div className="sm-list-items">
@@ -408,6 +448,20 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
                       <span className="sm-item-text"><b>{x.w.title}</b><small>IPRS {x.w.no}{x.w.production ? ` · ${x.w.production}` : ''}{x.w.answer && x.w.place ? <> · <span className="rv-verdict">{TO_NAME[x.w.place.to]}</span></> : ''}</small>{who && <Busy who={who} />}</span>
                       {x.w.answer && <Check size={15} strokeWidth={2.5} className="rv-done" />}
                     </button>)
+                  if (x.a) {
+                    const t = albumNow(x.a), at2 = x.a.songs.reduce((m, f) => updated(f.key) > m ? updated(f.key) : m, ''), busyBy = x.a.songs.map((f) => heldBy(`i3:${f.key}`)).find(Boolean)
+                    return (
+                      <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item s-${t.status} ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
+                        <span className="sm-item-text"><b>{x.a.name}</b>
+                          <small><span className="li-n">{n(t.songs)} song{t.songs === 1 ? '' : 's'}</span><span className="li-n">{n(t.rows)} LNV row{t.rows === 1 ? '' : 's'}</span><span className="li-n">{n(t.total)} IPRS work{t.total === 1 ? '' : 's'}</span>
+                            {t.added > 0 && <span className="li-n exact" title="Songs added with Add a song or Create new metadata">{n(t.added)} new added</span>}
+                            {t.left > 0 && <span className="rv-verdict">{n(t.left)} to check</span>}</small>
+                          <span className="li-st"><StatusChip small status={t.status} done={t.done} total={t.total} />
+                            {at2 && <span className="li-upd" title={`Last updated ${whenText(at2, true)}`}><Clock size={11} />{whenText(at2)}</span>}</span>
+                          {t.completed > 0 && t.status !== 'complete' && <small>{n(t.completed)} of {n(t.songs)} songs completed</small>}
+                          {busyBy && <Busy who={busyBy} />}</span>
+                      </button>)
+                  }
                   const f = x.f!, upd = d.updates.songs[f.key]
                   const o = f.works.reduce((t, no) => { const p = d.works[no].answer ? d.works[no].place : null; if (p?.to === 'original') t.exact += 1; else if (p?.to === 'version') t.version += 1; else if (p) t.out += 1; return t }, { exact: 0, version: 0, out: 0 })
                   return (
@@ -425,7 +479,9 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
           </div>
           {!sel ? <div className="sm-detail sm-detail-none muted">Nothing to show.</div>
             : takenBy(sel) ? <div className="sm-detail rv-case"><SongTaken who={takenBy(sel)!} title={titleOf(sel)} next={() => go(1)} /></div>
-            : stale && !popupsOpen() ? <div className="sm-detail sm-detail-none muted" role="status"><span><span className="spinner small-dark" /> {stale.by || 'Somebody'} changed this song – their answers are loading…</span></div>
+            : stale && !sel.a && !popupsOpen() ? <div className="sm-detail sm-detail-none muted" role="status"><span><span className="spinner small-dark" /> {stale.by || 'Somebody'} changed this song – their answers are loading…</span></div>
+            : sel.a ? <IprsAlbumView key={sel.a.id} album={sel.a} albums={albums} fams={fams} lnvOnly={lnvOnly} takenBy={(f) => heldBy(`i3:${f.key}`)} focus={selectedId && fams.has(selectedId) ? selectedId : null}
+              seen={(k) => { lastSong.current = k }} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} />
             : sel.f ? <WebSearch key={`web-${sel.f.key}`} stage={2} client={clientId} song={sel.f.key}><SongPanel key={sel.f.key} f={sel.f} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} /></WebSearch>
             : <WebSearch key={`web-w:${sel.w!.no}`} stage={2} client={clientId} song={songOfWork(sel.w!)}><NewWork key={sel.w!.no} w={sel.w!} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} /></WebSearch>}
         </div>}
@@ -449,11 +505,16 @@ type Kind = 'todo' | 'exact' | 'version' | 'out'
 const songItem = (f: IprsFamily | null, w: IprsWork | null, key: string, data: Record<string, unknown> | null, text: string, group?: string): IprsItem =>
   ({ key, data, song: f?.key ?? (w ? songOfWork(w) : key), title: f?.title ?? w?.title ?? '', log: { text, ...(group ? { group } : {}) } })
 
-function SongPanel({ f, fams, pos, total, go, showUndo, leaveGuard, skipped }: {
+export function SongPanel({ f, fams, pos, total, go, showUndo, leaveGuard, skipped, embed }: {
   f: IprsFamily; fams: Map<string, IprsFamily>; pos: number; total: number; go: (d: number) => void; showUndo: (song: string | null) => void
   leaveGuard: { current: ((go: () => void) => boolean) | null }; skipped: Set<string>
+  /** v3.11.0: inside its album (IprsAlbumView): its number, and Copy details into the album's other songs */
+  embed?: { no: ReactNode; copy?: () => void }
 }) {
   const { d, busy, save, clientId } = useIr()
+  const root = useRef<HTMLDivElement>(null)
+  /** A count pressed: its section of this song (an album has several of each). */
+  const jump = (e: { preventDefault: () => void }, id: string) => { e.preventDefault(); root.current?.querySelector(`#${id}`)?.scrollIntoView({ block: 'start' }) }
   // v3.1.0: Add a song (typed) and Copy details
   const [adding, setAdding] = useState<{ edit?: IprsTyped } | null>(null)
   // v3.1.1: opened from To check – the Original to copy from, the other rows ticked to paste into
@@ -522,7 +583,7 @@ function SongPanel({ f, fams, pos, total, go, showUndo, leaveGuard, skipped }: {
   }
   const closePreview = () => { setPreviewing(false); setLeaving(null) }
   const goOn = () => { const next = leaving; skipped.add(f.key); setPreviewing(false); setLeaving(null); next?.() }
-  useKeys({ arrowdown: () => go(1), j: () => go(1), arrowup: () => go(-1), k: () => go(-1) })
+  useKeys(embed ? {} : { arrowdown: () => go(1), j: () => go(1), arrowup: () => go(-1), k: () => go(-1) })
   const copyBtn = (from: 'all' | 'todo') => f.rows.length + typed.length < 2 ? null : (
     <button type="button" className="btn sm fam-copy-btn" disabled={busy} onClick={() => setCopying(from)}
       title={from === 'todo' ? 'Copy fields from the Original row onto the other LNV rows of this song – many fields, many rows at once, with a preview first' : 'Copy fields from the Original or a version onto other versions of this song – with a preview first'}>
@@ -540,16 +601,17 @@ function SongPanel({ f, fams, pos, total, go, showUndo, leaveGuard, skipped }: {
 
   return (
     <SplitContext.Provider value={{ open: (src, isrc) => setSplitting({ src, isrc }), busy }}>
-    <div className="sm-detail rv-case fam ir-song terse">
+    <div ref={root} className={`sm-detail rv-case fam ir-song terse ${embed ? 'embed' : ''}`}>
       <div className="sm-detail-top fam-top">
         <div className="sm-detail-nav">
+          {embed?.no}
           <h3 title={f.title}>{f.title}</h3>
           {f.total > 0 ? <StatusChip status={statusOf(f)} done={f.answered} total={f.total} /> : <span className="st out">No IPRS work – to register</span>}
           {upd && <span className="muted fam-upd" title={`Last updated ${whenText(upd, true)}`}><Clock size={13} />{whenText(upd)}</span>}
           <span className="grow" />
-          <span className="muted rv-pos">{n(pos)} of {n(total)}</span>
-          <button type="button" className="sm-nav" disabled={total < 2} onClick={() => go(-1)} title="Previous song (↑)"><ArrowLeft size={15} /></button>
-          <button type="button" className="sm-nav" disabled={total < 2} onClick={() => go(1)} title="Next song (↓)"><ArrowRight size={15} /></button>
+          {!embed && <><span className="muted rv-pos">{n(pos)} of {n(total)}</span>
+            <button type="button" className="sm-nav" disabled={total < 2} onClick={() => go(-1)} title="Previous song (↑)"><ArrowLeft size={15} /></button>
+            <button type="button" className="sm-nav" disabled={total < 2} onClick={() => go(1)} title="Next song (↓)"><ArrowRight size={15} /></button></>}
           <button type="button" className={`btn sm ${ready ? 'primary' : ''}`} onClick={() => setPreviewing(true)} title="How this song looks in the final LNV – change a value there, then save it to the LNV"><Eye size={14} />Preview in LNV</button>
           {accept.length > 0 && <button type="button" className="btn sm" disabled={busy} title="Each work where the app is sure of it (its tunecode, ISWC or ISRC on the LNV row)"
             onClick={() => void save(accept.map((w) => songItem(f, w, `w:${w.no}`, { to: w.suggest.to, family: w.suggest.family, row: w.suggest.row, kind: w.suggest.kind },
@@ -557,17 +619,18 @@ function SongPanel({ f, fams, pos, total, go, showUndo, leaveGuard, skipped }: {
             <CheckCheck size={14} /><span className="lbl">Take the app’s answer{accept.length === 1 ? '' : 's'} ({accept.length})</span></button>}
           <button type="button" className="btn sm fam-add" disabled={busy} onClick={() => setAdding({})} title="Add a song to this one – type all its details"><Plus size={14} /><span className="lbl">Add a song</span></button>
           <SongMenu items={[
+            ...(embed?.copy ? [{ icon: <Copy size={15} />, label: 'Copy details to other songs', note: 'From this song into the other songs of the album – with a preview first', onClick: embed.copy }] : []),
             { icon: <Undo2 size={15} />, label: 'Undo a change', note: 'The changes made to this song – undo any of them', onClick: () => showUndo(f.key) },
             ...(complete ? [{ icon: <Undo2 size={15} />, label: 'Open the song again', note: 'Not completed any more – its answers stay', disabled: busy, onClick: () => void mark(false) }] : []),
           ]} />
         </div>
         <div className="fam-counts">
-          <a href="#ir-todo" className={`fam-count ${nWorks('todo') ? 'todo' : 'checked'}`}>To check <b>{n(nWorks('todo'))}</b></a>
-          <a href="#ir-exact" className="fam-count exact">Original <b>{n(nWorks('exact'))}</b></a>
-          <a href="#ir-version" className="fam-count version">Other version <b>{n(nWorks('version'))}</b></a>
-          {nWorks('out') > 0 && <a href="#ir-out" className="fam-count deleted">New row · not our client <b>{n(nWorks('out'))}</b></a>}
+          <a href="#ir-todo" onClick={(e) => jump(e, 'ir-todo')} className={`fam-count ${nWorks('todo') ? 'todo' : 'checked'}`}>To check <b>{n(nWorks('todo'))}</b></a>
+          <a href="#ir-exact" onClick={(e) => jump(e, 'ir-exact')} className="fam-count exact">Original <b>{n(nWorks('exact'))}</b></a>
+          <a href="#ir-version" onClick={(e) => jump(e, 'ir-version')} className="fam-count version">Other version <b>{n(nWorks('version'))}</b></a>
+          {nWorks('out') > 0 && <a href="#ir-out" onClick={(e) => jump(e, 'ir-out')} className="fam-count deleted">New row · not our client <b>{n(nWorks('out'))}</b></a>}
           <span className="fam-count checked">Checked <b>{n(f.answered)}</b></span>
-          {typed.length > checks.length && <a href="#ir-typed" className="fam-count version" title="Songs typed with Add a song, or made from one ISRC">Added by you <b>{n(typed.length - checks.length)}</b></a>}
+          {typed.length > checks.length && <a href="#ir-typed" onClick={(e) => jump(e, 'ir-typed')} className="fam-count version" title="Songs typed with Add a song, or made from one ISRC">Added by you <b>{n(typed.length - checks.length)}</b></a>}
           <span className="muted fam-songs">{n(f.rows.length)} LNV row{f.rows.length === 1 ? '' : 's'}{f.album ? ` · ${f.album}` : ''}</span>
           <WebMark />
           <span className="grow" />
@@ -648,57 +711,63 @@ function TypedCard({ t, f, edit }: { t: IprsTyped; f: IprsFamily; edit: (t: Iprs
 
 /** The fields Copy details offers here – an LNV row's (typed as e:r<row>:<field>), and a typed song's (its form). */
 const TYPED_FL: Record<string, string> = { 'Alternate album': ALT_FILM }
+const PEOPLE_KEYS = ['composers', 'authors', 'publishers', 'singers']
+/** The fields that can be copied, and a song's rows as Copy details shows them (v3.11.0: the album's too). */
+export const copyFields = () => FIELDS.filter((fl) => fl.lnv)
+export function copyColsOf(f: IprsFamily): CopyCol[] {
+  const fields = copyFields()
+  return [
+    ...f.rows.map((r, i): CopyCol => ({ key: `r${r.row}`, label: `LNV row ${r.row}`, note: i === 0 ? 'the Original' : `${r.track || 'Other version'} – “${r.title}”`, tone: i === 0 ? 'keep' : 'version',
+      values: Object.fromEntries(fields.map((fl) => [fl.label, fl.lnv!.now(r)])), can: () => true, kind: i === 0 ? 'Original' : r.track || 'Other version', orig: i === 0 })),
+    ...(f.typed ?? []).map((t): CopyCol => ({ key: t.key, label: `Added by ${t.data.by || 'you'}`, note: `${placeText(t)} – “${t.data.title}”`, tone: 'typed',
+      values: Object.fromEntries(fields.map((fl) => [fl.label, typedField(t.data, TYPED_FL[fl.label] ?? fl.label)])), can: (fl) => fl !== 'ISWC', kind: t.data.place === 'version' ? t.data.kind || 'Other version' : placeText(t) })),
+  ]
+}
+/** The CAE / IPI of each name of a row (an LNV row's slot, a typed song's person): they go along with the names. */
+export function copyPeople(f: IprsFamily, col: string, label: string): { name: string; ipi: string }[] {
+  const g = copyFields().find((x) => x.label === label)!.lnv!.key as 'composers'
+  if (!PEOPLE_KEYS.includes(g)) return []
+  const r = f.rows.find((x) => `r${x.row}` === col)
+  return ((r ? r[g] : f.typed?.find((x) => x.key === col)?.data.people?.[g]) ?? []).filter((p) => p.name.trim()).map((p) => ({ name: p.name, ipi: p.ipi || '' }))
+}
+/** What pasting values into one row of a song saves – or why it cannot. ipiOf: the CAE / IPI a name brings. */
+export function copyItems(f: IprsFamily, col: string, values: Record<string, string[]>, ipiOf: (label: string, name: string) => string, from: string, group: string): { items: IprsItem[]; wrong?: string } {
+  const fields = copyFields(), todo = Object.keys(values), keyOf = (fl: string) => fields.find((x) => x.label === fl)!.lnv!.key
+  const t = f.typed?.find((x) => x.key === col)
+  if (t) {
+    let next = todo.reduce((data, fl) => typedPatch(data, TYPED_FL[fl] ?? fl, values[fl]), t.data)
+    // a name new to it takes the CAE / IPI it had where it was copied from
+    for (const fl of todo) {
+      const g = keyOf(fl) as 'composers'
+      if (PEOPLE_KEYS.includes(g)) next = { ...next, people: { ...next.people, [g]: next.people[g].map((p) => p.ipi.trim() ? p : { ...p, ipi: ipiOf(fl, p.name) }) } }
+    }
+    const wrong = typedPatchProblem(next)
+    return wrong ? { items: [], wrong: `“${t.data.title}”: ${wrong}` }
+      : { items: [songItem(f, null, t.key, next as unknown as Record<string, unknown>, `“${t.data.title}” (added): ${todo.join(', ').toLowerCase()} ${from}`, group)] }
+  }
+  const row = Number(col.slice(1))
+  return { items: todo.map((fl) => songItem(f, null, `e:r${row}:${keyOf(fl)}`, { v: values[fl], ...(PEOPLE_KEYS.includes(keyOf(fl)) ? { ipi: values[fl].map((x) => ipiOf(fl, x)) } : {}) },
+    `“${f.title}”: ${fl} of LNV row ${row} ${from}`, group)) }
+}
+
 function IprsCopy({ f, todo: fromTodo = false, close }: { f: IprsFamily; todo?: boolean; close: () => void }) {
   const { save } = useIr()
   const toast = useToast()
-  const fields = FIELDS.filter((fl) => fl.lnv)
-  const typed = f.typed ?? []
-  const cols: CopyCol[] = [
-    ...f.rows.map((r, i): CopyCol => ({ key: `r${r.row}`, label: `LNV row ${r.row}`, note: i === 0 ? 'the Original' : `${r.track || 'Other version'} – “${r.title}”`, tone: i === 0 ? 'keep' : 'version',
-      values: Object.fromEntries(fields.map((fl) => [fl.label, fl.lnv!.now(r)])), can: () => true })),
-    ...typed.map((t): CopyCol => ({ key: t.key, label: `Added by ${t.data.by || 'you'}`, note: `${placeText(t)} – “${t.data.title}”`, tone: 'typed',
-      values: Object.fromEntries(fields.map((fl) => [fl.label, typedField(t.data, TYPED_FL[fl.label] ?? fl.label)])), can: (fl) => fl !== 'ISWC' })),
-  ]
-  /** the CAE / IPI of the names copied (an LNV row's slot, a typed song's person) – they go along with the names */
-  const ipisOf = (from: CopyCol, g: string): string[] => {
-    const r = f.rows.find((x) => `r${x.row}` === from.key)
-    if (r) return (r[g as 'composers'] ?? []).map((p) => p.ipi || '')
-    const t = typed.find((x) => x.key === from.key)
-    return (t?.data.people?.[g as 'composers'] ?? []).filter((p) => p.name.trim()).map((p) => p.ipi || '')
-  }
-  const PEOPLE_KEYS = ['composers', 'authors', 'publishers', 'singers']
+  const cols = copyColsOf(f)
   const apply = async (from: CopyCol, to: CopyCol[], picked: string[], only: (col: string) => string[]) => {
     const items: IprsItem[] = []
     for (const c of to) {
       const todo = only(c.key)   // v3.1.2: without the cells unticked
       if (!todo.length) continue
-      const t = typed.find((x) => x.key === c.key)
-      if (t) {
-        let next = todo.reduce((data, fl) => typedPatch(data, TYPED_FL[fl] ?? fl, from.values[fl] ?? []), t.data)
-        // a name new to it takes the CAE / IPI it had where it was copied from
-        todo.forEach((fl) => {
-          const g = fields.find((x) => x.label === fl)!.lnv!.key
-          if (!PEOPLE_KEYS.includes(g)) return
-          const ipis = ipisOf(from, g), names = from.values[fl] ?? []
-          next = { ...next, people: { ...next.people, [g]: next.people[g as 'composers'].map((p) => p.ipi.trim() ? p : { ...p, ipi: ipis[names.indexOf(p.name)] ?? '' }) } }
-        })
-        const wrong = typedPatchProblem(next)
-        if (wrong) { toast(`“${t.data.title}”: ${wrong}`, 'bad'); return false }
-        items.push(songItem(f, null, t.key, next as unknown as Record<string, unknown>, `“${t.data.title}” (added): ${todo.join(', ').toLowerCase()} copied from ${from.label}`, `copy:${from.key}`))
-        continue
-      }
-      const row = Number(c.key.slice(1))
-      todo.forEach((fl) => {
-        const k = fields.find((x) => x.label === fl)!.lnv!.key
-        items.push(songItem(f, null, `e:r${row}:${k}`, { v: from.values[fl] ?? [], ...(PEOPLE_KEYS.includes(k) ? { ipi: ipisOf(from, k) } : {}) },
-          `“${f.title}”: ${fl} of LNV row ${row} copied from ${from.label}`, `copy:${from.key}`))
-      })
+      const got = copyItems(f, c.key, Object.fromEntries(todo.map((fl) => [fl, from.values[fl] ?? []])), (fl, name) => copyPeople(f, from.key, fl).find((p) => p.name === name)?.ipi ?? '', `copied from ${from.label}`, `copy:${from.key}`)
+      if (got.wrong) { toast(got.wrong, 'bad'); return false }
+      items.push(...got.items)
     }
     if (!items.length) return true
     return save(items, `${picked.join(', ')} copied from ${from.label} into ${to.length} version${to.length === 1 ? '' : 's'}`)
   }
   const orig = fromTodo ? cols.find((c) => c.tone === 'keep')?.key : undefined
-  return <CopyDetails song={f.title} cols={cols} fields={fields.map((fl) => ({ id: fl.label, label: fl.label, mono: fl.mono }))} apply={apply} close={close}
+  return <CopyDetails song={f.title} cols={cols} fields={copyFields().map((fl) => ({ id: fl.label, label: fl.label, mono: fl.mono }))} apply={apply} close={close}
     start={orig} startTo={orig ? cols.filter((c) => c.key !== orig).map((c) => c.key) : undefined} />
 }
 
@@ -741,6 +810,8 @@ const FIELDS: Field[] = [
   { label: 'IPRS tunecode', mono: true, lnvOnly: (r) => r.codes.length ? r.codes.map((c) => <div key={c.slot}>{c.code || '—'}<small className="muted"> · block {c.slot}{c.isrc ? ` · ${c.isrc}` : ''}</small></div>) : <span className="muted">—</span>,
     workOnly: (w) => <b>{w.no}</b>, same: (r, w) => r.codes.some((c) => c.code === w.no) },
   { label: 'Language', lnv: { key: 'language', mode: 'text', now: (r) => one(r.language), show: (r) => plain(r.language) }, work: { key: 'language', mode: 'text', now: (w) => one(w.language), show: (w) => plain(w.language) } },
+  { label: 'Type of Work', lnv: { key: 'type_of_work', mode: 'text', now: (r) => one(r.type_of_work), show: (r) => plain(r.type_of_work) } },
+  { label: 'Work type', lnv: { key: 'work_type', mode: 'text', now: (r) => one(r.work_type), show: (r) => plain(r.work_type) } },
   { label: 'Duration', lnv: { key: 'duration', mode: 'text', now: (r) => one(r.duration), show: (r) => plain(r.duration) }, work: { key: 'duration', mode: 'text', now: (w) => one(w.duration), show: (w) => plain(w.duration) } },
 ]
 const TYPE_FL: Record<string, string> = { Composer: 'Composer', Lyricist: 'Lyricist', Publisher: 'Publisher', Singer: 'Singer', ISRC: 'ISRC' }
@@ -1188,7 +1259,7 @@ function NewWork({ w, fams, pos, total, go, showUndo }: { w: IprsWork; fams: Map
 
 /* ---------- Preview in LNV ---------- */
 
-const PREVIEW = ['Title', 'Alternate title', 'Film / album', 'Alternate album', 'Composer', 'Lyricist', 'Publisher', 'Singer', 'ISRC', 'ISWC', 'Language', 'Duration']
+const PREVIEW = ['Title', 'Alternate title', 'Film / album', 'Alternate album', 'Composer', 'Lyricist', 'Publisher', 'Singer', 'ISRC', 'ISWC', 'Language', 'Type of Work', 'Work type', 'Duration']
 const MODE_OF: Record<string, Mode> = { 'Alternate title': 'pipe', 'Alternate album': 'pipe', Composer: 'names', Lyricist: 'names', Publisher: 'names', Singer: 'names', ISRC: 'isrc' }
 
 /** The rows the song gets in the final LNV – each value typed over in place (saved like any answer) – and

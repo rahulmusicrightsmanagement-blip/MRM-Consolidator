@@ -55,7 +55,8 @@ PLACES = ("original", "version", "new", "not_ours")
 # ---------------------------------------------------------------- v3.0.1: values typed by the reviewer
 
 PEOPLE = ("composers", "authors", "publishers", "singers")
-LNV_EDIT = ("title", "alt_title", "movie", "alt_movie", "isrc", "iswc", "language", "duration", *PEOPLE, "shares")
+LNV_EDIT = ("title", "alt_title", "movie", "alt_movie", "isrc", "iswc", "language", "duration", *PEOPLE, "shares",
+            "type_of_work", "work_type")   # v3.11.0: as in Muso vs LNV
 WORK_EDIT = ("title", "alt_title", "production", "isrc", "iswc", "language", "duration", "performer", "composers", "authors", "publishers",
              "shares", "client_status", "general_status", "purpose")
 STATUS_EDIT = ("client_status", "general_status", "purpose")   # typed over what the checks say (build)
@@ -514,7 +515,8 @@ def _lnv_json(s, fam, role):
     return {"row": s["row"], "role": role, "title": s["title"], "alt_title": s.get("alt_title") or "", "movie": s.get("movie") or "",
             "alt_movie": s.get("alt_movie") or "", "isrcs": s["isrcs"], "isrc_cell": s.get("isrc") or "", "iswc": s.get("iswc") or "",
             "track": s.get("track_version") or ("Original" if role == "original" else ""), "original_title": s.get("original_title") or "",
-            "language": s.get("language") or "", "duration": s.get("duration") or "", "year": s.get("release_year") or "",
+            "language": s.get("language") or "", "type_of_work": s.get("type_of_work") or "", "work_type": s.get("work_type") or "",
+            "duration": s.get("duration") or "", "year": s.get("release_year") or "",
             "composers": people("composers"), "authors": people("authors"), "publishers": people("publishers"), "singers": people("singers"),
             "codes": regs, "family": fam["key"] if fam else None}
 
@@ -738,7 +740,7 @@ def typed_people(data, group):
 
 PREVIEW_FIELDS = [("Title", "title"), ("Alternate title", "alt_title"), ("Film / album", "movie"), ("Alternate album", "alt_movie"),
                   ("Composer", "composers"), ("Lyricist", "authors"), ("Publisher", "publishers"), ("Singer", "singers"),
-                  ("ISRC", "isrc"), ("ISWC", "iswc"), ("Language", "language"), ("Duration", "duration")]
+                  ("ISRC", "isrc"), ("ISWC", "iswc"), ("Language", "language"), ("Type of Work", "type_of_work"), ("Work type", "work_type"), ("Duration", "duration")]
 
 
 def _split(text):
@@ -839,6 +841,7 @@ def preview(master, iprs, built, key):
             "ISRC": cell(_split(s.get("isrc")) + isrc_fill, t, "isrc", isrc_fill),
             "ISWC": cell([s.get("iswc") or ""], t, "iswc"),
             "Language": cell([s.get("language") or ""], t, "language"),
+            "Type of Work": cell([s.get("type_of_work") or ""], t, "type_of_work"), "Work type": cell([s.get("work_type") or ""], t, "work_type"),
             "Duration": cell([s.get("duration") or ""], t, "duration"),
         }
         orig = s.get("original_title") or head["title"]
@@ -882,6 +885,7 @@ def preview(master, iprs, built, key):
                  "Composer": val(typed_people(td, "composers")), "Lyricist": val(typed_people(td, "authors")),
                  "Publisher": val(typed_people(td, "publishers")), "Singer": val(typed_people(td, "singers")),
                  "ISRC": val(isrc_list(td.get("isrc"))), "Language": val([more.get("LANGUAGE", "")]),
+                 "Type of Work": val([more.get("TYPEOFWORK", "")]), "Work type": val([more.get("WORKTYPE", "")]),
                  "Duration": val([more.get("DURATIONHHMMSS", "")])}
         rows.append({"key": ty["key"], "row": None, "label": "New row", "tone": "new", "note": f"Added by {td.get('by') or 'you'} · " + ("a song of its own" if own else "still to check" if place == "check" else "under the song"),
                      "kind": "Original" if own else td.get("kind") or "Other", "orig": orig_of(td, head["title"]), "cells": cells, "blocks": [], "caes": [], "notes": []})

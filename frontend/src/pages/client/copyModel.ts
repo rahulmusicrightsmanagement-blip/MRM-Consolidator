@@ -7,6 +7,8 @@ export type CopyCol = {
   values: Record<string, string[]>
   /** the fields it takes a value in (absent: none – it can only be copied from) */
   can?: (field: string) => boolean
+  /** v3.9.0 (across an album): what it is – Original, Remix … – and whether it stands for its song's Original */
+  kind?: string; orig?: boolean
 }
 /** skip (v3.1.2): the cell unticked – this version keeps its own value in this field */
 export type CopyChange = { field: string; before: string[]; after: string[]; same: boolean; can: boolean; skip: boolean }

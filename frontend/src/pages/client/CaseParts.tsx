@@ -371,11 +371,13 @@ export function targetsOf(cases: ReviewCase[], exact: (c: ReviewCase) => boolean
 /** The popup that maps a recording – or every recording of its song – onto a song the app matched exactly: search,
  *  pick the song, then say whether only this version or all of them join it. They become that song's versions, each
  *  with a row of its own naming its LNV row (or linked to the version row the LNV has), and fill what it lacks. */
-export function MapDialog({ c, rec, recs, targets, source, close, save, done, link, family, wasOf, levelOf }: {
+export function MapDialog({ c, rec, recs, targets, source, close, save, done, link, move, family, wasOf, levelOf }: {
   c: ReviewCase; rec: CaseRecord; recs: CaseRecord[]; targets: Target[]; source: string; close: () => void
   save: (items: CleanDecisionIn[]) => Promise<boolean>; done: (all: boolean, t: Target) => void
   /** a "Not in the LNV" song: it can also be that song itself – linked to the LNV row, no row of its own */
   link?: (t: Target) => void
+  /** v3.10.0: a song typed by a reviewer – no recording to map: saved this way instead */
+  move?: (t: Target) => Promise<boolean>
   /** the song name it stands under, and the LNV rows a recording of it stands beside there */
   family?: string; wasOf?: (id: number) => number[]; levelOf?: (id: number) => string | undefined
 }) {
@@ -399,6 +401,12 @@ export function MapDialog({ c, rec, recs, targets, source, close, save, done, li
   const go = async (all: boolean) => {
     if (!picked) return
     setBusy(true)
+    if (move) {
+      const ok = await move(picked)
+      setBusy(false)
+      if (ok) { done(false, picked); close() }
+      return
+    }
     const going = (all ? recs : [rec]).filter((r) => r.id != null && r.id !== picked.to)
     const ids = going.map((r) => r.id!)
     const ok = await save([...ids.map((x) => {
@@ -472,7 +480,7 @@ export function MapDialog({ c, rec, recs, targets, source, close, save, done, li
               </button>
             )}
           </div>
-          <p className="muted mp-what">They become versions of LNV row {picked.row}: each gets a row of its own naming it as the original (or joins the version row the LNV already has), and fills what that song’s rows leave blank. Undo is on the song they join.</p>
+          <p className="muted mp-what">{move ? <>It becomes an Other version of “{picked.title}”, with a row of its own in the LNV.</> : <>They become versions of LNV row {picked.row}: each gets a row of its own naming it as the original (or joins the version row the LNV already has), and fills what that song’s rows leave blank. Undo is on the song they join.</>}</p>
           {busy && <div className="loading"><span className="spinner" />Saving…</div>}
         </div>
       )}

@@ -54,7 +54,9 @@ def _details(path, order, added):
     return {"name": DETAILS, "header": header, "rows": out, "widths": widths}
 
 
-HEADERS = {"alt_title": "Alternate Work", "alt_movie": "Alternate Movie Name"}
+HEADERS = {"alt_title": "Alternate Work", "alt_movie": "Alternate Movie Name",
+           # v3.11.0: a sheet without the column gets it when a value is typed
+           "language": "Language *", "type_of_work": "Type of Work *", "work_type": "Work Type *"}
 
 
 def _typed(ws, layout, r, edits):

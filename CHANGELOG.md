@@ -1,5 +1,29 @@
 # MRM changelog
 
+## 3.11.0 – 2026-12-29 (minor)
+- LNV vs IPRS: Album wise too – list, Bulk edit and Copy details across an album; Type of Work and Work type there; react-router updated
+
+## 3.10.1 – 2026-12-29 (patch)
+- Bulk edit and Copy details of an album: field names in the preview no longer break in the middle of a word
+
+## 3.10.0 – 2026-12-29 (minor)
+- Map to another song and Also a version of on every Other version: recordings beside no LNV row and songs added by hand too
+
+## 3.9.4 – 2026-12-29 (patch)
+- Album wise: each song's colour is only on its heading and outer border; the inside is plain again
+
+## 3.9.3 – 2026-12-29 (patch)
+- Bulk edit and Copy details of an album open again where they were left when closed without saving; Clear all starts again
+
+## 3.9.2 – 2026-12-29 (patch)
+- Bulk edit of an album first asks which song to copy the details from and shows them as the new values (each can be changed), then the songs to change, then the preview; round ticks are round
+
+## 3.9.1 – 2026-12-29 (patch)
+- Album wise: each song has a pastel colour of its own (yellow, pink, purple, blue, orange, teal), shared by its To check, Original and Other version, in light and dark mode
+
+## 3.9.0 – 2026-12-29 (minor)
+- Muso vs LNV album wise: songs listed by song or by album (remembered per client), every song of an album on one page, bulk edit of language, composer, lyricist, publisher, work type and type of work, and Copy details from one song into other songs and versions of the album with a live preview; Also a version of picks the album first
+
 ## 3.8.0 – 2026-12-28 (minor)
 - The same ISRC in Original and Other version: listed before the stage 1 LNV is downloaded (check the song, or proceed with the same ISRC – then never listed again), and the song's preview is not ready to save until it is checked and confirmed
 
