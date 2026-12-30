@@ -4,9 +4,10 @@ import { Dropdown, InfoTip } from '../../components/ui'
 import type { IprsFamily, IprsItem } from '../../lib/api'
 import { useToast } from '../../lib/toast'
 import { SongTaken } from '../../lib/working'
+import { doneLast } from '../../lib/walk'
 import type { WorkerT } from '../../lib/workingModel'
 import { AlbumCopy } from './AlbumCopy'
-import { Near, TINTS, useGuards } from './AlbumView'
+import { Near, TINTS, useGuards, useNextOnTop } from './AlbumView'
 import type { Guard } from './AlbumView'
 import { n } from './Block'
 import { useKeys } from './CaseParts'
@@ -52,14 +53,16 @@ export function IprsAlbumView({ album, albums, fams, lnvOnly, takenBy, focus, se
   }, [focus, album.id])
   const guardOf = useGuards(leaveGuard)
 
-  const a = iprsAlbumProgress(album)
+  const a = iprsAlbumProgress(album, undefined, d.works)
   const at = { exact: 0, version: 0, out: 0 }
   for (const f of album.songs) for (const no of f.works) {
     const w = d.works[no], to = w.answer ? w.place?.to : null
-    if (to === 'original') at.exact += 1; else if (to === 'version') at.version += 1; else if (to) at.out += 1
+    if (to === 'original') at.exact += 1; else if (to === 'version') at.version += 1; else if (to === 'new') at.out += 1
   }
   const alone = lnvOnly.filter((f) => `a:${albumKey(iprsAlbumName(f))}` === album.id).length
-  const songs = album.songs.filter((f) => show === 'all' || stay.has(f.key) || statusOf(f) === show)
+  // v3.12.0: a song saved to the LNV goes below the ones still to do – with its own number and colour
+  const songs = doneLast(album.songs.filter((f) => show === 'all' || stay.has(f.key) || statusOf(f) === show), (f) => statusOf(f) === 'complete')
+  const touched = useNextOnTop(scroll, songs.map((f) => f.key))
   const countOf = (s: Status) => album.songs.filter((f) => statusOf(f) === s).length
   return (
     <div className="sm-detail rv-case fam al">
@@ -75,11 +78,12 @@ export function IprsAlbumView({ album, albums, fams, lnvOnly, takenBy, focus, se
           <button type="button" className="btn sm fam-copy-btn" onClick={() => setTool({ mode: 'copy' })} title="Copy details from one song into the other songs of the album and their versions"><Copy size={14} />Copy details</button>
         </div>
         <div className="fam-counts">
-          <span className="fam-count al-n">Songs <b>{n(a.songs)}</b></span><span className="fam-count al-n">LNV rows <b>{n(a.rows)}</b></span><span className="fam-count al-n">IPRS works <b>{n(a.total)}</b></span>
-          <span className="fam-count al-n" title="Songs added with Add a song or Create new metadata">New added <b>{n(a.added)}</b></span>
+          <span className="fam-count al-n" title="Songs with everything checked – All checked or Completed">Songs checked <b>{n(a.checked)}</b> of {n(a.songs)}</span><span className="fam-count al-n">IPRS works checked <b>{n(a.done)}</b> of {n(a.total)}</span><span className="fam-count al-n">LNV rows <b>{n(a.rows)}</b></span>
+          <span className="fam-count al-n" title="Songs added with Add a song or Create new metadata">Added songs <b>{n(a.added)}</b></span>
           <span className={`fam-count ${a.left ? 'todo' : 'checked'}`}>To check <b>{n(a.left)}</b></span><span className="fam-count exact">Original <b>{n(at.exact)}</b></span>
-          <span className="fam-count version">Other version <b>{n(at.version)}</b></span>{at.out > 0 && <span className="fam-count deleted">New row · not our client <b>{n(at.out)}</b></span>}
-          <InfoTip wide label="How an album is checked"><>Every song of the album with an IPRS work, one below another – check each as in Song wise. A song is in the album of its Original LNV row. The album is completed once each song is saved to the LNV.{alone > 0 && <> {n(alone)} more song{alone === 1 ? '' : 's'} of this album {alone === 1 ? 'is' : 'are'} under <b>Only in the LNV</b> – IPRS has no work for {alone === 1 ? 'it' : 'them'}.</>}</></InfoTip>
+          <span className="fam-count version">Other version <b>{n(at.version)}</b></span>{at.out > 0 && <span className="fam-count version">New row <b>{n(at.out)}</b></span>}
+          <span className="fam-count notours">Not our client <b>{n(a.notOurs)}</b></span>
+          <InfoTip wide label="How an album is checked"><>Every song of the album with an IPRS work, one below another – check each as in Song wise. A song is in the album of its Original LNV row. A song saved to the LNV moves below the others. The album is completed once each song is saved.{alone > 0 && <> {n(alone)} more song{alone === 1 ? '' : 's'} of this album {alone === 1 ? 'is' : 'are'} under <b>Only in the LNV</b> – IPRS has no work for {alone === 1 ? 'it' : 'them'}.</>}</></InfoTip>
           <span className="grow" />
           <Dropdown<'all' | Status> className="rv-dd al-show" label="Which songs of the album" value={show} onChange={pickShow} menuWidth={220}
             options={[{ value: 'all', label: `All songs ${n(album.songs.length)}` }, ...(['todo', 'part', 'done', 'complete'] as const).map((s) => ({ value: s, label: `${STATUS[s]} ${n(countOf(s))}` }))]} />
@@ -92,7 +96,7 @@ export function IprsAlbumView({ album, albums, fams, lnvOnly, takenBy, focus, se
           const no = album.songs.indexOf(f) + 1, who = takenBy(f), closed = shut.has(f.key)
           const head = <button type="button" className="al-no" onClick={() => flip(f.key)} aria-expanded={!closed} title={closed ? 'Open this song' : 'Fold this song'}>{closed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}Song {n(no)}</button>
           return (
-            <section key={f.key} data-song={f.key} className={`al-song tint-${(no - 1) % TINTS}`} aria-label={f.title} onPointerDown={() => seen(f.key)}>
+            <section key={f.key} data-song={f.key} className={`al-song tint-${(no - 1) % TINTS}`} aria-label={f.title} onPointerDown={() => { touched.current = f.key; seen(f.key) }}>
               {who ? <SongTaken who={who} title={f.title} />
                 : closed ? <div className="al-shut">{head}<b>{f.title}</b><StatusChip small status={statusOf(f)} done={f.answered} total={f.total} /></div>
                   : <Near root={scroll} now={focus === f.key}>

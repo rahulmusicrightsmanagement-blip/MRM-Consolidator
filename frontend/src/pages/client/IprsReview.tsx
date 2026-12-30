@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, ArrowRight, Ban, Check, CheckCheck, Circle, CircleCheck, CircleDot, CircleX, Clock, Copy, Ellipsis, Pencil, Trash2, Eye, Link2, ListMusic, Plus, Search, Undo2, X } from 'lucide-react'
@@ -9,7 +9,7 @@ import { LIST_W, SIDE_W, TOP_SLOT, useFlag, usePeek, useWidth } from '../../lib/
 import { isToday, localDay } from '../../lib/today'
 import { useToast } from '../../lib/toast'
 import { Busy, SongTaken, WorkingNow, useWorking } from '../../lib/working'
-import { blockedText, holdsFor } from '../../lib/workingModel'
+import { blockedText, firstFree, holdsFor } from '../../lib/workingModel'
 import { n } from './Block'
 import { Kbd, useKeys } from './CaseParts'
 import { EditBox, EditLine, TypeIn } from './EditParts'
@@ -22,8 +22,10 @@ import { IprsAddSong } from './IprsAddSong'
 import type { IprsTyped } from './IprsAddSong'
 import { CopyDetails } from './CopyDetails'
 import { IprsAlbumView } from './IprsAlbum'
-import { iprsAlbumProgress, iprsAlbumsOf } from './iprsAlbumModel'
+import { iprsAlbumProgress, iprsAlbumsOf, iprsNotOurs } from './iprsAlbumModel'
 import type { IprsAlbum } from './iprsAlbumModel'
+import { ListTotals } from './ListTotals'
+import { doneLast, useWalk } from '../../lib/walk'
 import type { CopyCol } from './copyModel'
 import { newTypedKey } from './IprsAddSong'
 import { IsrcMore, SplitContext, useIsrcMore } from './IsrcMore'
@@ -153,7 +155,7 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
   /** What is picked, as this list has it: a song opened from elsewhere is its album's here. */
   const pickedId = byAlbum && selectedId ? albumOf.get(selectedId) ?? selectedId : selectedId
   const lastSong = useRef<string | null>(null)
-  const albumNow = (a: IprsAlbum) => iprsAlbumProgress(a, (f) => isToday(doneAt(f)))
+  const albumNow = (a: IprsAlbum) => iprsAlbumProgress(a, (f) => isToday(doneAt(f)), d?.works)
 
   const shown: Item[] = useMemo(() => {
     if (!d) return []
@@ -171,40 +173,46 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
     const only = onlyLeft(sort)
     const score = (f: IprsFamily) => sort === 'todo' ? leftOf(f) : sort === 'least' ? (leftOf(f) ? -leftOf(f) : -Infinity) : 0
     const found = (f: IprsFamily) => hit([f.title, f.album, ...f.rows.flatMap((r) => [r.title, ...r.isrcs, ...r.codes.map((c) => c.code)]), ...f.works.flatMap((no) => [d.works[no].title, no, d.works[no].isrc]), ...(f.typed ?? []).flatMap((t) => [t.data.title, t.data.isrc])])
+    // v3.12.0: what is saved to the LNV stands last – not in “Last updated first”, where it was just changed
+    const sinks = sort !== 'updated'
     if (byAlbum) {
       const rows = albums.map((a) => ({ a, x: albumNow(a), at: a.songs.reduce((m, f) => updated(f.key) > m ? updated(f.key) : m, '') }))
         .filter(({ a, x }) => a.id === pickedId || ((!s || norm(a.name).includes(s) || a.songs.some(found)) && (!only || x.left === only)
           && (show === 'all' || (show === 'todo' ? x.status === 'todo' || x.status === 'part' : show === 'new' ? x.status === 'todo' : show === 'today' ? x.today > 0 : x.status === show))))
       const rank = (left: number) => sort === 'todo' ? left : sort === 'least' ? (left ? -left : -Infinity) : 0
       // (the songs without an album stand last, whichever way the names go)
-      return rows.sort((m, k) => (sort === 'updated' ? k.at.localeCompare(m.at) : (rank(k.x.left) - rank(m.x.left) || 0)) || Number(m.a.id === 'a:') - Number(k.a.id === 'a:') || byTitle(m.a.name, k.a.name))
-        .map(({ a }) => ({ id: a.id, a: sort === 'za' ? { ...a, songs: [...a.songs].reverse() } : a }))
+      rows.sort((m, k) => (sort === 'updated' ? k.at.localeCompare(m.at) : (rank(k.x.left) - rank(m.x.left) || 0)) || Number(m.a.id === 'a:') - Number(k.a.id === 'a:') || byTitle(m.a.name, k.a.name))
+      return doneLast(rows, ({ x }) => sinks && x.status === 'complete').map(({ a }) => ({ id: a.id, a: sort === 'za' ? { ...a, songs: [...a.songs].reverse() } : a }))
     }
     const list = (section === 'lnv' ? lnvOnly : families).filter((f) => f.key === selectedId || (
       (section === 'lnv' || fitsShow(f)) && (!only || leftOf(f) === only) && found(f)))
-    return list.sort((a, b) => sort === 'updated' ? updated(b.key).localeCompare(updated(a.key)) || byTitle(a.title, b.title) : (score(b) - score(a) || 0) || byTitle(a.title, b.title))
-      .map((f) => ({ id: f.key, f }))
+    list.sort((a, b) => sort === 'updated' ? updated(b.key).localeCompare(updated(a.key)) || byTitle(a.title, b.title) : (score(b) - score(a) || 0) || byTitle(a.title, b.title))
+    return doneLast(list, (f) => sinks && f.state === 'complete').map((f) => ({ id: f.key, f }))
   }, [d, q, section, show, sort, selectedId, families, lnvOnly, byAlbum, albums])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // the song picked – else the list's first nobody else has open
   const songKeyOf = (x: Item) => `i3:${x.f?.key ?? x.id}`
   const titleOf = (x: Item | null | undefined) => x?.a?.name ?? x?.f?.title ?? x?.w?.title ?? ''
-  const sel = shown.find((x) => x.id === pickedId) ?? shown[0] ?? null
-  const at = sel ? shown.indexOf(sel) : -1
+  const first = useRef({ list: '', id: '' })   // (the song opened first stays, also once it is completed)
+  const listKey = JSON.stringify([section, show, sort, q, listBy])
+  const sel = shown.find((x) => x.id === pickedId) ?? firstFree(shown, listKey, () => false, first)
+  const isComplete = (x: Item | null | undefined) => !!x && (x.a ? albumNow(x.a).status === 'complete' : x.f?.state === 'complete')
+  const { walk, moved } = useWalk(shown, sel?.id, sort !== 'updated' && isComplete(sel), listKey)
+  const at = sel ? walk.indexOf(sel) : -1
   const heldNow = useRef<((key: string) => unknown) | null>(null)   // (who has what open, as last heard)
   const { others, heldBy, stale } = useWorking({ holds: holdsFor(...(view !== 'review' || !sel ? [] : sel.a ? sel.a.songs.filter((f) => !heldNow.current?.(`i3:${f.key}`)).slice(0, ALBUM_HOLD).map((f) => ({ key: `i3:${f.key}`, title: f.title })) : [{ key: songKeyOf(sel), title: titleOf(sel) }])), rev: d?.rev, stage: 2, reload: load, ready: !busy })
   useEffect(() => { heldNow.current = heldBy })
   // (an album opens also when some of its songs are taken: those say so)
   const takenBy = (x: Item) => x.a ? undefined : heldBy(songKeyOf(x))
   const go = (delta: number) => {
-    if (!shown.length) return
-    for (let k = 1; k <= shown.length; k += 1) {
-      const x = shown[(Math.max(0, at) + delta * k + shown.length * k) % shown.length]
+    if (!walk.length) return
+    for (let k = 1; k <= walk.length; k += 1) {
+      const x = walk[(Math.max(0, at) + delta * k + walk.length * k) % walk.length]
       if (!takenBy(x)) { if (x !== sel) leave(() => setSelectedId(x.id)); return }
     }
   }
   const refs = useRef<Record<string, HTMLButtonElement | null>>({})
-  useEffect(() => { if (sel) refs.current[sel.id]?.scrollIntoView({ block: 'nearest' }) }, [sel])
+  useEffect(() => { if (sel && !moved) refs.current[sel.id]?.scrollIntoView({ block: 'nearest' }) }, [sel, moved])
   useEffect(() => { if (sel) try { localStorage.setItem(placeKey, sel.id) } catch { /* private mode */ } }, [sel, placeKey])
 
   // the song list: closes by itself to a slim strip, or locked open (W) – as wide as dragged
@@ -268,6 +276,9 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
   }, { todo: 0, part: 0, done: 0, complete: 0, today: 0, completeV: 0, todayV: 0, works: 0, answered: 0 })
   // v3.1.0: the songs added today (Add a song)
   const addedToday = families.concat(lnvOnly).reduce((t, f) => t + (f.typed ?? []).filter((x) => isToday(x.data.at)).length, 0)
+  // v3.12.0: the same counts song wise and album wise
+  const totals = { checked: states.done + states.complete, songs: families.length, done: states.answered, total: states.works,
+    added: families.reduce((t, f) => t + (f.typed ?? []).length, 0), notOurs: families.reduce((t, f) => t + iprsNotOurs(f, d.works), 0) }
   const counts = works.reduce((t, w) => {
     const p = w.answer ? w.place : null
     if (!w.answer) t.todo += 1
@@ -299,6 +310,8 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
   const leftCount = (k: number) => byAlbum ? (k === 1 ? aStates.left1 : aStates.left2) : families.filter((f) => leftOf(f) === k).length
   const sorts = section === 'songs' ? SORTS : [...SORTS.slice(0, 2), SORTS[6]]
   const sortShown = sorts.some(([id]) => id === sort) ? sort : 'az'
+  /** The heading over the completed ones, below those still to do. */
+  const sep = (x: Item, i: number) => sort !== 'updated' && i > 0 && isComplete(x) && !isComplete(shown[i - 1]) && <p className="sm-list-sep">Completed</p>
   const whereIs = (key: string): (() => void) | null => {
     const k = key.replace(/^i3:/, '')
     const f = fams.get(k)
@@ -439,9 +452,10 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
                     options={sorts.map(([id, label]) => ({ value: id, label: onlyLeft(id) ? <ListOpt name={label} count={leftCount(onlyLeft(id))} /> : label,
                       ...(SORT_HINT[id] ? { hint: byAlbum ? SORT_HINT[id]!.replace(/songs/g, 'albums') : SORT_HINT[id] } : {}), ...(id === 'left1' ? { sep: true } : {}) }))} />
                 </div>
+                {section === 'songs' && <ListTotals t={totals} what="IPRS works" />}
               </div>
               <div className="sm-list-items">
-                {!shown.length ? <p className="sm-list-none">{q ? `Nothing matches in ${SECTION[section]}.` : show === 'todo' ? 'Nothing left to check here.' : 'Nothing here.'}</p> : shown.map((x) => {
+                {!shown.length ? <p className="sm-list-none">{q ? `Nothing matches in ${SECTION[section]}.` : show === 'todo' ? 'Nothing left to check here.' : 'Nothing here.'}</p> : shown.map((x, i) => {
                   const on = sel?.id === x.id, who = takenBy(x)
                   if (x.w) return (
                     <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item s-${x.w.answer ? 'done' : 'todo'} ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
@@ -450,29 +464,34 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
                     </button>)
                   if (x.a) {
                     const t = albumNow(x.a), at2 = x.a.songs.reduce((m, f) => updated(f.key) > m ? updated(f.key) : m, ''), busyBy = x.a.songs.map((f) => heldBy(`i3:${f.key}`)).find(Boolean)
-                    return (
+                    return (<Fragment key={x.id}>
+                      {sep(x, i)}
                       <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item s-${t.status} ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
                         <span className="sm-item-text"><b>{x.a.name}</b>
-                          <small><span className="li-n">{n(t.songs)} song{t.songs === 1 ? '' : 's'}</span><span className="li-n">{n(t.rows)} LNV row{t.rows === 1 ? '' : 's'}</span><span className="li-n">{n(t.total)} IPRS work{t.total === 1 ? '' : 's'}</span>
-                            {t.added > 0 && <span className="li-n exact" title="Songs added with Add a song or Create new metadata">{n(t.added)} new added</span>}
+                          <small className="al-cnt"><span className="li-n">{n(t.checked)} of {n(t.songs)} song{t.songs === 1 ? '' : 's'} checked</span><span className="li-n">{n(t.done)} of {n(t.total)} IPRS work{t.total === 1 ? '' : 's'} checked</span><span className="li-n">{n(t.rows)} LNV row{t.rows === 1 ? '' : 's'}</span>
+                            {t.added > 0 && <span className="li-n exact" title="Songs added with Add a song or Create new metadata">{n(t.added)} added</span>}
+                            {t.notOurs > 0 && <span className="li-n deleted" title="Not our client – out of the LNV">{n(t.notOurs)} not our client</span>}
                             {t.left > 0 && <span className="rv-verdict">{n(t.left)} to check</span>}</small>
                           <span className="li-st"><StatusChip small status={t.status} done={t.done} total={t.total} />
                             {at2 && <span className="li-upd" title={`Last updated ${whenText(at2, true)}`}><Clock size={11} />{whenText(at2)}</span>}</span>
                           {t.completed > 0 && t.status !== 'complete' && <small>{n(t.completed)} of {n(t.songs)} songs completed</small>}
                           {busyBy && <Busy who={busyBy} />}</span>
-                      </button>)
+                      </button></Fragment>)
                   }
                   const f = x.f!, upd = d.updates.songs[f.key]
-                  const o = f.works.reduce((t, no) => { const p = d.works[no].answer ? d.works[no].place : null; if (p?.to === 'original') t.exact += 1; else if (p?.to === 'version') t.version += 1; else if (p) t.out += 1; return t }, { exact: 0, version: 0, out: 0 })
-                  return (
+                  const o = f.works.reduce((t, no) => { const p = d.works[no].answer ? d.works[no].place : null; if (p?.to === 'original') t.exact += 1; else if (p?.to === 'version') t.version += 1; else if (p && p.to !== 'not_ours') t.out += 1; return t }, { exact: 0, version: 0, out: 0 }), away = iprsNotOurs(f, d.works)
+                  return (<Fragment key={x.id}>
+                    {sep(x, i)}
                     <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item s-${statusOf(f)} ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
                       <span className="sm-item-text"><b>{f.title}</b>
                         <small>{f.rows.length} LNV row{f.rows.length === 1 ? '' : 's'}{f.total > 0 ? <> · <span className="li-n exact">Original {n(o.exact)}</span>{o.version > 0 && <span className="li-n version">Other {n(o.version)}</span>}
-                          {o.out > 0 && <span className="li-n deleted">Out {n(o.out)}</span>}{leftOf(f) > 0 && <span className="rv-verdict">{n(leftOf(f))} to check</span>}</> : ' · no IPRS work – to register'}</small>
+                          {o.out > 0 && <span className="li-n version">New row {n(o.out)}</span>}
+                          {(f.typed ?? []).length > 0 && <span className="li-n exact" title="Songs added with Add a song or Create new metadata">Added {n(f.typed!.length)}</span>}
+                          {away > 0 && <span className="li-n deleted" title="Not our client – out of the LNV">Not our client {n(away)}</span>}{leftOf(f) > 0 && <span className="rv-verdict">{n(leftOf(f))} to check</span>}</> : ' · no IPRS work – to register'}</small>
                         {f.total > 0 && <span className="li-st"><StatusChip small status={statusOf(f)} done={f.answered} total={f.total} />
                           {upd && <span className={`li-upd ${d.updates.last[0]?.key === f.key ? 'last' : ''}`} title={`Last updated ${whenText(upd, true)}`}><Clock size={11} />{d.updates.last[0]?.key === f.key ? 'Last updated · ' : ''}{whenText(upd)}</span>}</span>}
                         {who && <Busy who={who} />}</span>
-                    </button>)
+                    </button></Fragment>)
                 })}
               </div>
             </div>
@@ -481,9 +500,9 @@ export default function IprsReview({ clientId, onChange, onNeeds, extra }: {
             : takenBy(sel) ? <div className="sm-detail rv-case"><SongTaken who={takenBy(sel)!} title={titleOf(sel)} next={() => go(1)} /></div>
             : stale && !sel.a && !popupsOpen() ? <div className="sm-detail sm-detail-none muted" role="status"><span><span className="spinner small-dark" /> {stale.by || 'Somebody'} changed this song – their answers are loading…</span></div>
             : sel.a ? <IprsAlbumView key={sel.a.id} album={sel.a} albums={albums} fams={fams} lnvOnly={lnvOnly} takenBy={(f) => heldBy(`i3:${f.key}`)} focus={selectedId && fams.has(selectedId) ? selectedId : null}
-              seen={(k) => { lastSong.current = k }} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} />
-            : sel.f ? <WebSearch key={`web-${sel.f.key}`} stage={2} client={clientId} song={sel.f.key}><SongPanel key={sel.f.key} f={sel.f} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} /></WebSearch>
-            : <WebSearch key={`web-w:${sel.w!.no}`} stage={2} client={clientId} song={songOfWork(sel.w!)}><NewWork key={sel.w!.no} w={sel.w!} fams={fams} pos={at + 1} total={shown.length} go={go} showUndo={showUndo} /></WebSearch>}
+              seen={(k) => { lastSong.current = k }} pos={at + 1} total={walk.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} />
+            : sel.f ? <WebSearch key={`web-${sel.f.key}`} stage={2} client={clientId} song={sel.f.key}><SongPanel key={sel.f.key} f={sel.f} fams={fams} pos={at + 1} total={walk.length} go={go} showUndo={showUndo} leaveGuard={leaveGuard} skipped={skipped.current} /></WebSearch>
+            : <WebSearch key={`web-w:${sel.w!.no}`} stage={2} client={clientId} song={songOfWork(sel.w!)}><NewWork key={sel.w!.no} w={sel.w!} fams={fams} pos={at + 1} total={walk.length} go={go} showUndo={showUndo} /></WebSearch>}
         </div>}
       <ConfirmDialog open={asking === 'confirm'} tone="primary" title={`Take the app’s answer on ${n(sure.length)} IPRS works?`} confirmLabel="Take them all"
         onCancel={() => setAsking(null)} onConfirm={() => { setAsking(null); takeSure() }}>

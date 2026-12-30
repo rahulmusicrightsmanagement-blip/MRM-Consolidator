@@ -45,15 +45,17 @@ export function groupAlbums<F extends { title: string }>(families: F[], nameOf: 
     songs: [...a.songs].sort((x, y) => x.title.localeCompare(y.title)) }))
 }
 
+/** v3.12.0: a song's rows and recordings marked Not our client – with its songs answered so as a whole. */
+export const notOursIn = (p: Pending, f: Family) => openOf(p, f).notOurs + new Set(f.out.filter((o) => o.why === 'not_ours').map((o) => o.c?.id ?? o.key)).size
 /** How far an album is: its songs' matches together – Completed once each of its songs is. */
 export function albumProgress(p: Pending, a: Album, completed: ReadonlySet<string>, isToday: (f: Family) => boolean = () => false) {
-  const t = { total: 0, left: 0, done: 0, songs: a.songs.length, completed: 0, today: 0, versions: 0, added: 0, todo: 0, exact: 0, version: 0, deleted: 0, notOurs: 0 }
+  const t = { total: 0, left: 0, done: 0, songs: a.songs.length, completed: 0, checked: 0, today: 0, versions: 0, added: 0, todo: 0, exact: 0, version: 0, deleted: 0, notOurs: 0 }
   for (const f of a.songs) {
     const x = progressOf(p, f, completed), o = openOf(p, f)
-    t.total += x.total; t.left += x.left; t.done += x.done
+    t.total += x.total; t.left += x.left; t.done += x.done; if (!x.left) t.checked += 1
     if (x.status === 'complete') { t.completed += 1; if (isToday(f)) t.today += 1 }
     t.versions += groupsIn(f).length + f.solos.length; t.added += f.typed.length
-    t.todo += o.todo; t.exact += o.exact; t.version += o.version; t.deleted += o.deleted; t.notOurs += o.notOurs
+    t.todo += o.todo; t.exact += o.exact; t.version += o.version; t.deleted += o.deleted; t.notOurs += notOursIn(p, f)
   }
   const status: Status = !t.left ? (t.completed === t.songs ? 'complete' : 'done') : t.left === t.total ? 'todo' : 'part'
   return { ...t, status }

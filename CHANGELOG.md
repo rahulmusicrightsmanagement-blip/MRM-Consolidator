@@ -1,5 +1,8 @@
 # MRM changelog
 
+## 3.12.0 – 2026-12-30 (minor)
+- Songs saved to the LNV move below the ones still to do, song wise and album wise (inside an album too); counts of songs checked, versions checked, added songs and not our client in both lists, both stages
+
 ## 3.11.1 – 2026-12-29 (patch)
 - Any cell can be left blank by hand (Keep blank) – never a title or ISRC; Instrumental: composer, lyricist and language can stay empty
 

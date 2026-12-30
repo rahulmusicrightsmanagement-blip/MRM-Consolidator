@@ -2,6 +2,12 @@
  *  its CHANGELOG entry, cut at its semicolons. No React here: unit-tested in Node. */
 
 export const POINTS: Record<string, string[]> = {
+  '3.12.0': [
+    'A song saved to the LNV moves below the ones still to do – song wise and album wise.',
+    'Inside an album too: save Song 1 and the page goes Song 2, Song 3, Song 1.',
+    'Both lists count songs checked, versions checked, added songs and not our client.',
+    'All of it in Muso vs LNV and in LNV vs IPRS.',
+  ],
   '3.11.1': [
     'Edit any value: “Keep blank” leaves the cell empty. Only title and ISRC always need a value.',
     'Work type Instrumental: composer, lyricist and language can stay empty.',
