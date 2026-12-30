@@ -3,6 +3,7 @@ import type { ComponentProps, RefObject } from 'react'
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Copy, ListChecks } from 'lucide-react'
 import { Dropdown, InfoTip } from '../../components/ui'
 import { SongTaken } from '../../lib/working'
+import { doneLast } from '../../lib/walk'
 import type { WorkerT } from '../../lib/workingModel'
 import type { CleanDecisionIn } from '../../lib/api'
 import { AlbumCopy } from './AlbumCopy'
@@ -60,7 +61,9 @@ export function AlbumView({ album, albums, shared, clientId, completed, updates,
 
   const guardOf = useGuards(leaveGuard)
 
-  const songs = album.songs.filter(fits)
+  // v3.12.0: a song saved to the LNV goes below the ones still to do – with its own number and colour
+  const songs = doneLast(album.songs.filter(fits), (f) => statusOf(f) === 'complete')
+  const touched = useNextOnTop(scroll, songs.map((f) => f.id))
   const countOf = (s: Status) => album.songs.filter((f) => statusOf(f) === s).length
   return (
     <div className="sm-detail rv-case fam al">
@@ -76,12 +79,12 @@ export function AlbumView({ album, albums, shared, clientId, completed, updates,
           <button type="button" className="btn sm fam-copy-btn" onClick={() => setTool({ mode: 'copy' })} title="Copy details from one song into the other songs of the album and their versions"><Copy size={14} />Copy details</button>
         </div>
         <div className="fam-counts">
-          <span className="fam-count al-n">Songs <b>{n(a.songs)}</b></span><span className="fam-count al-n">Versions <b>{n(a.versions)}</b></span>
-          <span className="fam-count al-n" title="Songs added with Add a song or Create new metadata">New added <b>{n(a.added)}</b></span>
+          <span className="fam-count al-n" title="Songs with everything checked – All checked or Completed">Songs checked <b>{n(a.checked)}</b> of {n(a.songs)}</span><span className="fam-count al-n">Versions checked <b>{n(a.done)}</b> of {n(a.total)}</span>
+          <span className="fam-count al-n" title="Songs added with Add a song or Create new metadata">Added songs <b>{n(a.added)}</b></span>
           <span className={`fam-count ${a.todo ? 'todo' : 'checked'}`}>To check <b>{n(a.todo)}</b></span><span className="fam-count exact">Original <b>{n(a.exact)}</b></span>
           <span className="fam-count version">Other version <b>{n(a.version)}</b></span>{a.deleted > 0 && <span className="fam-count deleted">Deleted <b>{n(a.deleted)}</b></span>}
-          {a.notOurs > 0 && <span className="fam-count notours">Not our client <b>{n(a.notOurs)}</b></span>}
-          <InfoTip wide label="How an album is checked"><>Every song of the album, one below another – check each as in Song wise. A song is in the album of its main version’s LNV row (the LNV’s film / album), else of its {shared.d.source} recording. The album is completed once each song is saved to the LNV.</></InfoTip>
+          <span className="fam-count notours">Not our client <b>{n(a.notOurs)}</b></span>
+          <InfoTip wide label="How an album is checked"><>Every song of the album, one below another – check each as in Song wise. A song is in the album of its main version’s LNV row (the LNV’s film / album), else of its {shared.d.source} recording. A song saved to the LNV moves below the others. The album is completed once each song is saved.</></InfoTip>
           <span className="grow" />
           <Dropdown<'all' | Status> className="rv-dd al-show" label="Which songs of the album" value={show} onChange={pickShow} menuWidth={220}
             options={[{ value: 'all', label: `All songs ${n(album.songs.length)}` }, ...(['todo', 'part', 'done', 'complete'] as const).map((s) => ({ value: s, label: `${STATUS[s]} ${n(countOf(s))}` }))]} />
@@ -94,7 +97,7 @@ export function AlbumView({ album, albums, shared, clientId, completed, updates,
           const no = album.songs.indexOf(f) + 1, who = takenBy(f), closed = shut.has(f.id), pr = progressOf(p, f, completed)
           const head = <button type="button" className="al-no" onClick={() => flip(f.id)} aria-expanded={!closed} title={closed ? 'Open this song' : 'Fold this song'}>{closed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}Song {n(no)}</button>
           return (
-            <section key={f.id} data-song={f.id} className={`al-song tint-${(no - 1) % TINTS}`} aria-label={f.title} onPointerDown={() => seen(f.id)}>
+            <section key={f.id} data-song={f.id} className={`al-song tint-${(no - 1) % TINTS}`} aria-label={f.title} onPointerDown={() => { touched.current = f.id; seen(f.id) }}>
               {who ? <SongTaken who={who} title={f.title} />
                 : closed ? <div className="al-shut">{head}<b>{f.title}</b><StatusChip small status={pr.status} done={pr.done} total={pr.total} /></div>
                   : <Near root={scroll} now={focus === f.id}>
@@ -107,6 +110,21 @@ export function AlbumView({ album, albums, shared, clientId, completed, updates,
       {tool && <AlbumTool clientId={clientId} tool={tool} first={album.id} albums={albums} shared={shared} completed={completed} takenBy={takenBy} close={() => setTool(null)} />}
     </div>
   )
+}
+
+/** v3.12.0: the song worked on was saved and went below the others: the one that took its place is on top of the page.
+ *  The song touched last goes into what this gives back – a song somebody else saves never scrolls the page. */
+export function useNextOnTop(scroll: RefObject<HTMLDivElement | null>, ids: string[]) {
+  const touched = useRef<string | null>(null)
+  const before = useRef(ids)
+  const key = ids.join('|')
+  useLayoutEffect(() => {
+    const was = before.current, i = touched.current ? was.indexOf(touched.current) : -1
+    before.current = ids
+    if (i < 0 || ids.length !== was.length || ids.indexOf(touched.current!) <= i) return
+    [...(scroll.current?.querySelectorAll<HTMLElement>('[data-song]') ?? [])].find((x) => x.dataset.song === ids[i])?.scrollIntoView({ block: 'start' })
+  }, [key])   // eslint-disable-line react-hooks/exhaustive-deps
+  return touched
 }
 
 /** The leave guards of an album's songs as one. */

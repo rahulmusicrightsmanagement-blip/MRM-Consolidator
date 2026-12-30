@@ -4655,3 +4655,8 @@ small.ir-chk { display: flex; margin-top: 4px; font-size: 0.8125rem; }   /* v3.0
 .ac-t td:nth-child(2), .ac-t td:nth-child(2) * { overflow-wrap: normal; word-break: normal; }
 .ac-type > svg { flex: none; }
 .ac-type > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* v3.12.0 – the counts over the song list, song wise and album wise */
+.li-tot { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; font-size: 0.84375rem; color: var(--text-2); }
+.li-tot b { color: var(--text); font-variant-numeric: tabular-nums; }
+.sm-item-text small.al-cnt { white-space: normal; overflow: visible; }

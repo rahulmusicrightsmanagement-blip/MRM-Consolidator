@@ -15,6 +15,8 @@ import { PAGE } from '../../lib/page'
 import { Busy, SongTaken, WorkingNow, useOthers, useWorking } from '../../lib/working'
 import { firstFree, holdsFor, nextFree } from '../../lib/workingModel'
 import type { WorkerT } from '../../lib/workingModel'
+import { doneLast, useWalk } from '../../lib/walk'
+import { ListTotals } from './ListTotals'
 import type { CaseKind, CaseRecord, ReviewCase, Stage1Done, Step1, TitleMode, TypedSong } from '../../types'
 import { list, n, norm } from './Block'
 import { Act, Block, Compare, Kbd, Legend, LnvCard, LnvRowDetails, MainCard, MapDialog, Part, SHOW, TitleSection, VersionDetails, VersionList,
@@ -35,7 +37,7 @@ import { ReviewContext } from './SameIsrcSongs'
 import { EACH, LIST_NAMES, listCount, sheetsOf } from './lists'
 import type { ListId, Lists } from './lists'
 import { AlbumView } from './AlbumView'
-import { albumProgress, albumsOf } from './albumModel'
+import { albumProgress, albumsOf, notOursIn } from './albumModel'
 import type { Album } from './albumModel'
 import { MapTo, RemarkPick } from './MapTo'
 import { remarkItems, remarkOf } from './remarkModel'
@@ -302,6 +304,8 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
     const ofCase = (c: ReviewCase): Status => isDone(c) ? 'done' : 'todo'
     const at = (id: string) => d.updates?.songs[id] ?? ''
     const byTitle = (a: string, b: string) => sort === 'za' ? b.localeCompare(a) : a.localeCompare(b)
+    // v3.12.0: what is saved to the LNV stands last – not in “Last updated first”, where it was just changed
+    const sinks = sort !== 'updated'
     if (byAlbum) {   // v3.9.0: the same choices and orders, over albums
       const only = onlyLeft(sort)
       const rows = albums.map((a) => ({ a, x: albumNow(a), at: a.songs.reduce((m, f) => at(f.id) > m ? at(f.id) : m, '') }))
@@ -311,7 +315,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
       // (the songs without an album stand last, whichever way the names go)
       rows.sort((m, k) => (sort === 'updated' ? k.at.localeCompare(m.at) : (score(k.x.left) - score(m.x.left) || 0)) || Number(m.a.id === 'a:') - Number(k.a.id === 'a:') || byTitle(m.a.name, k.a.name))
       const os = only ? [] : others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c))).sort((m, k) => byTitle(m.title, k.title))
-      return [...rows.map(({ a }): Item => ({ id: a.id, a: sort === 'za' ? { ...a, songs: [...a.songs].reverse() } : a })), ...os.map((c): Item => ({ id: c.id, c }))]
+      return [...doneLast(rows, ({ x }) => sinks && x.status === 'complete').map(({ a }): Item => ({ id: a.id, a: sort === 'za' ? { ...a, songs: [...a.songs].reverse() } : a })), ...os.map((c): Item => ({ id: c.id, c }))]
     }
     if (section === 'songs') {
       // v2.5.11: the fewest left first, the songs with none left at the end
@@ -321,7 +325,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
         && (!only || f.id === selectedId || left(f) === only))
         .sort((a, b) => sort === 'updated' ? at(b.id).localeCompare(at(a.id)) || byTitle(a.title, b.title) : (score(b) - score(a) || 0) || byTitle(a.title, b.title))
       const os = only ? [] : others.filter((c) => (!s || hit(c)) && keep(c.id, ofCase(c))).sort((a, b) => byTitle(a.title, b.title))
-      return [...fs.map((f): Item => ({ id: f.id, f })), ...os.map((c): Item => ({ id: c.id, c }))]
+      return [...doneLast(fs, (f) => sinks && statusOf(f).status === 'complete').map((f): Item => ({ id: f.id, f })), ...os.map((c): Item => ({ id: c.id, c }))]
     }
     if (section === 'newrow' || section === 'deleted') {   // answered, every one: nothing is left to check there
       const cs = (section === 'newrow' ? newRows : deleted).filter((c) => !s || hit(c)).sort((a, b) => byTitle(a.title, b.title)).map((c): Item => ({ id: c.id, c }))
@@ -343,23 +347,25 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
   // with no song picked the list opens at its first free one – and stays there while the list is the same
   const first = useRef({ list: '', id: '' })
   const sel = shown.find((x) => x.id === pickedId) ?? firstFree(shown, JSON.stringify([section, show, sort, q, listBy]), (x) => !!takenBy(x), first)
-  const at = sel ? shown.indexOf(sel) : -1
-  const go = (delta: number) => { const x = shown[nextFree(shown, at, delta, (y) => !!takenBy(y))]; if (x && x !== sel) leave(() => setSelectedId(x.id)) }
+  const isComplete = (x: Item | null | undefined) => !!x && (x.a ? albumNow(x.a).status === 'complete' : !!x.f && statusOf(x.f).status === 'complete')
+  const { walk, moved } = useWalk(shown, sel?.id, sort !== 'updated' && isComplete(sel), JSON.stringify([section, show, sort, q, listBy]))
+  const at = sel ? walk.indexOf(sel) : -1
+  const go = (delta: number) => { const x = walk[nextFree(walk, at, delta, (y) => !!takenBy(y))]; if (x && x !== sel) leave(() => setSelectedId(x.id)) }
   const waiting = useMemo(() => count ? withLog(pendingItems(pending, d), ctx).flatMap((it) => it.log?.songs ?? []) : [], [pending, d, ctx, count])
   const { others: people, stale } = useWorking({ holds: holdsFor(...(view !== 'review' || !sel ? [] : sel.a ? sel.a.songs.filter((f) => !heldBy(f.id)).slice(0, ALBUM_HOLD).map((f) => ({ key: f.id, title: f.title })) : [songOf(sel)]), ...waiting), rev: d.rev, reload, ready: !count && !flushing })
   const taken = sel ? takenBy(sel) : undefined
   /** The next song nobody has open: one left to check first. */
   const freeSong = () => {
-    const after = shown.slice(at + 1).concat(shown.slice(0, Math.max(0, at))).filter((x) => !x.lnvOnly && !takenBy(x))
+    const after = walk.slice(at + 1).concat(walk.slice(0, Math.max(0, at))).filter((x) => !x.lnvOnly && !takenBy(x))
     return after.find(open) ?? after[0]
   }
   const open = (x: Item) => !x.lnvOnly && !x.t && (x.a ? x.a.songs.some((f) => left(f) > 0) : x.f ? left(x.f) > 0 : !isDone(x.c!))
   const next = (from: ReviewCase) => {
-    const after = shown.slice(at + 1).concat(shown.slice(0, at))
+    const after = walk.slice(at + 1).concat(walk.slice(0, at))
     const x = after.find((y) => y.c?.id !== from.id && open(y) && !takenBy(y))
     if (x) setSelectedId(x.id)
   }
-  useEffect(() => { if (sel) refs.current[sel.id]?.scrollIntoView({ block: 'nearest' }) }, [sel])
+  useEffect(() => { if (sel && !moved) refs.current[sel.id]?.scrollIntoView({ block: 'nearest' }) }, [sel, moved])
   useEffect(() => { if (sel) try { localStorage.setItem(placeKey, sel.id) } catch { /* private mode */ } }, [sel, placeKey])
 
   const [last, setLast] = useState<{ c: ReviewCase; text: string } | null>(null)   // the answer Undo takes back
@@ -485,6 +491,8 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
     if (x.status === 'complete' && isTodays(f)) { t.today += 1; t.todayV += x.done }
     return t
   }, { todo: 0, part: 0, done: 0, complete: 0, today: 0, completeV: 0, todayV: 0, matches: 0, answered: 0 })
+  // v3.12.0: the same counts song wise and album wise
+  const totals = { checked: states.done + states.complete, songs: families.length, done: states.answered, total: states.matches, added: typed.length, notOurs: notOurs.length }
   // v3.1.0: the songs added today (typed with Add a song)
   const addedToday = typed.filter((t) => isToday(t.data.at)).length
   // v3.9.0: album wise – the same numbers over albums
@@ -535,6 +543,8 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
       : section === 'songs' ? states.done + others.length - others.filter((c) => !isDone(c)).length : all - open
   }
   const sortShown = sorts.some(([id]) => id === sort) ? sort : 'az'
+  /** The heading over the completed ones, below those still to do. */
+  const sep = (x: Item, i: number) => sort !== 'updated' && i > 0 && isComplete(x) && !isComplete(shown[i - 1]) && <p className="sm-list-sep">Completed</p>
 
   return (
     <ReviewContext.Provider value={{ open: openShared, reload, kept: d.same_isrc }}>
@@ -696,6 +706,7 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
                   <CheckCheck size={14} />Accept all {n(confirmable)}</button>
               )}
             </div>
+            {section === 'songs' && <ListTotals t={totals} what="Versions" />}
           </div>
           <div className="sm-list-items">
             {!shown.length ? <p className="sm-list-none">{q ? <>Nothing matches in {SECTION[section]}.<br />
@@ -712,36 +723,40 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
                 )
                 if (x.a) {
                   const t = albumNow(x.a), upd = x.a.songs.reduce((m, f) => (updates.songs[f.id] ?? '') > m ? updates.songs[f.id] : m, ''), busy = x.a.songs.map((f) => heldBy(f.id)).find(Boolean)
-                  return (
+                  return (<Fragment key={x.id}>
+                    {sep(x, i)}
                     <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item s-${t.status} ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
                       <span className="sm-item-text">
                         <b>{x.a.name}</b>
-                        <small><span className="li-n">{n(t.songs)} song{t.songs === 1 ? '' : 's'}</span><span className="li-n">{n(t.versions)} version{t.versions === 1 ? '' : 's'}</span>
-                          {t.added > 0 && <span className="li-n exact" title="Songs added with Add a song or Create new metadata">{n(t.added)} new added</span>}
+                        <small className="al-cnt"><span className="li-n">{n(t.checked)} of {n(t.songs)} song{t.songs === 1 ? '' : 's'} checked</span><span className="li-n">{n(t.done)} of {n(t.total)} version{t.total === 1 ? '' : 's'} checked</span>
+                          {t.added > 0 && <span className="li-n exact" title="Songs added with Add a song or Create new metadata">{n(t.added)} added</span>}
+                          {t.notOurs > 0 && <span className="li-n deleted" title="Not our client – out of the LNV">{n(t.notOurs)} not our client</span>}
                           {t.left > 0 && <span className="rv-verdict">{n(t.left)} to check</span>}</small>
                         <span className="li-st"><StatusChip small status={t.status} done={t.done} total={t.total} />
                           {upd && <span className="li-upd" title={`Last updated ${whenText(upd, true)}`}><Clock size={11} />{whenText(upd)}</span>}</span>
                         {t.completed > 0 && t.status !== 'complete' && <small>{n(t.completed)} of {n(t.songs)} songs completed</small>}
                         {busy && <Busy who={busy} />}
                       </span>
-                    </button>
+                    </button></Fragment>
                   )
                 }
                 if (x.f) {
-                  const f = x.f, pr = statusOf(f), upd = updates.songs[f.id], o = openOf(pending, f)
-                  return (
+                  const f = x.f, pr = statusOf(f), upd = updates.songs[f.id], o = openOf(pending, f), away = notOursIn(pending, f)
+                  return (<Fragment key={x.id}>
+                    {sep(x, i)}
                     <button key={x.id} type="button" ref={(el) => { refs.current[x.id] = el }} className={`sm-item s-${pr.status} ${on ? 'on' : ''}`} onClick={() => pick(x.id)}>
                       <span className="sm-item-text">
                         <b>{f.title}</b>
                         <small><span className="li-n exact">Original {n(o.exact)}</span>{o.version > 0 && <span className="li-n version">Other {n(o.version)}</span>}
-                          {o.notOurs > 0 && <span className="li-n deleted" title="Not our client – out of the LNV">Not ours {n(o.notOurs)}</span>}
+                          {f.typed.length > 0 && <span className="li-n exact" title="Songs added with Add a song or Create new metadata">Added {n(f.typed.length)}</span>}
+                          {away > 0 && <span className="li-n deleted" title="Not our client – out of the LNV">Not our client {n(away)}</span>}
                           {o.deleted > 0 && <span className="li-n deleted">Deleted {n(o.deleted)}</span>}
                           {pr.left > 0 && <span className="rv-verdict">{n(pr.left)} to check</span>}</small>
                         <span className="li-st"><StatusChip small status={pr.status} done={pr.done} total={pr.total} />
                           {upd && <span className={`li-upd ${updates.last[0]?.key === f.id ? 'last' : ''}`} title={`Last updated ${whenText(upd, true)}`}><Clock size={11} />{updates.last[0]?.key === f.id ? 'Last updated · ' : ''}{whenText(upd)}</span>}</span>
                         {who && <Busy who={who} />}
                       </span>
-                    </button>
+                    </button></Fragment>
                   )
                 }
                 if (x.t) return (
@@ -778,16 +793,16 @@ export default function SongReview({ d, save: rawSave, act, reload, stage1, comp
             <div className="rv-scroll"><TypedCard t={sel.t} busy={flushing} edit={() => setEditing(sel.t!)} remove={() => { const t = sel.t!; void commit([{ key: t.key, choice: null }]).then((ok) => { if (ok) toast(`“${t.data.title}” is removed – Undo brings it back`, 'good') }) }}
               head={families.some((f) => f.typed.includes(sel.t!)) && <button type="button" className="btn sm" onClick={() => { const f = families.find((y) => y.typed.includes(sel.t!))!; pickSection('songs'); setShow('all'); setSelectedId(f.id) }}>Open “{sel.t.to_title}”</button>} /></div></div>
           : sel?.a ? <AlbumView key={sel.a.id} album={sel.a} albums={albums} clientId={clientId} completed={completed} updates={updates.songs} takenBy={(f) => heldBy(f.id)}
-            focus={selectedId?.startsWith('f:') ? selectedId : null} seen={(id) => { lastSong.current = id }} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)} leaveGuard={leaveGuard}
+            focus={selectedId?.startsWith('f:') ? selectedId : null} seen={(id) => { lastSong.current = id }} pos={at + 1} total={walk.length} prev={() => go(-1)} next={() => go(1)} leaveGuard={leaveGuard}
             shared={{ d, p: pending, set: setPending, targets, commit, toast, families, loose, gone, act, showUndo, skipped: skipped.current }} />
-          : sel?.f ? <WebSearch key={`web-${sel.f.id}`} stage={1} client={clientId} song={sel.f.id}><FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)}
+          : sel?.f ? <WebSearch key={`web-${sel.f.id}`} stage={1} client={clientId} song={sel.f.id}><FamilyView key={sel.f.id} f={sel.f} d={d} p={pending} set={setPending} pos={at + 1} total={walk.length} prev={() => go(-1)} next={() => go(1)}
             wideBtn={null} targets={targets} commit={commit} toast={toast} families={families} loose={loose} gone={gone} act={act} showUndo={showUndo} updated={updates.songs[sel.f.id]} completed={completed.has(familyKey(sel.f))}
             leaveGuard={leaveGuard} skipped={skipped.current} /></WebSearch>
           : sel?.c ? <WebSearch key={`web-${sel.c.id}`} stage={1} client={clientId} song={sel.c.id}><CaseView key={`${sel.c.id}-${sel.c.done}-${JSON.stringify(sel.c.answer)}-${sel.c.merge?.status}-${sel.c.muso.length}`} c={sel.c} source={d.source} done={isDone(sel.c)} picks={d.picks} savedCount={saved.length} showSaved={showSaved}
             titles={d.titles ?? {}} d={d} p={pending} families={families} linkCases={linkCases} targets={targets} mapped={(all, t) => { toast(`${all ? 'Every version' : 'The version'} now belongs to “${t.title}”${t.row != null ? ` (LNV row ${t.row})` : ''}`, 'good'); if (all && sel.c) next(sel.c) }}
             linked={(t) => toast(`“${sel.c!.title}” is now the same song as LNV row ${t.row} “${t.title}” – it is under Songs`, 'good')}
             toast={toast} showUndo={() => showUndo(songRef(sel.c!, familyOf.get(sel.c!.id)).key)}
-            pos={at + 1} total={shown.length} prev={() => go(-1)} next={() => go(1)} possible={matchOf(sel.c) === 'possible'} answer={(draft) => answer(sel.c!, draft)} last={last} undoLast={undoLast} save={save}
+            pos={at + 1} total={walk.length} prev={() => go(-1)} next={() => go(1)} possible={matchOf(sel.c) === 'possible'} answer={(draft) => answer(sel.c!, draft)} last={last} undoLast={undoLast} save={save}
             wideBtn={null} /></WebSearch>
             : <div className="sm-detail sm-detail-none muted">Nothing to show.</div>}
       </div>}
